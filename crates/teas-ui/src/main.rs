@@ -4,6 +4,7 @@
 //! teas                          demo data (phase 0 UI prototype)
 //! teas --connect HOST [--nickname NAME] [--channel PATH] [--audio]
 //! teas --compact                force the mobile layout
+//! teas --data-dir DIR           keep the database below DIR
 //! ```
 
 use teas_client::ConnectParams;
@@ -30,11 +31,12 @@ fn main() -> anyhow::Result<()> {
 			"--password" => params.server_password = Some(value("--password")?),
 			"--audio" => opts.audio = true,
 			"--compact" => opts.compact = true,
+			"--data-dir" => opts.data_dir = Some(value("--data-dir")?.into()),
 			"--messages" => opts.demo_messages = value("--messages")?.parse()?,
 			"--tree-rows" => opts.demo_tree_rows = value("--tree-rows")?.parse()?,
 			"-h" | "--help" => {
 				println!(
-					"usage: teas [--connect HOST [--nickname NAME] [--channel PATH] [--password PW] [--audio]] [--compact]"
+					"usage: teas [--connect HOST [--nickname NAME] [--channel PATH] [--password PW] [--audio]] [--compact] [--data-dir DIR]"
 				);
 				return Ok(());
 			}

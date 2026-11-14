@@ -28,14 +28,14 @@ Status: phase 0 in progress, updated 14 November 2026. Written as a proposal in 
 
 So far nothing points to the SwiftUI fallback; the Mac review decides.
 
-**Already built ahead of later phases:** much of phase 1 and 2 exists in first form: reconnect state machine, typed server state, `Action` enum, notifications, voice session object, lifecycle events (`teas-client`); SQLite with migrations and FTS5 history search, TOML settings, keychain secrets (`teas-store`); Opus, voice activation, push-to-talk, noise suppression, per-user volume (`teas-audio`). Not done: recorded-event tests, identity management, bookmarks wired into the client, encrypted-file secret fallback, history paging in the UI, whisper UI, latency tuning.
+**Already built ahead of later phases:** much of phase 1 and 2 exists in first form: reconnect state machine, typed server state, `Action` enum, notifications, voice session object, lifecycle events (`teas-client`); SQLite with migrations and FTS5 history search, TOML settings, keychain secrets (`teas-store`); Opus, voice activation, push-to-talk, noise suppression, per-user volume (`teas-audio`). Phase 1 has started: tests on recorded sessions, identity management, bookmarks with saved server passwords and recent servers in the client and CLI (`docs/phase-1.md`). Phase 2 has whisper in the client and CLI, checked end to end (`docs/phase-2.md`). Not done: whisper UI, latency tuning.
 
 **Next steps:**
 
 1. Mac review of the UI prototype by a person (scrolling, text, focus, VoiceOver, drag and drop, start at the newest message).
 2. A real voice conversation between two people on the test server.
 3. CI back to green (fixes ready; on hold).
-4. Then phase 1, starting with recorded event sequences from the test server.
+4. Phase 1: started. Tests on sessions recorded from the test server are in place (chat, private messages, pokes, channel moves and passwords, away, kick, ban, server shutdown with reconnect); they found and fixed a bug where a server restart ended the connection instead of reconnecting; identity management and bookmarks are done in the client and CLI; so is several servers at once. The exit review found the CLI side met and fixed a reconnect bug after long outages; history paging in the UI is done too; so is the encrypted-file fallback for secrets (machine key). Phase 1 is complete for the CLI, see `docs/phase-1.md`.
 
 **Known issues:** advisory RUSTSEC-2026-0387 in `crypto-bigint` 0.5, which comes in through `tsclientlib` (`p256` 0.13) and needs an upstream update; documented exception in `deny.toml`. Icons are placeholders.
 
@@ -389,7 +389,7 @@ Pin the Rust toolchain in `rust-toolchain.toml` and the `tsclientlib` git revisi
 
 ## 10. Testing
 
-- **`teas-client`:** unit tests on recorded event sequences; this is where most logic bugs are caught.
+- **`teas-client`:** unit tests on recorded event sequences; this is where most logic bugs are caught. Recordings are made with `teas-cli connect --record` (`scripts/record-sessions.sh`) and replayed with `Client::replay`.
 - **`teas-store`:** migration tests from every earlier schema version.
 - **`teas-audio`:** encode/decode round trips and processing tests on sample files.
 - **UI:** Slint's testing backend for view logic; screenshot comparisons for main screens.

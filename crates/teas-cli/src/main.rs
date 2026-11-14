@@ -6,22 +6,29 @@
 //! ```text
 //! teas-cli connect localhost --nickname bot --channel "Lobby" --message "hello"
 //! teas-cli devices
-//! teas-cli identity
+//! teas-cli identity new Main
+//! teas-cli identity list
+//! teas-cli bookmark add Friends ts.example.com --nickname me --identity Main
+//! teas-cli connect Friends
+//! teas-cli recent
 //! teas-cli search "some words"
 //! ```
 
 mod headless;
+mod recorder;
 
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use teas_audio::{AudioEngine, EngineConfig, NoopSession, TransmitMode};
 use teas_client::{
-	Action, ChatKey, Client, ClientConfig, ConnectParams, ConnectionStatus, MessageTarget,
-	Notification, TreeRow, VoiceIo,
+	Action, Bookmarks, ChatKey, Client, ClientConfig, ConnectParams, ConnectionId,
+	ConnectionStatus, Identities, IdentityInfo, MessageTarget, Notification, PasswordChange,
+	TreeRow, VoiceIo,
 };
-use teas_store::{Database, Paths, Settings};
+use teas_store::{Database, IdentityId, Paths, Settings};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 #[derive(Parser)]
@@ -34,14 +41,19 @@ struct Cli {
 	command: Command,
 }
 
+// Parsed once at start-up; the size of the `Connect` variant does not matter.
+#[allow(clippy::large_enum_variant)]
 #[derive(Subcommand)]
 enum Command {
 	/// Connect to a server and chat on stdin.
 	Connect {
-		/// Server address, e.g. `localhost` or `ts.example.com:9987`.
-		address: String,
-		#[arg(short, long, default_value = "teas-cli")]
-		nickname: String,
+		/// Bookmark names or server addresses like `localhost` or `ts.example.com:9987`; each
+		/// opens a tab. Options given here override the bookmarks' and apply to every tab.
+		#[arg(required = true)]
+		targets: Vec<String>,
+		/// Default: the bookmark's nickname, else "teas-cli".
+		#[arg(short, long)]
+		nickname: Option<String>,
 		/// Channel path to join, e.g. `Lobby/Sub`.
 		#[arg(short, long)]
 		channel: Option<String>,
@@ -52,7 +64,8 @@ enum Command {
 		/// Send this to the channel once connected.
 		#[arg(short, long)]
 		message: Option<String>,
-		/// Identity in `<counter>V<key>` format. Default: the one saved by an earlier run.
+		/// Name of a saved identity (see `identity list`), or one in `<counter>V<key>` format.
+		/// Default: the first saved identity; one named "Default" is created if there is none.
 		#[arg(long)]
 		identity: Option<String>,
 		/// Do not open audio devices.
@@ -78,25 +91,112 @@ enum Command {
 		/// Log commands (-v), packets (-vv), UDP packets (-vvv).
 		#[arg(short, long, action = clap::ArgAction::Count)]
 		verbose: u8,
+		/// Write all commands exchanged with the server to this file, for replay tests.
+		#[arg(long)]
+		record: Option<std::path::PathBuf>,
 	},
 	/// List audio devices.
 	Devices,
-	/// Create a new identity and print it.
-	Identity,
+	/// Manage bookmarks.
+	Bookmark {
+		#[command(subcommand)]
+		action: BookmarkAction,
+	},
+	/// List recently connected servers, newest first.
+	Recent,
+	/// Manage saved identities. Without a subcommand, print a new identity without saving it.
+	Identity {
+		#[command(subcommand)]
+		action: Option<IdentityAction>,
+	},
 	/// Search the local message history.
 	Search { query: String },
 }
 
+#[derive(Subcommand)]
+enum BookmarkAction {
+	List,
+	/// Add a bookmark, or change the one with this name.
+	Add {
+		name: String,
+		address: String,
+		#[arg(short, long)]
+		nickname: Option<String>,
+		/// Name of a saved identity.
+		#[arg(long)]
+		identity: Option<String>,
+		/// Channel path to join, e.g. `Lobby/Sub`.
+		#[arg(short, long)]
+		channel: Option<String>,
+		/// Saved in the keychain.
+		#[arg(long)]
+		server_password: Option<String>,
+		/// Remove a saved server password.
+		#[arg(long, conflicts_with = "server_password")]
+		no_server_password: bool,
+	},
+	Delete {
+		name: String,
+	},
+}
+
+#[derive(Subcommand)]
+enum IdentityAction {
+	/// List saved identities with their unique id and security level.
+	List,
+	/// Create and save a new identity.
+	New {
+		name: String,
+	},
+	/// Save an identity from a file (e.g. one exported by the official client), `-` for
+	/// stdin, or a `<counter>V<key>` string.
+	Import {
+		name: String,
+		source: String,
+	},
+	/// Print an identity in `<counter>V<key>` format. This includes the private key.
+	Export {
+		name: String,
+	},
+	Rename {
+		name: String,
+		new_name: String,
+	},
+	/// Delete an identity and its key.
+	Delete {
+		name: String,
+	},
+	/// Raise the security level (hash cash) to at least `level`. Each level takes about
+	/// twice as long as the one before.
+	Level {
+		name: String,
+		level: u8,
+	},
+}
+
 fn main() -> Result<()> {
-	tracing_subscriber::fmt()
-		.with_env_filter(
-			tracing_subscriber::EnvFilter::try_from_default_env()
-				.unwrap_or_else(|_| "warn,teas=info".into()),
-		)
-		.with_writer(std::io::stderr)
-		.init();
+	use tracing_subscriber::prelude::*;
 
 	let cli = Cli::parse();
+	let recorder = match &cli.command {
+		Command::Connect { record: Some(path), .. } => Some(
+			recorder::Recorder::create(path)
+				.with_context(|| format!("could not create {}", path.display()))?,
+		),
+		_ => None,
+	};
+	let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+		.unwrap_or_else(|_| "warn,teas=info".into());
+	tracing_subscriber::registry()
+		.with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr).with_filter(filter))
+		.with(recorder.map(|r| {
+			r.with_filter(
+				tracing_subscriber::filter::Targets::new()
+					.with_target("tsproto", tracing::Level::DEBUG),
+			)
+		}))
+		.init();
+
 	let paths = match &cli.data_dir {
 		Some(d) => Paths::under(d),
 		None => Paths::desktop()?,
@@ -115,9 +215,22 @@ fn main() -> Result<()> {
 			}
 			Ok(())
 		}
-		Command::Identity => {
+		Command::Identity { action: None } => {
 			let (export, uid) = teas_client::create_identity();
 			println!("uid:      {uid}\nidentity: {export}");
+			Ok(())
+		}
+		Command::Identity { action: Some(action) } => {
+			identity_command(&store(&paths, cli.data_dir.as_deref())?.0, action)
+		}
+		Command::Bookmark { action } => {
+			let (ids, bookmarks) = store(&paths, cli.data_dir.as_deref())?;
+			bookmark_command(&ids, &bookmarks, action)
+		}
+		Command::Recent => {
+			for address in store(&paths, cli.data_dir.as_deref())?.1.recent(20)? {
+				println!("{address}");
+			}
 			Ok(())
 		}
 		Command::Search { query } => {
@@ -128,7 +241,7 @@ fn main() -> Result<()> {
 			Ok(())
 		}
 		Command::Connect {
-			address,
+			targets,
 			nickname,
 			channel,
 			channel_password,
@@ -143,18 +256,24 @@ fn main() -> Result<()> {
 			listen,
 			duration,
 			verbose,
+			record,
 		} => {
 			let rt = tokio::runtime::Runtime::new()?;
+			let (identities, bookmarks) = store(&paths, cli.data_dir.as_deref())?;
+			let resolver = Resolver {
+				identities,
+				bookmarks,
+				default_paths: cli.data_dir.is_none(),
+				nickname,
+				identity,
+				channel,
+				channel_password,
+				server_password,
+				// Recording needs tsclientlib's command log.
+				verbose: if record.is_some() { verbose.max(1) } else { verbose },
+			};
 			let opts = ConnectOpts {
-				params: ConnectParams {
-					address,
-					nickname,
-					identity,
-					server_password,
-					default_channel: channel,
-					default_channel_password: channel_password,
-					verbose,
-				},
+				targets,
 				message,
 				audio: !no_audio,
 				mic: !no_mic,
@@ -167,13 +286,13 @@ fn main() -> Result<()> {
 					TransmitMode::VoiceActivation { threshold_db: vad }
 				},
 			};
-			rt.block_on(connect(paths, opts))
+			rt.block_on(connect(paths, resolver, opts))
 		}
 	}
 }
 
 struct ConnectOpts {
-	params: ConnectParams,
+	targets: Vec<String>,
 	message: Option<String>,
 	audio: bool,
 	mic: bool,
@@ -183,16 +302,259 @@ struct ConnectOpts {
 	duration: Option<std::time::Duration>,
 }
 
-/// Where the CLI keeps the identity it created, so later runs reuse it.
-const IDENTITY_SECRET: teas_store::SecretKey = teas_store::SecretKey::Identity(0);
+/// Turns a bookmark name or address into connection parameters, with the command line's
+/// options on top. Used for the tabs given at start and for `/connect`.
+struct Resolver {
+	identities: Identities,
+	bookmarks: Bookmarks,
+	default_paths: bool,
+	nickname: Option<String>,
+	identity: Option<String>,
+	channel: Option<String>,
+	channel_password: Option<String>,
+	server_password: Option<String>,
+	verbose: u8,
+}
 
-async fn connect(paths: Paths, mut opts: ConnectOpts) -> Result<()> {
+impl Resolver {
+	/// The parameters, and the saved identity's id if one is used.
+	fn resolve(&self, target: &str) -> Result<(ConnectParams, Option<IdentityId>)> {
+		let bookmark = self.bookmarks.find_by_name(target)?;
+		let mut params = match &bookmark {
+			Some(b) => self.bookmarks.connect_params(b)?,
+			None => ConnectParams { address: target.to_owned(), ..Default::default() },
+		};
+		let choice = match &self.identity {
+			Some(arg) => match self.identities.find_by_name(arg)? {
+				Some(i) => IdentityChoice::Saved(i.id),
+				None => IdentityChoice::Given(arg.clone()),
+			},
+			None => match bookmark.as_ref().and_then(|b| b.identity) {
+				Some(id) => IdentityChoice::Saved(id),
+				None => IdentityChoice::Default,
+			},
+		};
+		let (identity, identity_id) =
+			choose_identity(&self.identities, choice, self.default_paths)?;
+		params.identity = Some(identity);
+		if let Some(n) = &self.nickname {
+			params.nickname = n.clone();
+		} else if params.nickname.is_empty() {
+			params.nickname = "teas-cli".into();
+		}
+		params.server_password = self.server_password.clone().or(params.server_password);
+		params.default_channel = self.channel.clone().or(params.default_channel);
+		params.default_channel_password = self.channel_password.clone();
+		params.verbose = self.verbose;
+		Ok((params, identity_id))
+	}
+}
+/// Where earlier versions of the CLI kept their one identity, outside the database.
+const LEGACY_IDENTITY: teas_store::SecretKey = teas_store::SecretKey::Identity(0);
+
+/// Saved identities and bookmarks. A custom `--data-dir` gets its own keychain service,
+/// since secrets are stored by database id.
+fn store(paths: &Paths, data_dir: Option<&std::path::Path>) -> Result<(Identities, Bookmarks)> {
+	let db = Arc::new(Mutex::new(Database::open(&paths.database_file())?));
+	let namespace = data_dir.map(|d| d.canonicalize().unwrap_or_else(|_| d.to_owned()));
+	let secrets: Arc<dyn teas_store::SecretStore> = Arc::from(teas_store::secret_store(
+		&paths.data_dir,
+		namespace.as_ref().and_then(|p| p.to_str()),
+	));
+	let identities = Identities::new(db.clone(), secrets.clone());
+	Ok((identities.clone(), Bookmarks::new(db, secrets, identities)))
+}
+
+fn bookmark_command(ids: &Identities, bookmarks: &Bookmarks, action: BookmarkAction) -> Result<()> {
+	match action {
+		BookmarkAction::List => {
+			let names: HashMap<_, _> = ids.list()?.into_iter().map(|i| (i.id, i.name)).collect();
+			for b in bookmarks.list()? {
+				let identity = b.identity.and_then(|i| names.get(&i)).map_or("-", |n| n.as_str());
+				let password =
+					b.id.map(|id| bookmarks.has_password(id)).transpose()?.unwrap_or(false);
+				println!(
+					"{:<16} {:<28} nickname {:<12} identity {:<10} channel {:<12}{}",
+					b.name,
+					b.address,
+					if b.nickname.is_empty() { "-" } else { &b.nickname },
+					identity,
+					if b.default_channel.is_empty() { "-" } else { &b.default_channel },
+					if password { "  password saved" } else { "" },
+				);
+			}
+		}
+		BookmarkAction::Add {
+			name,
+			address,
+			nickname,
+			identity,
+			channel,
+			server_password,
+			no_server_password,
+		} => {
+			let existing = bookmarks.find_by_name(&name)?;
+			let identity = identity.map(|n| find_identity(ids, &n).map(|i| i.id)).transpose()?;
+			let b = teas_store::Bookmark {
+				id: existing.as_ref().and_then(|b| b.id),
+				name,
+				address,
+				nickname: nickname
+					.or_else(|| existing.as_ref().map(|b| b.nickname.clone()))
+					.unwrap_or_default(),
+				identity: identity.or_else(|| existing.as_ref().and_then(|b| b.identity)),
+				default_channel: channel
+					.or_else(|| existing.as_ref().map(|b| b.default_channel.clone()))
+					.unwrap_or_default(),
+			};
+			let password = match (&server_password, no_server_password) {
+				(Some(pw), _) => PasswordChange::Set(pw),
+				(None, true) => PasswordChange::Clear,
+				(None, false) => PasswordChange::Keep,
+			};
+			bookmarks.save(&b, password)?;
+			println!("{} \"{}\"", if existing.is_some() { "updated" } else { "added" }, b.name);
+		}
+		BookmarkAction::Delete { name } => {
+			let b = bookmarks
+				.find_by_name(&name)?
+				.with_context(|| format!("no bookmark named \"{name}\""))?;
+			bookmarks.delete(b.id.expect("saved bookmarks have an id"))?;
+		}
+	}
+	Ok(())
+}
+
+fn find_identity(ids: &Identities, name: &str) -> Result<IdentityInfo> {
+	ids.find_by_name(name)?
+		.with_context(|| format!("no identity named \"{name}\" (see `identity list`)"))
+}
+
+fn identity_command(ids: &Identities, action: IdentityAction) -> Result<()> {
+	match action {
+		IdentityAction::List => {
+			for i in ids.list()? {
+				println!("{:<20} level {:>2}  {}", i.name, i.level, i.uid);
+			}
+		}
+		IdentityAction::New { name } => {
+			let i = ids.create(&name)?;
+			println!("created \"{}\": {} (level {})", i.name, i.uid, i.level);
+		}
+		IdentityAction::Import { name, source } => {
+			let text = if source == "-" {
+				std::io::read_to_string(std::io::stdin())?
+			} else if std::path::Path::new(&source).is_file() {
+				std::fs::read_to_string(&source)?
+			} else {
+				source
+			};
+			let i = ids.import(&name, &text)?;
+			println!("imported \"{}\": {} (level {})", i.name, i.uid, i.level);
+		}
+		IdentityAction::Export { name } => {
+			println!("{}", ids.export(find_identity(ids, &name)?.id)?)
+		}
+		IdentityAction::Rename { name, new_name } => {
+			ids.rename(find_identity(ids, &name)?.id, &new_name)?;
+		}
+		IdentityAction::Delete { name } => ids.delete(find_identity(ids, &name)?.id)?,
+		IdentityAction::Level { name, level } => {
+			let i = find_identity(ids, &name)?;
+			eprintln!("raising \"{}\" from level {} to {level}…", i.name, i.level);
+			println!("level {}", ids.raise_level(i.id, level)?);
+		}
+	}
+	Ok(())
+}
+
+/// Which identity to connect with.
+enum IdentityChoice {
+	Saved(IdentityId),
+	/// A key in `<counter>V<key>` format, not saved.
+	Given(String),
+	/// The first saved one, else the one earlier versions kept in the keychain, else a new
+	/// "Default".
+	Default,
+}
+
+/// The identity's key, and its id if it is a saved one.
+fn choose_identity(
+	ids: &Identities,
+	choice: IdentityChoice,
+	default_paths: bool,
+) -> Result<(String, Option<IdentityId>)> {
+	match choice {
+		IdentityChoice::Saved(id) => return Ok((ids.export(id)?, Some(id))),
+		IdentityChoice::Given(key) => return Ok((key, None)),
+		IdentityChoice::Default => {}
+	}
+	let saved = match ids.list()?.into_iter().next() {
+		Some(i) => i,
+		None => {
+			let legacy = default_paths
+				.then(|| teas_store::default_secret_store().get(&LEGACY_IDENTITY).ok().flatten())
+				.flatten();
+			match legacy {
+				Some(key) => ids.import("Default", &key)?,
+				None => {
+					eprintln!("[identity] creating identity \"Default\"");
+					ids.create("Default")?
+				}
+			}
+		}
+	};
+	Ok((ids.export(saved.id)?, Some(saved.id)))
+}
+
+/// The open server tabs of `connect`.
+struct Tabs {
+	open: Vec<ConnectionId>,
+	current: Option<ConnectionId>,
+	addresses: HashMap<ConnectionId, String>,
+	identities: HashMap<ConnectionId, IdentityId>,
+	greeted: HashSet<ConnectionId>,
+	/// Set once a second tab opens; from then on output names its tab.
+	several: bool,
+}
+
+impl Tabs {
+	/// Output prefix naming the tab, once there has been more than one.
+	fn tag(&self, id: ConnectionId) -> String {
+		if self.several { format!("[#{}] ", id.0) } else { String::new() }
+	}
+
+	fn open(&mut self, client: &Client, resolver: &Resolver, target: &str) -> Result<ConnectionId> {
+		let (params, identity_id) = resolver.resolve(target)?;
+		let address = params.address.clone();
+		let id = client.connect(params);
+		self.open.push(id);
+		self.several |= self.open.len() > 1;
+		self.current = Some(id);
+		self.addresses.insert(id, address);
+		if let Some(i) = identity_id {
+			self.identities.insert(id, i);
+		}
+		Ok(id)
+	}
+
+	fn closed(&mut self, id: ConnectionId) {
+		self.open.retain(|t| *t != id);
+		if self.current == Some(id) {
+			self.current = self.open.first().copied();
+		}
+	}
+
+	fn disconnect_all(&self, client: &Client) {
+		for id in &self.open {
+			client.dispatch(Action::Disconnect { connection: *id, message: None });
+		}
+	}
+}
+
+async fn connect(paths: Paths, resolver: Resolver, opts: ConnectOpts) -> Result<()> {
 	let db = Arc::new(Mutex::new(Database::open(&paths.database_file())?));
 	let settings = Settings::load(&paths.settings_file())?;
-	let secrets = teas_store::default_secret_store();
-	if opts.params.identity.is_none() {
-		opts.params.identity = secrets.get(&IDENTITY_SECRET).ok().flatten();
-	}
 
 	let mut config = ClientConfig { store: Some(db), ..Default::default() };
 	let mut headless = None;
@@ -231,31 +593,53 @@ async fn connect(paths: Paths, mut opts: ConnectOpts) -> Result<()> {
 
 	let client = Client::new(tokio::runtime::Handle::current(), config);
 	let mut events = client.subscribe();
-	let id = client.connect(opts.params.clone());
-	eprintln!("Type a message and press Enter. Commands: /tree /join <id> /pm <client id> <text>");
-	eprintln!("  /poke <client id> <text> /mute /unmute /away [msg] /back /quit");
+	let mut tabs = Tabs {
+		open: Vec::new(),
+		current: None,
+		addresses: HashMap::new(),
+		identities: HashMap::new(),
+		greeted: HashSet::new(),
+		several: false,
+	};
+	for target in &opts.targets {
+		tabs.open(&client, &resolver, target)?;
+	}
+	// The first tab is the one typed into; the first connection also carries voice.
+	tabs.current = tabs.open.first().copied();
+	eprintln!(
+		"Type a message and press Enter. Commands: /tree /join <id> [password] /pm <client id> <text>"
+	);
+	eprintln!("  /server <text> /poke <client id> <text> /mute /unmute /away [msg] /back /quit");
+	eprintln!(
+		"  /whisper <client id>… #<channel id>… | off  /tabs /tab <n> /connect <bookmark or address>"
+	);
 
 	let mut stdin = BufReader::new(tokio::io::stdin()).lines();
 	let mut stdin_open = true;
-	let mut greeted = false;
-	let mut names = std::collections::HashMap::new();
+	let mut names = HashMap::new();
 	let deadline = opts.duration.map(|d| tokio::time::Instant::now() + d);
 	let mut quitting = false;
 	loop {
 		tokio::select! {
 			_ = async { tokio::time::sleep_until(deadline.unwrap()).await }, if deadline.is_some() && !quitting => {
 				quitting = true;
-				client.dispatch(Action::Disconnect { connection: id, message: None });
+				tabs.disconnect_all(&client);
 			}
 			n = events.recv() => {
 				let Ok(n) = n else { continue };
+				let tag = n.connection().map(|c| tabs.tag(c)).unwrap_or_default();
 				match n {
-					Notification::Status { status, .. } => {
-						eprintln!("[status] {status:?}");
+					Notification::Status { connection, status } => {
+						eprintln!("{tag}[status] {status:?}");
 						match status {
-							ConnectionStatus::Disconnected => break,
+							ConnectionStatus::Disconnected => {
+								tabs.closed(connection);
+								if tabs.open.is_empty() {
+									break;
+								}
+							}
 							ConnectionStatus::Failed { .. } => {
-								eprintln!("Connection failed. /reconnect or /quit.");
+								eprintln!("{tag}Connection failed. /reconnect or /quit.");
 							}
 							_ => {}
 						}
@@ -266,43 +650,51 @@ async fn connect(paths: Paths, mut opts: ConnectOpts) -> Result<()> {
 							ChatKey::Channel(c) => format!("channel {c}"),
 							ChatKey::Private { .. } => "private".to_string(),
 						};
-						println!("[{place}] {}: {}", message.sender_name, message.body);
+						println!("{tag}[{place}] {}: {}", message.sender_name, message.body);
 					}
 					Notification::Poke { from_name, text, .. } => {
-						println!("[poke] {from_name}: {text}");
+						println!("{tag}[poke] {from_name}: {text}");
 					}
-					Notification::Talking { client: c, talking, .. } => {
+					Notification::Talking { connection, client: c, talking } => {
 						// The talker may already have left when "stopped" arrives; remember names.
-						if let Some(name) = client.state(id).and_then(|s| s.clients.get(&c).map(|c| c.name.clone())) {
-							names.insert(c, name);
+						if let Some(name) = client.state(connection).and_then(|s| s.clients.get(&c).map(|c| c.name.clone())) {
+							names.insert((connection, c), name);
 						}
-						let name = names.get(&c).cloned().unwrap_or_else(|| format!("client {c}"));
-						eprintln!("[voice] {name} {}", if talking { "talking" } else { "stopped" });
+						let name = names.get(&(connection, c)).cloned().unwrap_or_else(|| format!("client {c}"));
+						eprintln!("{tag}[voice] {name} {}", if talking { "talking" } else { "stopped" });
 					}
 					Notification::OwnTalking { talking } => {
 						eprintln!("[voice] you {}", if talking { "are talking" } else { "stopped" });
 					}
 					Notification::CommandFailed { what, error, .. } => {
-						eprintln!("[error] {what}: {error}");
+						eprintln!("{tag}[error] {what}: {error}");
 					}
-					Notification::IdentityCreated { export, uid, .. } => {
-						eprintln!("[identity] created {uid}");
-						if let Err(e) = secrets.set(&IDENTITY_SECRET, &export) {
-							eprintln!("[identity] could not save it: {e}");
+					// Not expected: the CLI always passes an identity.
+					Notification::IdentityCreated { uid, .. } => {
+						eprintln!("{tag}[identity] created {uid} (not saved)");
+					}
+					Notification::IdentityUpgraded { connection, export, level } => {
+						eprintln!("{tag}[identity] the server required a higher level; raised it to {level}");
+						if let Some(id) = tabs.identities.get(&connection)
+							&& let Err(e) = resolver.identities.update_from_connection(*id, &export)
+						{
+							eprintln!("{tag}[identity] could not save it: {e}");
 						}
 					}
 					// Greet once the channel list and our own client are known.
-					Notification::State { state, .. }
-						if !greeted && state.own_channel().is_some() && !state.channels.is_empty() =>
+					Notification::State { connection, state }
+						if !tabs.greeted.contains(&connection)
+							&& state.own_channel().is_some()
+							&& !state.channels.is_empty() =>
 					{
-						greeted = true;
-						eprintln!("[server] {}", state.name);
-						print_tree(&client, id);
-						if let Some(text) = opts.message.take() {
+						tabs.greeted.insert(connection);
+						eprintln!("{tag}[server] {}", state.name);
+						print_tree(&client, connection, &tag);
+						if let Some(text) = &opts.message {
 							client.dispatch(Action::SendMessage {
-								connection: id,
+								connection,
 								target: MessageTarget::Channel,
-								text,
+								text: text.clone(),
 							});
 						}
 					}
@@ -314,11 +706,38 @@ async fn connect(paths: Paths, mut opts: ConnectOpts) -> Result<()> {
 					stdin_open = false;
 					// Without --duration, closing stdin ends the session.
 					if deadline.is_none() {
-						client.dispatch(Action::Disconnect { connection: id, message: None });
+						tabs.disconnect_all(&client);
 					}
 					continue;
 				};
-				handle_line(&client, id, line.trim());
+				let line = line.trim();
+				let (cmd, rest) = line.split_once(' ').unwrap_or((line, ""));
+				match cmd {
+					"/tabs" => {
+						for id in &tabs.open {
+							let mark = if tabs.current == Some(*id) { "*" } else { " " };
+							let status = client.status(*id).map(|s| format!("{s:?}")).unwrap_or_default();
+							let server = client.state(*id).map(|s| s.name.clone()).unwrap_or_default();
+							eprintln!("{mark} #{} {} {server} {status}", id.0, tabs.addresses[id]);
+						}
+					}
+					"/tab" => match rest.parse().map(ConnectionId) {
+						Ok(id) if tabs.open.contains(&id) => {
+							tabs.current = Some(id);
+							eprintln!("typing into #{}", id.0);
+						}
+						_ => eprintln!("usage: /tab <n>  (numbers are shown by /tabs)"),
+					},
+					"/connect" if !rest.is_empty() => match tabs.open(&client, &resolver, rest) {
+						Ok(id) => eprintln!("opened #{}", id.0),
+						Err(e) => eprintln!("[error] {e:#}"),
+					},
+					"/connect" => eprintln!("usage: /connect <bookmark or address>"),
+					_ => match tabs.current {
+						Some(id) => handle_line(&client, id, line),
+						None => eprintln!("no open tab; /connect <bookmark or address>"),
+					},
+				}
 			}
 		}
 	}
@@ -341,17 +760,28 @@ async fn connect(paths: Paths, mut opts: ConnectOpts) -> Result<()> {
 	Ok(())
 }
 
-fn handle_line(client: &Client, id: teas_client::ConnectionId, line: &str) {
+fn handle_line(client: &Client, id: ConnectionId, line: &str) {
 	let (cmd, rest) = line.split_once(' ').unwrap_or((line, ""));
 	let action = match cmd {
 		"" => return,
 		"/quit" => Action::Disconnect { connection: id, message: Some(rest.to_string()) },
 		"/reconnect" => Action::Reconnect { connection: id },
-		"/tree" => return print_tree(client, id),
-		"/join" => match rest.parse() {
-			Ok(channel) => Action::SwitchChannel { connection: id, channel, password: None },
-			Err(_) => return eprintln!("usage: /join <channel id>  (ids are shown by /tree)"),
-		},
+		"/tree" => return print_tree(client, id, ""),
+		"/join" => {
+			let (channel, password) = rest.split_once(' ').unwrap_or((rest, ""));
+			match channel.parse() {
+				Ok(channel) => Action::SwitchChannel {
+					connection: id,
+					channel,
+					password: (!password.is_empty()).then(|| password.to_string()),
+				},
+				Err(_) => {
+					return eprintln!(
+						"usage: /join <channel id> [password]  (ids are shown by /tree)"
+					);
+				}
+			}
+		}
 		"/pm" | "/poke" => {
 			let Some((target, text)) = rest.split_once(' ') else {
 				return eprintln!("usage: {cmd} <client id> <text>");
@@ -367,6 +797,14 @@ fn handle_line(client: &Client, id: teas_client::ConnectionId, line: &str) {
 				Action::Poke { connection: id, client: target, text: text.into() }
 			}
 		}
+		"/server" if !rest.is_empty() => {
+			Action::SendMessage { connection: id, target: MessageTarget::Server, text: rest.into() }
+		}
+		"/server" => return eprintln!("usage: /server <text>"),
+		"/whisper" => match parse_whisper(rest) {
+			Ok(target) => Action::SetWhisper(target),
+			Err(e) => return eprintln!("{e}"),
+		},
 		"/mute" => Action::SetInputMuted(true),
 		"/unmute" => Action::SetInputMuted(false),
 		"/away" => Action::SetAway {
@@ -384,18 +822,34 @@ fn handle_line(client: &Client, id: teas_client::ConnectionId, line: &str) {
 	client.dispatch(action);
 }
 
-fn print_tree(client: &Client, id: teas_client::ConnectionId) {
+/// `/whisper 12 15 #3`: clients 12 and 15 and channel 3; `/whisper off` or no targets stops.
+fn parse_whisper(rest: &str) -> Result<Option<teas_audio::WhisperTarget>, String> {
+	let usage = "usage: /whisper <client id>… #<channel id>…  or  /whisper off";
+	if rest.is_empty() || rest == "off" {
+		return Ok(None);
+	}
+	let mut target = teas_audio::WhisperTarget::default();
+	for word in rest.split_whitespace() {
+		match word.strip_prefix('#') {
+			Some(ch) => target.channels.push(ch.parse().map_err(|_| usage)?),
+			None => target.clients.push(word.parse().map_err(|_| usage)?),
+		}
+	}
+	Ok(Some(target))
+}
+
+fn print_tree(client: &Client, id: ConnectionId, tag: &str) {
 	let Some(state) = client.state(id) else { return };
 	for row in state.tree_rows(|_| false) {
 		match row {
 			TreeRow::Channel { id, depth } => {
 				let ch = &state.channels[&id];
-				eprintln!("{}# {} [{}]", "  ".repeat(depth), ch.name, ch.id);
+				eprintln!("{tag}{}# {} [{}]", "  ".repeat(depth), ch.name, ch.id);
 			}
 			TreeRow::Client { id, depth } => {
 				let c = &state.clients[&id];
 				let me = if id == state.own_client { " (you)" } else { "" };
-				eprintln!("{}- {} [{}]{me}", "  ".repeat(depth), c.name, c.id);
+				eprintln!("{tag}{}- {} [{}]{me}", "  ".repeat(depth), c.name, c.id);
 			}
 		}
 	}

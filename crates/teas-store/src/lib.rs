@@ -9,6 +9,7 @@
 
 mod db;
 mod paths;
+mod secret_file;
 mod secrets;
 mod settings;
 
@@ -17,7 +18,8 @@ pub use db::{
 	NewMessage, SCHEMA_VERSION, SearchHit,
 };
 pub use paths::Paths;
-pub use secrets::{MemorySecrets, SecretKey, SecretStore, default_secret_store};
+pub use secret_file::EncryptedFileSecrets;
+pub use secrets::{MemorySecrets, SecretKey, SecretStore, default_secret_store, secret_store};
 pub use settings::{ActivationMode, Appearance, AudioSettings, PrivacySettings, Settings, Theme};
 
 /// Errors produced by the store.

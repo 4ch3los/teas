@@ -4,17 +4,23 @@
 //! Nothing above this crate talks to `tsclientlib` directly.
 
 mod action;
+mod bookmark;
 mod chat;
 mod client;
 mod connection;
+mod identity;
 mod notify;
+mod replay;
 mod state;
 mod voice;
 
 pub use action::{Action, ConnectParams, LifecycleEvent, MessageTarget};
+pub use bookmark::{BookmarkError, Bookmarks, PasswordChange};
 pub use chat::{ChatBuffers, ChatKey, ChatMessage};
 pub use client::{Client, ClientConfig};
+pub use identity::{DEFAULT_LEVEL, Identities, IdentityError, IdentityInfo};
 pub use notify::Notification;
+pub use replay::{RecordedLine, Recording, ReplayError, redact_command};
 pub use state::{
 	ChannelInfo, ChannelKind, ClientInfo, ConnectionId, ConnectionStatus, ServerState, SpacerAlign,
 	TreeRow, parse_spacer,

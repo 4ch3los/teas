@@ -173,8 +173,20 @@ async fn wait_or_command(
 	}
 }
 
-fn set_status(id: ConnectionId, shared: &RwLock<Shared>, ctx: &Inner, status: ConnectionStatus) {
-	shared.write().unwrap().status = Some(status.clone());
+/// Record and publish a status change. Setting the same status again publishes nothing.
+pub(crate) fn set_status(
+	id: ConnectionId,
+	shared: &RwLock<Shared>,
+	ctx: &Inner,
+	status: ConnectionStatus,
+) {
+	{
+		let mut shared = shared.write().unwrap();
+		if shared.status.as_ref() == Some(&status) {
+			return;
+		}
+		shared.status = Some(status.clone());
+	}
 	ctx.publish(Notification::Status { connection: id, status });
 }
 
@@ -268,6 +280,17 @@ async fn session(
 			Ok(Some(Ok(StreamItem::IdentityLevelIncreasing(level)))) => {
 				info!(?id, level, "server requires a higher identity level, computing");
 			}
+			Ok(Some(Ok(StreamItem::IdentityLevelIncreased))) => {
+				if let Some(upgraded) = con.get_options().get_identity() {
+					info!(?id, level = upgraded.level(), "identity level increased");
+					*identity = Some(upgraded.clone());
+					ctx.publish(Notification::IdentityUpgraded {
+						connection: id,
+						export: export_identity(upgraded),
+						level: upgraded.level(),
+					});
+				}
+			}
 			Ok(Some(Ok(_))) => {}
 			Ok(Some(Err(e))) => return classify(&e),
 			Ok(None) => return Ended::Retry("connection closed while connecting".into()),
@@ -277,19 +300,19 @@ async fn session(
 	}
 
 	set_status(id, shared, ctx, ConnectionStatus::Connected);
-	publish_state(id, &con, shared, ctx);
-	if let Ok(state) = con.get_state()
-		&& let Some(store) = &ctx.store
-	{
-		let _ = store.lock().unwrap().touch_recent_server(&params.address, now_ms());
-		debug!(server = %state.server.name, "connected");
+	if let Ok(book) = con.get_state() {
+		publish_state(id, book, shared, ctx);
+		if let Some(store) = &ctx.store {
+			let _ = store.lock().unwrap().touch_recent_server(&params.address, now_ms());
+		}
+		debug!(server = %book.server.name, "connected");
 	}
 
 	let mut talking: HashSet<u16> = HashSet::new();
 	let mut own_talking = false;
 	let mut talk_tick = tokio::time::interval(Duration::from_millis(100));
 	let mut pending: HashMap<MessageHandle, &'static str> = HashMap::new();
-	let mut removed_by_server: Option<String> = None;
+	let mut removed_by_server: Option<Removal> = None;
 
 	loop {
 		enum Step {
@@ -373,33 +396,19 @@ async fn session(
 			}
 			Step::Event(None) => {
 				return match removed_by_server {
-					Some(reason) => Ended::Fatal(reason),
+					Some(Removal { reason, fatal: true }) => Ended::Fatal(reason),
+					Some(Removal { reason, fatal: false }) => Ended::Retry(reason),
 					None => Ended::Retry("connection closed by server".into()),
 				};
 			}
 			Step::Event(Some(Err(e))) => return classify(&e),
 			Step::Event(Some(Ok(item))) => match item {
 				StreamItem::BookEvents(events) => {
-					let own = con.get_state().map(|s| s.own_client).ok();
-					for ev in &events {
-						match ev {
-							Event::Message { target, invoker, message } => {
-								handle_message(id, &con, target, invoker, message, shared, ctx);
-							}
-							Event::PropertyRemoved {
-								id: tsclientlib::events::PropertyId::Client(c),
-								invoker,
-								..
-							} if Some(*c) == own => {
-								removed_by_server = Some(match invoker {
-									Some(i) => format!("removed from the server by {}", i.name),
-									None => "removed from the server".into(),
-								});
-							}
-							_ => {}
-						}
+					if let Ok(book) = con.get_state()
+						&& let Some(removal) = apply_book_events(id, book, &events, shared, ctx)
+					{
+						removed_by_server = Some(removal);
 					}
-					publish_state(id, &con, shared, ctx);
 				}
 				StreamItem::Audio(packet) => {
 					if ctx.voice().plays_from(id)
@@ -460,8 +469,11 @@ async fn drain(con: &mut tsclientlib::Connection) {
 }
 
 fn classify(e: &tsclientlib::Error) -> Ended {
-	use tsclientlib::Error as E;
+	use tsclientlib::{Error as E, TsError};
 	match e {
+		// After a long network outage the server still holds our old client until it times
+		// out, and refuses the new one as a clone. Retrying gets in once the old one is gone.
+		E::ConnectTs(TsError::ClientTooManyClonesConnected) => Ended::Retry(e.to_string()),
 		E::ConnectTs(_) | E::IdentityLevel(_) | E::ServerUidMismatch(_) => {
 			Ended::Fatal(e.to_string())
 		}
@@ -525,13 +537,75 @@ fn apply_command(
 	}
 }
 
-fn publish_state(
+/// Turn one batch of book events into chat messages, pokes and a new state snapshot.
+///
+/// Shared by live connections and [`crate::replay`], so recorded sessions exercise the same
+/// code. Returns why, if the batch removed our own client from the server.
+pub(crate) fn apply_book_events(
 	id: ConnectionId,
-	con: &tsclientlib::Connection,
+	book: &tsclientlib::data::Connection,
+	events: &[Event],
+	shared: &RwLock<Shared>,
+	ctx: &Inner,
+) -> Option<Removal> {
+	let mut removed = None;
+	for ev in events {
+		match ev {
+			Event::Message { target, invoker, message } => {
+				handle_message(id, book, target, invoker, message, shared, ctx);
+			}
+			Event::PropertyRemoved {
+				id: tsclientlib::events::PropertyId::Client(c),
+				invoker,
+				extra,
+				..
+			} if *c == book.own_client => {
+				removed =
+					Some(Removal::new(invoker.as_ref().map(|i| i.name.as_str()), extra.reason));
+			}
+			_ => {}
+		}
+	}
+	publish_state(id, book, shared, ctx);
+	removed
+}
+
+/// Why the server removed our own client, and whether reconnecting can help.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Removal {
+	pub reason: String,
+	/// Kicks and bans: connecting again would be rude or fail the same way.
+	pub fatal: bool,
+}
+
+impl Removal {
+	/// `by` is the invoker's name. The server's free-text message is not part of
+	/// `tsclientlib`'s event, only the reason code.
+	pub fn new(by: Option<&str>, reason: Option<tsclientlib::Reason>) -> Self {
+		use tsclientlib::Reason as R;
+		let by = |what: &str| match by {
+			Some(name) => format!("{what} by {name}"),
+			None => what.to_owned(),
+		};
+		let (reason, fatal) = match reason {
+			Some(R::KickServer) => (by("kicked from the server"), true),
+			Some(R::KickServerBan) => (by("banned from the server"), true),
+			Some(R::Serverstop | R::ClientdisconnectServerShutdown) => {
+				("the server shut down".to_owned(), false)
+			}
+			Some(R::LostConnection) => ("the server lost the connection".to_owned(), false),
+			_ => (by("removed from the server"), true),
+		};
+		Self { reason, fatal }
+	}
+}
+
+pub(crate) fn publish_state(
+	id: ConnectionId,
+	book: &tsclientlib::data::Connection,
 	shared: &RwLock<Shared>,
 	ctx: &Inner,
 ) {
-	let Ok(book) = con.get_state() else { return };
 	let state = Arc::new(ServerState::from_book(book));
 	shared.write().unwrap().state = state.clone();
 	ctx.publish(Notification::State { connection: id, state });
@@ -565,14 +639,13 @@ pub(crate) fn chat_for(
 
 fn handle_message(
 	id: ConnectionId,
-	con: &tsclientlib::Connection,
+	book: &tsclientlib::data::Connection,
 	target: &TsTarget,
 	invoker: &tsclientlib::Invoker,
 	text: &str,
 	shared: &RwLock<Shared>,
 	ctx: &Inner,
 ) {
-	let Ok(book) = con.get_state() else { return };
 	if let TsTarget::Poke(_) = target {
 		ctx.publish(Notification::Poke {
 			connection: id,
@@ -584,13 +657,14 @@ fn handle_message(
 	}
 	let state = ServerState::from_book(book);
 	let Some((chat, _)) = chat_for(&state, target, invoker.id.0) else { return };
-	let message = ChatMessage {
+	let mut message = ChatMessage {
 		sender_id: invoker.id.0,
 		sender_uid: invoker.uid.as_ref().map(|u| u.as_ref().to_string()).unwrap_or_default(),
 		sender_name: invoker.name.clone(),
 		body: text.to_owned(),
 		sent_at: now_ms(),
 		own: invoker.id.0 == state.own_client,
+		history_id: None,
 	};
 
 	if let Some(store) = &ctx.store {
@@ -608,8 +682,9 @@ fn handle_message(
 			body: &message.body,
 			sent_at: message.sent_at,
 		});
-		if let Err(e) = res {
-			warn!(%e, "could not store message");
+		match res {
+			Ok(row) => message.history_id = Some(row),
+			Err(e) => warn!(%e, "could not store message"),
 		}
 	}
 
@@ -628,6 +703,38 @@ pub(crate) fn now_ms() -> i64 {
 mod tests {
 	use super::*;
 	use crate::state::tests::sample;
+
+	#[test]
+	fn clone_refusal_is_retried() {
+		use tsclientlib::{Error as E, TsError};
+		let clones = E::ConnectTs(TsError::ClientTooManyClonesConnected);
+		assert!(matches!(classify(&clones), Ended::Retry(_)));
+		let password = E::ConnectTs(TsError::ServerInvalidPassword);
+		assert!(matches!(classify(&password), Ended::Fatal(_)));
+	}
+
+	#[test]
+	fn removal_reasons() {
+		use tsclientlib::Reason as R;
+		let r = |by, reason| {
+			let r = Removal::new(by, reason);
+			(r.reason, r.fatal)
+		};
+		assert_eq!(
+			r(Some("op"), Some(R::KickServer)),
+			("kicked from the server by op".into(), true)
+		);
+		assert_eq!(
+			r(Some("op"), Some(R::KickServerBan)),
+			("banned from the server by op".into(), true)
+		);
+		assert_eq!(r(None, Some(R::Serverstop)), ("the server shut down".into(), false));
+		assert_eq!(
+			r(None, Some(R::ClientdisconnectServerShutdown)),
+			("the server shut down".into(), false)
+		);
+		assert_eq!(r(None, None), ("removed from the server".into(), true));
+	}
 
 	#[test]
 	fn routes_messages_to_chats() {

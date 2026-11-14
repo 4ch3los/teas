@@ -13,6 +13,7 @@ use crate::action::{Action, ConnectParams, LifecycleEvent};
 use crate::chat::{ChatBuffers, ChatKey};
 use crate::connection::{self, Command, Shared};
 use crate::notify::Notification;
+use crate::replay::{self, Recording, ReplayError};
 use crate::state::{ConnectionId, ConnectionStatus, ServerState};
 use crate::voice::{VoiceIo, VoiceState};
 
@@ -195,6 +196,11 @@ impl Client {
 					a.set_user_muted(TalkerId { connection: connection.0, client }, muted);
 				}
 			}
+			Action::SetWhisper(target) => {
+				if let Some(a) = &inner.audio {
+					a.set_whisper(target);
+				}
+			}
 			Action::StartVoice { connection } => inner.update_voice(|v| v.start(connection)),
 			Action::HoldVoice => inner.update_voice(VoiceState::hold),
 			Action::ResumeVoice => inner.update_voice(VoiceState::resume),
@@ -239,6 +245,26 @@ impl Client {
 		if let Some(c) = self.inner.conns.lock().unwrap().get(&id) {
 			c.shared.write().unwrap().chats.focus(chat);
 		}
+	}
+
+	/// Replay a recorded session (see [`Recording`]) as a new connection.
+	///
+	/// Runs synchronously through the same event handling as a live connection: the
+	/// connection then shows the recorded server's state and chats, and all notifications
+	/// were published. The connection keeps its final status: disconnected if the recording
+	/// ends with our own disconnect, failed if we were kicked, otherwise connected. Its state
+	/// and chats stay readable until it is closed; actions sent to it are ignored.
+	pub fn replay(&self, recording: &Recording) -> Result<ConnectionId, ReplayError> {
+		let id = ConnectionId(self.next_id.fetch_add(1, Ordering::Relaxed));
+		// Nobody reads commands for a replayed connection; Disconnect just drops it.
+		let (tx, _rx) = mpsc::unbounded_channel();
+		let shared = Arc::new(RwLock::new(Shared::default()));
+		self.inner.conns.lock().unwrap().insert(id, ConnHandle { tx, shared: shared.clone() });
+		let result = replay::run(id, recording, &shared, &self.inner);
+		if result.is_err() {
+			self.inner.conns.lock().unwrap().remove(&id);
+		}
+		result.map(|()| id)
 	}
 
 	fn with_shared<R>(&self, id: ConnectionId, f: impl FnOnce(&Shared) -> R) -> Option<R> {

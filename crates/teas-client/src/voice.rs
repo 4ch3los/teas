@@ -3,7 +3,7 @@
 //! This is a first-class object so that CallKit on iOS (and Android's telecom API) can drive
 //! it: start, hold, resume, mute and end map one to one onto call actions.
 
-use teas_audio::{InAudioBuf, TalkerId};
+use teas_audio::{InAudioBuf, TalkerId, WhisperTarget};
 
 use crate::state::ConnectionId;
 
@@ -87,6 +87,7 @@ pub trait VoiceIo: Send + Sync {
 	fn set_push_to_talk(&self, pressed: bool);
 	fn set_user_volume(&self, id: TalkerId, volume: f32);
 	fn set_user_muted(&self, id: TalkerId, muted: bool);
+	fn set_whisper(&self, target: Option<WhisperTarget>);
 	fn is_transmitting(&self) -> bool;
 }
 
@@ -121,6 +122,10 @@ impl VoiceIo for teas_audio::AudioEngine {
 
 	fn set_user_muted(&self, id: TalkerId, muted: bool) {
 		self.mixer().set_user_muted(id, muted)
+	}
+
+	fn set_whisper(&self, target: Option<WhisperTarget>) {
+		self.capture().set_whisper(target)
 	}
 
 	fn is_transmitting(&self) -> bool {

@@ -52,6 +52,14 @@ pub enum Notification {
 		export: String,
 		uid: String,
 	},
+	/// The server required a higher security level and the connection raised it. Save the
+	/// new export over the old one (see `Identities::update_from_connection`) so the work is
+	/// not repeated next time.
+	IdentityUpgraded {
+		connection: ConnectionId,
+		export: String,
+		level: u8,
+	},
 	Voice(VoiceState),
 }
 
@@ -64,7 +72,8 @@ impl Notification {
 			| Notification::Poke { connection, .. }
 			| Notification::Talking { connection, .. }
 			| Notification::CommandFailed { connection, .. }
-			| Notification::IdentityCreated { connection, .. } => Some(*connection),
+			| Notification::IdentityCreated { connection, .. }
+			| Notification::IdentityUpgraded { connection, .. } => Some(*connection),
 			Notification::OwnTalking { .. } | Notification::Voice(_) => None,
 		}
 	}

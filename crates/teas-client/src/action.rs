@@ -91,6 +91,9 @@ pub enum Action {
 		client: u16,
 		muted: bool,
 	},
+	/// Whisper to these clients and channels of the voice connection instead of talking to
+	/// the current channel; `None` talks to the channel again.
+	SetWhisper(Option<teas_audio::WhisperTarget>),
 	/// Make this connection the one that carries our voice.
 	StartVoice {
 		connection: ConnectionId,

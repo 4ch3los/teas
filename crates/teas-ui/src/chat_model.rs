@@ -19,7 +19,7 @@ use crate::highlight::highlight;
 use crate::{MessageItem, SegmentKind};
 
 /// A message as it comes from the client or the database.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RawMessage {
 	pub id: i64,
 	pub sender: String,

@@ -4,6 +4,7 @@ use std::sync::Mutex;
 use crate::Result;
 
 /// Keychain service name under which all Teas secrets are stored.
+#[cfg(all(feature = "keyring", not(any(target_os = "ios", target_os = "android"))))]
 const SERVICE: &str = "Teas";
 
 /// What a secret belongs to. Turned into the keychain account name.
@@ -18,7 +19,7 @@ pub enum SecretKey {
 }
 
 impl SecretKey {
-	fn account(&self) -> String {
+	pub(crate) fn account(&self) -> String {
 		match self {
 			SecretKey::Identity(id) => format!("identity/{id}"),
 			SecretKey::ServerPassword(id) => format!("bookmark/{id}/password"),
@@ -62,15 +63,20 @@ mod os {
 	use crate::Error;
 
 	/// The OS keychain: macOS Keychain, Windows Credential Manager, Secret Service.
-	pub struct KeyringSecrets;
+	pub struct KeyringSecrets {
+		pub service: String,
+	}
 
-	fn entry(key: &SecretKey) -> Result<keyring::Entry> {
-		keyring::Entry::new(SERVICE, &key.account()).map_err(|e| Error::Secret(e.to_string()))
+	impl KeyringSecrets {
+		fn entry(&self, key: &SecretKey) -> Result<keyring::Entry> {
+			keyring::Entry::new(&self.service, &key.account())
+				.map_err(|e| Error::Secret(e.to_string()))
+		}
 	}
 
 	impl SecretStore for KeyringSecrets {
 		fn get(&self, key: &SecretKey) -> Result<Option<String>> {
-			match entry(key)?.get_password() {
+			match self.entry(key)?.get_password() {
 				Ok(v) => Ok(Some(v)),
 				Err(keyring::Error::NoEntry) => Ok(None),
 				Err(e) => Err(Error::Secret(e.to_string())),
@@ -78,11 +84,11 @@ mod os {
 		}
 
 		fn set(&self, key: &SecretKey, value: &str) -> Result<()> {
-			entry(key)?.set_password(value).map_err(|e| Error::Secret(e.to_string()))
+			self.entry(key)?.set_password(value).map_err(|e| Error::Secret(e.to_string()))
 		}
 
 		fn delete(&self, key: &SecretKey) -> Result<()> {
-			match entry(key)?.delete_credential() {
+			match self.entry(key)?.delete_credential() {
 				Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
 				Err(e) => Err(Error::Secret(e.to_string())),
 			}
@@ -94,18 +100,42 @@ mod os {
 	}
 }
 
-/// The best secret store on this platform.
-///
-/// Falls back to [`MemorySecrets`] (secrets are then lost on exit) and logs a warning when
-/// no keychain is available. The encrypted-file fallback described in the plan replaces
-/// this in phase 1.
+/// The OS keychain under the default service name, or memory if there is none. Only for
+/// reading what earlier versions stored there; new code uses [`secret_store`].
 pub fn default_secret_store() -> Box<dyn SecretStore> {
 	#[cfg(all(feature = "keyring", not(any(target_os = "ios", target_os = "android"))))]
 	if os::available() {
-		return Box::new(os::KeyringSecrets);
+		return Box::new(os::KeyringSecrets { service: SERVICE.to_owned() });
 	}
-	tracing::warn!(service = SERVICE, "no OS keychain available, secrets are kept in memory only");
 	Box::new(MemorySecrets::default())
+}
+
+/// The secret store for the data in `data_dir`: the OS keychain, or where there is none an
+/// encrypted file in `data_dir` with a key kept next to it
+/// ([`EncryptedFileSecrets::open_in`](crate::EncryptedFileSecrets::open_in)). Memory is the
+/// last resort, with a warning. `TEAS_SECRETS=file` picks the file even with a keychain.
+///
+/// Secrets are keyed by database ids, so each data directory needs its own keychain
+/// service: `namespace` (e.g. the directory, for `Paths::under`) names it, `None` is the
+/// default service.
+pub fn secret_store(data_dir: &std::path::Path, namespace: Option<&str>) -> Box<dyn SecretStore> {
+	let force_file = std::env::var("TEAS_SECRETS").is_ok_and(|v| v == "file");
+	#[cfg(all(feature = "keyring", not(any(target_os = "ios", target_os = "android"))))]
+	if !force_file && os::available() {
+		let service = match namespace {
+			Some(ns) => format!("{SERVICE} ({ns})"),
+			None => SERVICE.to_owned(),
+		};
+		return Box::new(os::KeyringSecrets { service });
+	}
+	let _ = (force_file, namespace);
+	match crate::EncryptedFileSecrets::open_in(data_dir) {
+		Ok(store) => Box::new(store),
+		Err(e) => {
+			tracing::warn!(%e, "no keychain and no secrets file, secrets are kept in memory only");
+			Box::new(MemorySecrets::default())
+		}
+	}
 }
 
 #[cfg(test)]

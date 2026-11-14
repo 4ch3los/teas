@@ -93,7 +93,7 @@ latency compared with the official client (phase 2). Connecting to `localhost` t
 | RUSTSEC-2026-0387 (`crypto-bigint` 0.5 timing) | Comes from `tsclientlib` → `p256` 0.13. Needs `p256` 0.14 upstream. Ignored in `deny.toml` with this reason; raise with tsclientlib |
 | macOS host builds use Homebrew's `libopus` (static) | Building bundled Opus with CMake fails on this machine's Command Line Tools (SDK 27.2 vs linker). iOS and Android always build Opus from source |
 | Secrets on iOS/Android | The `keyring` v1 front end covers desktop only; mobile keychain stores come with phases 7 and 9. Until then the store falls back to memory and logs a warning |
-| Live mode history paging | The UI pages older history from demo data only; database paging in the UI comes with phase 1 |
+| Live mode history paging | Done in phase 1: the live UI keeps history in the database and pages it (see `docs/phase-1.md`) |
 | Icons | Status glyphs are emoji placeholders; real icon set in phase 3 |
 | Start at newest message | The chat follows the bottom by re-snapping on a 16 ms timer until the variable-height list stops growing. Verified with a trace; when the app is launched in the background (as by the snapshot aid) macOS starves its timers and the first screen can still show older messages. Check in the foreground during the Mac review; if it shows up there too, move the initial scroll into Rust after the first frame |
 | Snapshot aid | `take_snapshot` sometimes fails with the FemtoVG renderer ("not supported by this FemtoVG backend"); rerun, or set `SLINT_BACKEND=winit-skia` |

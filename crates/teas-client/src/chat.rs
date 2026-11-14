@@ -24,6 +24,9 @@ pub struct ChatMessage {
 	/// Unix time in milliseconds.
 	pub sent_at: i64,
 	pub own: bool,
+	/// Row id in the message history, if it was stored. Ids grow with time, so front ends
+	/// page older history with `Database::messages(.., before_id, ..)`.
+	pub history_id: Option<i64>,
 }
 
 #[derive(Debug, Default)]
@@ -121,6 +124,7 @@ mod tests {
 			body: "hi".into(),
 			sent_at: 0,
 			own,
+			history_id: None,
 		}
 	}
 

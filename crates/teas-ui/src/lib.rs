@@ -21,7 +21,7 @@ pub mod tree;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use slint::{
@@ -32,6 +32,8 @@ use teas_client::{
 	Action, ChatKey, Client, ClientConfig, ConnectParams, ConnectionId, ConnectionStatus,
 	MessageTarget, Notification, ServerState, TreeRow, VoiceIo,
 };
+
+use teas_store::{Database, Paths};
 
 use crate::chat_model::{ChatModel, RawMessage};
 use crate::fake::Rng;
@@ -51,7 +53,12 @@ pub struct RunOptions {
 	/// Demo sizes.
 	pub demo_messages: usize,
 	pub demo_tree_rows: usize,
+	/// Keep the database below this directory instead of the per-user default.
+	pub data_dir: Option<std::path::PathBuf>,
 }
+
+/// Messages per history page.
+const HISTORY_PAGE: usize = 200;
 
 enum Backend {
 	Demo {
@@ -62,9 +69,21 @@ enum Backend {
 	Live {
 		client: Client,
 		connection: ConnectionId,
+		history: Arc<Mutex<Database>>,
 		_runtime: Arc<tokio::runtime::Runtime>,
 		_audio: Option<Arc<dyn VoiceIo>>,
 	},
+}
+
+/// What the chat list shows of the stored history (live mode).
+#[derive(Default)]
+struct HistoryView {
+	/// The channel whose history is loaded.
+	channel: Option<u64>,
+	/// Newest row loaded from the database; live messages up to it are already shown.
+	newest: i64,
+	/// No older messages are left.
+	exhausted: bool,
 }
 
 struct Ui {
@@ -76,6 +95,7 @@ struct Ui {
 	state: RefCell<Arc<ServerState>>,
 	backend: RefCell<Backend>,
 	live_ids: std::cell::Cell<i64>,
+	history: RefCell<HistoryView>,
 	_timers: RefCell<Vec<Timer>>,
 	#[cfg(all(
 		feature = "desktop",
@@ -121,7 +141,8 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 		}
 		Some(params) => {
 			let runtime = Arc::new(tokio::runtime::Runtime::new()?);
-			let mut config = ClientConfig::default();
+			let history = open_history(opts.data_dir.as_deref());
+			let mut config = ClientConfig { store: Some(history.clone()), ..Default::default() };
 			let audio = if opts.audio {
 				let (tx, rx) = tokio::sync::mpsc::channel(64);
 				match teas_audio::AudioEngine::start(
@@ -160,7 +181,7 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 				}
 			});
 			window.set_chat_title("Connecting…".into());
-			Backend::Live { client, connection, _runtime: runtime, _audio: audio }
+			Backend::Live { client, connection, history, _runtime: runtime, _audio: audio }
 		}
 	};
 
@@ -173,6 +194,7 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 		state: RefCell::new(initial_state),
 		backend: RefCell::new(backend),
 		live_ids: std::cell::Cell::new(1 << 40),
+		history: RefCell::new(HistoryView::default()),
 		_timers: RefCell::new(Vec::new()),
 		#[cfg(all(
 			feature = "desktop",
@@ -509,8 +531,14 @@ impl Ui {
 		let Some(oldest) = self.chat.oldest_id() else { return };
 		let can_load = match &*self.backend.borrow() {
 			Backend::Demo { oldest_allowed, .. } => oldest > *oldest_allowed,
-			// Live history paging from the database arrives in phase 1.
-			Backend::Live { .. } => false,
+			Backend::Live { .. } => {
+				// The database answers in well under a frame; no need to go async.
+				let page = self.history_page(Some(oldest));
+				if !page.is_empty() {
+					self.chat.prepend(page);
+				}
+				return;
+			}
 		};
 		if !can_load {
 			return;
@@ -531,6 +559,32 @@ impl Ui {
 				w.set_loading_older(false);
 			}
 		});
+	}
+
+	/// Live mode: replace the chat with the newest page of a channel's stored history.
+	fn show_channel_history(&self, channel: Option<u64>) {
+		*self.history.borrow_mut() = HistoryView { channel, ..Default::default() };
+		let page = self.history_page(None);
+		self.history.borrow_mut().newest = page.last().map_or(0, |m| m.id);
+		self.chat.replace(page);
+		self.bump_chat();
+	}
+
+	/// Up to [`HISTORY_PAGE`] stored messages of the shown channel older than `before`,
+	/// oldest first. Marks the history exhausted when fewer come back.
+	fn history_page(&self, before: Option<i64>) -> Vec<RawMessage> {
+		let Backend::Live { history, .. } = &*self.backend.borrow() else { return Vec::new() };
+		let mut view = self.history.borrow_mut();
+		let Some(channel) = view.channel else { return Vec::new() };
+		if view.exhausted {
+			return Vec::new();
+		}
+		let state = self.state.borrow();
+		let own_uid = state.clients.get(&state.own_client).map(|c| c.uid.clone());
+		let (page, exhausted) =
+			history_page(&history.lock().unwrap(), &state.uid, channel, before, own_uid.as_deref());
+		view.exhausted = exhausted;
+		page
 	}
 
 	fn start_timers(self: &Rc<Self>) {
@@ -667,9 +721,13 @@ impl Ui {
 				});
 			}
 			Notification::State { state, .. } => {
+				let channel = state.own_channel();
 				*self.state.borrow_mut() = state;
 				self.refresh_tree();
 				self.update_channel_title();
+				if channel.is_some() && channel != self.history.borrow().channel {
+					self.show_channel_history(channel);
+				}
 			}
 			Notification::Message { chat, message, .. } => {
 				let own_channel = self.state.borrow().own_channel();
@@ -684,9 +742,17 @@ impl Ui {
 						ChatKey::Private { .. } => "[private] ",
 						ChatKey::Channel(_) => "",
 					};
-					self.live_ids.set(self.live_ids.get() + 1);
+					let id = match message.history_id {
+						// Already shown by the page loaded when entering the channel.
+						Some(row) if row <= self.history.borrow().newest => return,
+						Some(row) => row,
+						None => {
+							self.live_ids.set(self.live_ids.get() + 1);
+							self.live_ids.get()
+						}
+					};
 					self.chat.push(RawMessage {
-						id: self.live_ids.get(),
+						id,
 						sender: format!("{prefix}{}", message.sender_name),
 						body: message.body,
 						sent_at: message.sent_at,
@@ -715,7 +781,8 @@ impl Ui {
 				s.input_muted = v.input_muted;
 				s.output_muted = v.output_muted;
 			}),
-			Notification::IdentityCreated { .. } => {}
+			// Identity management in the UI comes with phase 3.
+			Notification::IdentityCreated { .. } | Notification::IdentityUpgraded { .. } => {}
 		}
 	}
 }
@@ -761,5 +828,111 @@ fn open_url(url: &str) {
 	#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 	if let Err(e) = r {
 		tracing::warn!(%e, "could not open link");
+	}
+}
+
+/// Up to [`HISTORY_PAGE`] stored messages of a channel older than `before` (all if `None`),
+/// oldest first, and whether that was the last of them.
+fn history_page(
+	db: &Database,
+	server_uid: &str,
+	channel: u64,
+	before: Option<i64>,
+	own_uid: Option<&str>,
+) -> (Vec<RawMessage>, bool) {
+	let rows = db
+		.messages(
+			server_uid,
+			teas_store::ChatKind::Channel,
+			&channel.to_string(),
+			before,
+			HISTORY_PAGE,
+		)
+		.unwrap_or_else(|e| {
+			tracing::warn!(%e, "could not read message history");
+			Vec::new()
+		});
+	let exhausted = rows.len() < HISTORY_PAGE;
+	let page = rows
+		.into_iter()
+		.map(|m| RawMessage {
+			id: m.id,
+			own: own_uid == Some(m.sender_uid.as_str()),
+			sender: m.sender_name,
+			body: m.body,
+			sent_at: m.sent_at,
+		})
+		.collect();
+	(page, exhausted)
+}
+
+/// The message history for live mode, in the per-user data directory (on iOS the app's
+/// `Library/Application Support/Teas`). Falls back to an in-memory database, so history
+/// lasts only for this run, if that cannot be opened.
+fn open_history(data_dir: Option<&std::path::Path>) -> Arc<Mutex<Database>> {
+	let opened = match data_dir {
+		Some(d) => Ok(Paths::under(d)),
+		None => Paths::desktop(),
+	}
+	.and_then(|paths| {
+		paths.create_all()?;
+		Database::open(&paths.database_file())
+	});
+	let db = opened.unwrap_or_else(|e| {
+		tracing::warn!(%e, "no message history on disk, keeping it in memory");
+		Database::open_in_memory().expect("in-memory database")
+	});
+	Arc::new(Mutex::new(db))
+}
+
+#[cfg(test)]
+mod tests {
+	use teas_store::{ChatKind, NewMessage};
+
+	use super::*;
+
+	fn insert(db: &Database, channel: &str, sender_uid: &str, body: &str) -> i64 {
+		db.insert_message(&NewMessage {
+			server_uid: "srv",
+			kind: ChatKind::Channel,
+			target: channel,
+			sender_uid,
+			sender_name: sender_uid,
+			body,
+			sent_at: 0,
+		})
+		.unwrap()
+	}
+
+	#[test]
+	fn pages_back_through_one_channel() {
+		let db = Database::open_in_memory().unwrap();
+		let total = HISTORY_PAGE + 50;
+		for i in 0..total {
+			insert(&db, "1", if i % 2 == 0 { "me" } else { "bob" }, &format!("m{i}"));
+			insert(&db, "2", "bob", "other channel");
+		}
+
+		let (newest, done) = history_page(&db, "srv", 1, None, Some("me"));
+		assert_eq!(newest.len(), HISTORY_PAGE);
+		assert!(!done);
+		assert_eq!(newest.last().unwrap().body, format!("m{}", total - 1));
+		assert!(newest.windows(2).all(|w| w[0].id < w[1].id), "oldest first");
+		assert!(newest.iter().all(|m| m.own == (m.sender == "me")));
+
+		let (older, done) = history_page(&db, "srv", 1, Some(newest[0].id), Some("me"));
+		assert_eq!(older.len(), 50);
+		assert!(done);
+		assert_eq!(older[0].body, "m0");
+		assert_eq!(older.last().unwrap().body, format!("m{}", 49));
+		assert!(older.iter().all(|m| m.body.starts_with('m')), "only channel 1");
+	}
+
+	#[test]
+	fn other_servers_and_empty_history() {
+		let db = Database::open_in_memory().unwrap();
+		insert(&db, "1", "me", "hi");
+		assert_eq!(history_page(&db, "other", 1, None, None), (Vec::new(), true));
+		assert_eq!(history_page(&db, "srv", 9, None, None), (Vec::new(), true));
 	}
 }

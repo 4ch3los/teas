@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use teas_audio::{
 	CaptureProcessor, FRAME_SAMPLES, InAudioBuf, Mixer, OutPacket, TalkerId, TransmitMode,
+	WhisperTarget,
 };
 use teas_client::VoiceIo;
 use tokio::sync::mpsc;
@@ -145,6 +146,10 @@ impl VoiceIo for HeadlessAudio {
 
 	fn set_user_muted(&self, id: TalkerId, muted: bool) {
 		self.mixer.lock().unwrap().set_user_muted(id, muted)
+	}
+
+	fn set_whisper(&self, target: Option<WhisperTarget>) {
+		self.capture.lock().unwrap().set_whisper(target)
 	}
 
 	fn is_transmitting(&self) -> bool {
