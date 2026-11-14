@@ -1,5 +1,5 @@
 import { ListView } from "std-widgets.slint";
-import { MessageItem, SegmentKind } from "types.slint";
+import { MessageItem, SegmentKind, ChatTab, ChatTabKind } from "types.slint";
 import { Theme, Icons } from "theme.slint";
 import { Avatar, Icon } from "widgets.slint";
 
@@ -97,17 +97,102 @@ component MessageRow inherits HorizontalLayout {
     }
 }
 
+// One conversation in the chat header.
+component ChatTabButton inherits Rectangle {
+    in property <ChatTab> tab;
+    in property <bool> touch;
+    callback select();
+    callback close();
+
+    property <brush> fg: root.touch && tab.active ? Theme.pane : tab.active ? Theme.text : Theme.muted-text;
+
+    max-width: 240px;
+    border-radius: root.touch ? self.height / 2 : 0px;
+    background: !root.touch ? transparent : tab.active ? Theme.text : Theme.raised;
+    accessible-role: AccessibleRole.tab;
+    accessible-label: tab.title + (tab.unread > 0 ? ", " + tab.unread + " unread" : "") + (tab.offline ? ", offline" : "");
+    accessible-item-selected: tab.active;
+    accessible-action-default => { root.select(); }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.select(); }
+    }
+    if !root.touch && ta.has-hover && !tab.active: Rectangle {
+        y: 5px;
+        height: parent.height - 10px;
+        border-radius: 6px;
+        background: Theme.hover;
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: tab.closable ? 6px : 12px;
+        spacing: 7px;
+        if tab.kind == ChatTabKind.private: Rectangle {
+            width: 16px;
+            Avatar { size: 16px; initial: tab.initial; fill: tab.avatar-color; }
+        }
+        if tab.kind != ChatTabKind.private: Rectangle {
+            width: 14px;
+            Icon {
+                source: tab.kind == ChatTabKind.server ? Icons.server : Icons.chat;
+                size: 14px;
+                colorize: root.fg;
+            }
+        }
+        Text {
+            text: tab.title;
+            color: tab.offline && !(root.touch && tab.active) ? Theme.dim-text : root.fg;
+            font-weight: tab.active ? 600 : 500;
+            font-size: root.touch ? 14px : 13px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if tab.unread > 0: Rectangle {
+            width: max(18px, badge.preferred-width + 10px);
+            Rectangle {
+                height: 18px;
+                border-radius: 9px;
+                background: Theme.accent-fill;
+                badge := Text { text: tab.unread > 99 ? "99+" : tab.unread; color: white; font-size: 11px; font-weight: 700; }
+            }
+        }
+        if tab.closable: Rectangle {
+            width: root.touch ? 28px : 20px;
+            Rectangle {
+                width: parent.width;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: close-ta.has-hover ? Theme.chip : transparent;
+                accessible-role: button;
+                accessible-label: "Close " + tab.title;
+                accessible-action-default => { root.close(); }
+                Icon { source: Icons.x; size: 12px; colorize: root.fg; }
+                close-ta := TouchArea { clicked => { root.close(); } }
+            }
+        }
+    }
+    if !root.touch && tab.active: Rectangle {
+        y: parent.height - 2px;
+        height: 2px;
+        background: Theme.accent;
+    }
+}
+
 // Chat history plus composer.
 export component ChatView inherits Rectangle {
     in property <[MessageItem]> messages;
+    in property <[ChatTab]> tabs;
+    // False for a private chat whose partner is offline.
+    in property <bool> can-send: true;
     in property <string> title;
     in property <bool> loading-older;
     in property <bool> touch;
-    // The phone layout shows the title in its own navigation bar.
-    in property <bool> show-title: true;
     // Bumped by Rust when new messages arrive; the view follows if it was at the bottom.
     in property <int> revision;
     callback send(string);
+    callback select-chat(int);
+    callback close-chat(int);
     callback load-older();
     callback link-clicked(string);
     callback files-dropped(data-transfer);
@@ -172,37 +257,21 @@ export component ChatView inherits Rectangle {
     }
 
     VerticalLayout {
-        // Header: the chat tabs. Server and private chats join this strip later.
-        if root.show-title: Rectangle {
-            height: 38px;
+        // Header: this server's chats, as tabs on desktop and chips on phones.
+        Rectangle {
+            height: root.touch ? 52px : 38px;
             HorizontalLayout {
-                padding-left: 12px;
+                padding-left: root.touch ? 12px : 10px;
                 padding-right: 12px;
+                padding-top: root.touch ? 10px : 0px;
+                padding-bottom: root.touch ? 10px : 0px;
+                spacing: root.touch ? 8px : 2px;
                 alignment: start;
-                Rectangle {
-                    accessible-role: tab;
-                    accessible-label: root.title;
-                    accessible-item-selected: true;
-                    HorizontalLayout {
-                        padding-left: 12px;
-                        padding-right: 12px;
-                        spacing: 7px;
-                        Rectangle {
-                            width: 14px;
-                            Icon { source: Icons.chat; size: 14px; colorize: Theme.text; }
-                        }
-                        Text {
-                            text: root.title;
-                            font-weight: 600;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                    }
-                    Rectangle {
-                        y: parent.height - 2px;
-                        height: 2px;
-                        background: Theme.accent;
-                    }
+                for t in root.tabs: ChatTabButton {
+                    tab: t;
+                    touch: root.touch;
+                    select => { root.select-chat(t.index); }
+                    close => { root.close-chat(t.index); }
                 }
             }
             Rectangle {
@@ -288,7 +357,7 @@ export component ChatView inherits Rectangle {
                         if input.text == "": Text {
                             x: 0;
                             width: parent.width;
-                            text: "Message " + root.title;
+                            text: root.can-send ? "Message " + root.title : root.title + " is offline";
                             color: Theme.dim-text;
                             font-size: root.touch ? 15px : 13px;
                             vertical-alignment: center;
@@ -297,6 +366,7 @@ export component ChatView inherits Rectangle {
                         }
                         input := TextInput {
                             single-line: true;
+                            enabled: root.can-send;
                             vertical-alignment: center;
                             color: Theme.text;
                             font-size: root.touch ? 15px : 13px;

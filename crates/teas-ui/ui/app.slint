@@ -1,5 +1,5 @@
 import { Button, AboutSlint, Slider } from "std-widgets.slint";
-import { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, Screen, BookmarkItem, BookmarkDraft } from "types.slint";
+import { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind } from "types.slint";
 import { Theme, Icons } from "theme.slint";
 import { Avatar, Icon, ToolButton, Field, PushButton, Sheet } from "widgets.slint";
 import { StartScreen, BookmarkEditor } from "start.slint";
@@ -7,7 +7,7 @@ import { ChannelTree } from "tree.slint";
 import { ChatView } from "chat.slint";
 import { StatusBar } from "status.slint";
 
-export { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, Screen, BookmarkItem, BookmarkDraft }
+export { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind }
 
 // Details of the selected channel or user.
 component Details inherits Rectangle {
@@ -15,6 +15,7 @@ component Details inherits Rectangle {
     in property <bool> touch;
     callback show-about();
     callback volume-changed(int, float);
+    callback message(int);
     background: Theme.pane;
     accessible-role: groupbox;
     accessible-label: "Details";
@@ -70,6 +71,16 @@ component Details inherits Rectangle {
             text: info.body;
             default-color: Theme.muted-text;
             link-color: Theme.link;
+        }
+
+        if info.kind == DetailsKind.client && !info.is-self: HorizontalLayout {
+            PushButton {
+                horizontal-stretch: 1;
+                text: "Send message";
+                primary: true;
+                touch: root.touch;
+                clicked => { root.message(info.id); }
+            }
         }
 
         // Local volume for someone else.
@@ -150,6 +161,116 @@ component ButtonGroup inherits Rectangle {
 component Divider inherits Rectangle {
     width: 9px;
     Rectangle { width: 1px; height: 20px; background: Theme.border; }
+}
+
+// The open servers, like browser tabs. The last entry opens the start screen.
+component ServerTabStrip inherits Rectangle {
+    in property <[ServerTab]> tabs;
+    in property <bool> start-active;
+    in property <bool> touch;
+    callback select(int);
+    callback close(int);
+    callback new-tab();
+
+    height: touch ? 46px : 36px;
+    background: Theme.chrome;
+    accessible-role: tab-list;
+    accessible-label: "Servers";
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        padding-top: root.touch ? 4px : 5px;
+        spacing: 2px;
+        alignment: start;
+        for t in root.tabs: Rectangle {
+            max-width: 240px;
+            border-top-left-radius: 8px;
+            border-top-right-radius: 8px;
+            background: t.active ? Theme.sidebar : tab-ta.has-hover ? Theme.hover : transparent;
+            border-width: t.active ? 1px : 0px;
+            border-color: Theme.border;
+            accessible-role: tab;
+            accessible-label: t.label + (t.unread > 0 ? ", " + t.unread + " unread" : "");
+            accessible-item-selected: t.active;
+            accessible-action-default => { root.select(t.id); }
+            tab-ta := TouchArea { clicked => { root.select(t.id); } }
+            // Hide the bottom border under the active tab, so it joins the content.
+            if t.active: Rectangle { y: parent.height - 1px; height: 2px; x: 1px; width: parent.width - 2px; background: Theme.sidebar; }
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 6px;
+                spacing: 8px;
+                Rectangle {
+                    width: 8px;
+                    Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 4px;
+                        property <brush> c: t.link == LinkState.connected ? Theme.talking : t.link == LinkState.failed ? Theme.danger : t.link == LinkState.offline ? Theme.dim-text : Theme.warning;
+                        background: t.link == LinkState.connecting || t.link == LinkState.reconnecting ? transparent : c;
+                        border-width: t.link == LinkState.connecting || t.link == LinkState.reconnecting ? 2px : 0px;
+                        border-color: c;
+                    }
+                }
+                Text {
+                    text: t.label;
+                    color: t.active ? Theme.text : Theme.muted-text;
+                    font-weight: t.active ? 600 : 500;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if t.unread > 0: Rectangle {
+                    width: max(18px, badge.preferred-width + 10px);
+                    Rectangle {
+                        height: 18px;
+                        border-radius: 9px;
+                        background: Theme.accent-fill;
+                        badge := Text { text: t.unread > 99 ? "99+" : t.unread; color: white; font-size: 11px; font-weight: 700; }
+                    }
+                }
+                Rectangle {
+                    width: root.touch ? 32px : 20px;
+                    Rectangle {
+                        width: parent.width;
+                        height: self.width;
+                        border-radius: self.width / 2;
+                        background: x-ta.has-hover ? Theme.chip : transparent;
+                        accessible-role: button;
+                        accessible-label: "Disconnect from " + t.label;
+                        accessible-action-default => { root.close(t.id); }
+                        Icon { source: Icons.x; size: 12px; colorize: Theme.muted-text; }
+                        x-ta := TouchArea { clicked => { root.close(t.id); } }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            border-top-left-radius: 8px;
+            border-top-right-radius: 8px;
+            background: root.start-active ? Theme.sidebar : new-ta.has-hover ? Theme.hover : transparent;
+            border-width: root.start-active ? 1px : 0px;
+            border-color: Theme.border;
+            accessible-role: tab;
+            accessible-label: "New connection";
+            accessible-description: "Open the start screen (⌘T)";
+            accessible-item-selected: root.start-active;
+            accessible-action-default => { root.new-tab(); }
+            new-ta := TouchArea { clicked => { root.new-tab(); } }
+            if root.start-active: Rectangle { y: parent.height - 1px; height: 2px; x: 1px; width: parent.width - 2px; background: Theme.sidebar; }
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 6px;
+                Rectangle {
+                    width: 14px;
+                    Icon { source: Icons.plus; size: 14px; colorize: root.start-active ? Theme.text : Theme.muted-text; }
+                }
+                if root.start-active: Text { text: "New connection"; font-weight: 600; vertical-alignment: center; }
+            }
+        }
+    }
 }
 
 // Shown above the tree while not connected: what is happening and what to do next.
@@ -279,6 +400,18 @@ export component AppWindow inherits Window {
     callback save-bookmark(BookmarkDraft);
     callback delete-bookmark(int);
 
+    // Server tabs and this server's chats.
+    in property <[ServerTab]> server-tabs;
+    in property <[ChatTab]> chat-tabs;
+    in property <bool> can-send: true;
+    callback select-tab(int);
+    callback close-tab(int);
+    callback close-active-tab();
+    callback new-tab();
+    callback select-chat(int);
+    callback close-chat(int);
+    callback message-client(int);
+
     // Channel password prompt.
     in-out property <bool> asking-password;
     in property <int> password-channel-id;
@@ -294,6 +427,10 @@ export component AppWindow inherits Window {
                 if (e.text == "d" || e.text == "D") { root.toggle-speakers(); return accept; }
                 if (e.text == "a" || e.text == "A") { root.toggle-away(); return accept; }
             }
+            if (e.modifiers.control || e.modifiers.meta) && !e.modifiers.shift {
+                if (e.text == "t") { root.new-tab(); return accept; }
+                if (e.text == "w" && root.screen == Screen.server) { root.close-active-tab(); return accept; }
+            }
             return reject;
         }
 
@@ -304,6 +441,15 @@ export component AppWindow inherits Window {
             padding-left: root.safe-area-insets.left;
             padding-right: root.safe-area-insets.right;
             padding-bottom: max(root.safe-area-insets.bottom, root.virtual-keyboard-size.height);
+
+            if root.server-tabs.length > 0: ServerTabStrip {
+                tabs: root.server-tabs;
+                start-active: root.screen == Screen.start;
+                touch: root.compact;
+                select(id) => { root.select-tab(id); }
+                close(id) => { root.close-tab(id); }
+                new-tab => { root.new-tab(); }
+            }
 
             // ---- Start screen ------------------------------------------------------
             if root.screen == Screen.start: StartScreen {
@@ -424,6 +570,7 @@ export component AppWindow inherits Window {
                         selected-index <=> root.selected-tree-index;
                         select(i) => { root.tree-select(i); }
                         join(id) => { root.join-channel(id); }
+                    message(id) => { root.message-client(id); }
                         toggle(id) => { root.toggle-channel(id); }
                         context-menu(i, p) => { root.tree-context-menu(i, p); }
                         drag-data(id) => { return root.client-drag-data(id); }
@@ -442,6 +589,7 @@ export component AppWindow inherits Window {
                         info: root.details;
                         show-about => { root.show-about = true; }
                         volume-changed(id, v) => { root.user-volume(id, v); }
+                        message(id) => { root.message-client(id); }
                     }
                 }
                 Splitter {
@@ -454,10 +602,14 @@ export component AppWindow inherits Window {
                 ChatView {
                     height: root.chat-height;
                     messages: root.messages;
+                    tabs: root.chat-tabs;
+                    can-send: root.can-send;
                     title: root.chat-title;
                     loading-older: root.loading-older;
                     revision: root.chat-revision;
                     send(t) => { root.send-message(t); }
+                    select-chat(i) => { root.select-chat(i); }
+                    close-chat(i) => { root.close-chat(i); }
                     load-older => { root.load-older(); }
                     link-clicked(u) => { root.link-clicked(u); }
                     files-dropped(d) => { root.files-dropped(d); }
@@ -523,6 +675,7 @@ export component AppWindow inherits Window {
                         root.page = 2;
                     }
                     join(id) => { root.join-channel(id); }
+                    message(id) => { root.message-client(id); }
                     toggle(id) => { root.toggle-channel(id); }
                     drag-data(id) => { return root.client-drag-data(id); }
                     client-dropped(d, ch) => { root.client-dropped(d, ch); }
@@ -530,12 +683,15 @@ export component AppWindow inherits Window {
                 if root.page == 1: ChatView {
                     vertical-stretch: 1;
                     touch: true;
-                    show-title: false;
                     messages: root.messages;
+                    tabs: root.chat-tabs;
+                    can-send: root.can-send;
                     title: root.chat-title;
                     loading-older: root.loading-older;
                     revision: root.chat-revision;
                     send(t) => { root.send-message(t); }
+                    select-chat(i) => { root.select-chat(i); }
+                    close-chat(i) => { root.close-chat(i); }
                     load-older => { root.load-older(); }
                     link-clicked(u) => { root.link-clicked(u); }
                     files-dropped(d) => { root.files-dropped(d); }
@@ -546,6 +702,7 @@ export component AppWindow inherits Window {
                     info: root.details;
                     show-about => { root.show-about = true; }
                     volume-changed(id, v) => { root.user-volume(id, v); }
+                        message(id) => { root.message-client(id); }
                 }
             }
 

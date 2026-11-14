@@ -4,7 +4,7 @@ Status: phase 1 done for the CLI, phase 2 under way, phase 0 exit still open; up
 
 ## Current state (14 November 2026)
 
-**Summary:** the headless client is complete for "Connecting" and "Text chat" (phase 1), tested on sessions recorded from a real server. Phase 2 has whisper and a latency baseline. Phase 3 has started at the owner's request, ahead of the Mac review: design mockups, the restyled main window and the start screen with the connect flow. What is left of phase 0 still needs people: the Mac review of the UI and a real voice call. The review can still send the UI to the SwiftUI fallback (section 3); the mockups apply to either.
+**Summary:** the headless client is complete for "Connecting" and "Text chat" (phase 1), tested on sessions recorded from a real server. Phase 2 has whisper and a latency baseline. The owner decided on 14 November 2026 to keep Slint, so the SwiftUI fallback (section 3) is off the table. Phase 3 is under way: design mockups, the restyled main window, the start screen with the connect flow, and server and chat tabs. What is left of phase 0 still needs people: a real voice call and a run on an iOS device.
 
 ### Phase 0: setup and prototypes
 
@@ -18,7 +18,7 @@ Status: phase 1 done for the CLI, phase 2 under way, phase 0 exit still open; up
 | UI prototype | Done: 10 000 messages, 500-row tree, desktop three-pane and phone layouts |
 | Runs on Mac and iOS | Mac: yes. iOS simulator: yes, live against the test server, history kept across restarts. **Open:** real iOS device (needs signing and a bundle id, open decision 1) |
 | Opus, SQLite, `cpal` build for both | Yes (device and simulator targets link) |
-| "Feels at home on the Mac" | **Open:** needs a person |
+| "Feels at home on the Mac" | Decided by the owner on 14 November 2026: keep Slint. A hands-on pass for scrolling, focus, VoiceOver and drag and drop moves to phase 5 (usability) |
 
 **What the prototypes showed (section 3):**
 
@@ -28,7 +28,7 @@ Status: phase 1 done for the CLI, phase 2 under way, phase 0 exit still open; up
 4. The tray icon (`tray-icon`) runs next to Slint's event loop.
 5. On iOS, Slint exposes `safe-area-insets` and `virtual-keyboard-size`; the phone layout uses both.
 
-So far nothing points to the SwiftUI fallback; the Mac review decides.
+Nothing pointed to the SwiftUI fallback, and the owner chose to keep Slint.
 
 ### Phase 1: client foundation — done for the CLI
 
@@ -58,15 +58,15 @@ Not in phase 1, by plan: link previews (phase 4) and every UI screen for these f
 | Main window | Done in Slint: theme tokens for light and dark, line icons (after Lucide, ISC), toolbar, tree and details above the chat, avatars with a talking ring, status bar. Away, disconnect and per-user volume wired |
 | Start screen and connect flow | Done: `teas` opens on quick connect, bookmark cards and recent servers (`--demo` for generated data). Bookmark editor (add, edit, delete, saved password), one default identity for quick connect, raised levels saved. Connecting, reconnecting and failed each show a banner with the next action; disconnect returns to the start screen. Checked live against the test server |
 | Channel password prompt | Done: locked channels ask first; a refusal from the server reopens the prompt with the reason. Checked live |
-| Open | Server and chat tabs, first-run setup, audio and general settings, notifications, hotkeys, menu bar extra, context menus, command palette; the same flows on an iOS device |
+| Server and chat tabs | Done: several servers at once as tabs, each keeping its own tree, chats and status in the background (⌘T opens the start screen, ⌘W closes the tab). Chat tabs per server: server, channel and private chats with unread counts on chat and server tabs; private chats open from the details panel or by double-clicking a user, close with ×, reopen on a new message. Each chat loads its own stored history |
+| Open | First-run setup, audio and general settings, notifications, hotkeys, menu bar extra, context menus, command palette, poke dialog; the same flows on an iOS device |
 
 ### Next steps
 
-1. Mac review of the UI prototype by a person (scrolling, text, focus, VoiceOver, drag and drop, start at the newest message). Decides between Slint and the SwiftUI fallback.
+1. Phase 3, continued: first-run setup, audio and general settings, notifications and hotkeys.
 2. A real voice conversation between two people on the test server.
 3. The official client against the same server, for the latency and quality comparison.
 4. A run on a real iOS device (decide the bundle id, open decision 1).
-5. Phase 3, continued: server tabs and chat tabs, first-run setup, settings.
 
 **Known issues:**
 
@@ -347,7 +347,7 @@ Estimates assume one developer working full time.
 
 **Exit:** audio round trip and smooth, correct UI on macOS and iOS, and the prototype feels at home on the Mac. Otherwise apply the fallback in section 3.
 
-**State (14 November 2026):** all items built; tone round trip and iOS simulator done. Open: Mac review, real-device iOS run, voice between two people. CI green. See "Current state".
+**State (14 November 2026):** all items built; tone round trip and iOS simulator done; the owner kept Slint. Open: real-device iOS run, voice between two people. CI green. See "Current state".
 
 ### Phase 1: Client foundation (4 weeks)
 
@@ -447,7 +447,7 @@ Pin the Rust toolchain in `rust-toolchain.toml` and the `tsclientlib` git revisi
 | Apple rejects or removes the app | iOS does not depend on the App Store: TestFlight, EU marketplaces, sideloading and self-builds are the planned routes |
 | Keeping iOS working slows macOS progress | Until phase 7, iOS gets the shared mobile shell and a smoke test per phase; CallKit and background work wait |
 | Later platforms have rotted by the time their phase starts | Compile-only CI for Windows, Android and Linux from phase 0; no Apple-only dependency in the headless crates |
-| Slint does not feel native enough on the Mac | Judged in phase 0; SwiftUI over the Rust core is the alternative (section 3) |
+| Slint does not feel native enough on the Mac | Judged in phase 0: the owner kept Slint (14 November 2026). Remaining rough edges are phase 5 work |
 | TeamSpeak objects to an unofficial client | No trademark use; no bundled TeamSpeak assets; accurate "compatible with" wording |
 | Scope grows before the first release | Only v1 items in section 5 block the macOS release |
 | Toolkit facts here are out of date | Verify Slint's platform, licence and widget status at the start of phase 0. Done for Slint 1.18 |

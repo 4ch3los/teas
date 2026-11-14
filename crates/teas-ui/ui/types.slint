@@ -115,3 +115,29 @@ export struct BookmarkDraft {
     has-password: bool,
     clear-password: bool,
 }
+
+// One open server in the tab strip.
+export struct ServerTab {
+    id: int,
+    label: string,
+    link: LinkState,
+    unread: int,
+    active: bool,
+}
+
+export enum ChatTabKind { server, channel, private }
+
+// One conversation of the shown server. `index` identifies it in callbacks.
+export struct ChatTab {
+    index: int,
+    kind: ChatTabKind,
+    title: string,
+    unread: int,
+    active: bool,
+    // Private chats can be closed; server and channel chats cannot.
+    closable: bool,
+    initial: string,
+    avatar-color: color,
+    // Private chat whose partner has left: messages cannot be sent.
+    offline: bool,
+}

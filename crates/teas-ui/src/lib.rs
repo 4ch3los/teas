@@ -12,6 +12,7 @@ pub mod chat_model;
 pub mod fake;
 pub mod highlight;
 mod start;
+mod tabs;
 #[cfg(all(
 	feature = "desktop",
 	any(target_os = "macos", target_os = "windows", target_os = "linux")
@@ -20,7 +21,7 @@ mod tray;
 pub mod tree;
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -31,10 +32,10 @@ use slint::{
 };
 use teas_client::{
 	Action, ChannelKind, ChatKey, Client, ClientConfig, ConnectParams, ConnectionId,
-	ConnectionStatus, MessageTarget, Notification, ServerState, TreeRow, VoiceIo,
+	ConnectionStatus, Notification, ServerState, TreeRow, VoiceIo,
 };
 
-use teas_store::{Database, IdentityId};
+use teas_store::Database;
 
 use crate::chat_model::{ChatModel, RawMessage};
 use crate::fake::Rng;
@@ -71,10 +72,8 @@ enum Backend {
 	},
 	Live {
 		client: Client,
-		/// The open server; `None` on the start screen.
+		/// The server tab on screen; `None` on the start screen.
 		connection: Option<ConnectionId>,
-		/// The identity `connection` uses, to save a raised security level.
-		identity: Option<IdentityId>,
 		store: start::Store,
 		_runtime: Arc<tokio::runtime::Runtime>,
 		_audio: Option<Arc<dyn VoiceIo>>,
@@ -84,8 +83,8 @@ enum Backend {
 /// What the chat list shows of the stored history (live mode).
 #[derive(Default)]
 struct HistoryView {
-	/// The channel whose history is loaded.
-	channel: Option<u64>,
+	/// The chat whose history is loaded.
+	chat: Option<ChatKey>,
 	/// Newest row loaded from the database; live messages up to it are already shown.
 	newest: i64,
 	/// No older messages are left.
@@ -106,6 +105,12 @@ struct Ui {
 	last_failure: RefCell<Option<String>>,
 	/// A password-protected channel we asked to join, to reopen the prompt if refused.
 	pending_join: RefCell<Option<(u64, String)>>,
+	/// Open servers in tab order. The one on screen keeps its state in the fields above;
+	/// the others are parked.
+	tabs: RefCell<Vec<tabs::TabMeta>>,
+	parked: RefCell<HashMap<ConnectionId, tabs::Parked>>,
+	/// The chats of the tab on screen.
+	chats: RefCell<tabs::ChatList>,
 	_timers: RefCell<Vec<Timer>>,
 	#[cfg(all(
 		feature = "desktop",
@@ -145,7 +150,6 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 			let first_page = n.min(2000);
 			let state = fake::server(opts.demo_tree_rows, &mut rng);
 			chat.replace(fake::messages(first_page as usize, n, &mut rng));
-			window.set_chat_title("Lobby".into());
 			initial_state = Arc::new(state);
 			Backend::Demo { rng, next_id: n, oldest_allowed: 0 }
 		}
@@ -189,14 +193,7 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 					}
 				}
 			});
-			Backend::Live {
-				client,
-				connection: None,
-				identity: None,
-				store,
-				_runtime: runtime,
-				_audio: audio,
-			}
+			Backend::Live { client, connection: None, store, _runtime: runtime, _audio: audio }
 		}
 	};
 
@@ -212,6 +209,9 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 		history: RefCell::new(HistoryView::default()),
 		last_failure: RefCell::new(None),
 		pending_join: RefCell::new(None),
+		tabs: RefCell::new(Vec::new()),
+		parked: RefCell::new(HashMap::new()),
+		chats: RefCell::new(tabs::ChatList::default()),
 		_timers: RefCell::new(Vec::new()),
 		#[cfg(all(
 			feature = "desktop",
@@ -232,7 +232,12 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 			s.ping = 23;
 		}
 	});
-	if !opts.demo {
+	if opts.demo {
+		let own = ui.state.borrow().own_channel();
+		if let Some(own) = own {
+			ui.show_chat(ChatKey::Channel(own));
+		}
+	} else {
 		match opts.connect.clone() {
 			Some(params) => {
 				let label = params.address.clone();
@@ -414,6 +419,13 @@ impl Ui {
 		}));
 		w.on_disconnect(cb!(|ui| ui.leave_server()));
 		w.on_back_to_start(cb!(|ui| ui.leave_server()));
+		w.on_close_active_tab(cb!(|ui| ui.leave_server()));
+		w.on_select_tab(cb!(|ui, id| ui.activate(ConnectionId(id as u64))));
+		w.on_close_tab(cb!(|ui, id| ui.close_tab(ConnectionId(id as u64), true)));
+		w.on_new_tab(cb!(|ui| ui.show_start(None)));
+		w.on_select_chat(cb!(|ui, index| ui.select_chat(index)));
+		w.on_close_chat(cb!(|ui, index| ui.close_chat(index)));
+		w.on_message_client(cb!(|ui, id| ui.message_client(id as u16)));
 		w.on_reconnect(cb!(|ui| {
 			ui.dispatch(Action::Reconnect { connection: ui.connection() });
 		}));
@@ -601,110 +613,6 @@ impl Ui {
 		self.move_local(own, channel);
 	}
 
-	/// Back to the start screen, with `notice` explaining why (for example a failure).
-	fn show_start(&self, notice: Option<String>) {
-		let Some(w) = self.window() else { return };
-		let (items, recent, nickname) = match &mut *self.backend.borrow_mut() {
-			Backend::Live { store, connection, identity, .. } => {
-				*connection = None;
-				*identity = None;
-				(store.items(), store.recent(), store.nickname())
-			}
-			Backend::Demo { .. } => return,
-		};
-		w.set_bookmarks(ModelRc::new(VecModel::from(items)));
-		w.set_recent_servers(ModelRc::new(VecModel::from(recent)));
-		if w.get_quick_nickname().is_empty() {
-			w.set_quick_nickname(nickname.into());
-		}
-		w.set_start_notice(notice.unwrap_or_default().into());
-		w.set_asking_password(false);
-		w.set_screen(Screen::Start);
-		*self.state.borrow_mut() = Arc::new(ServerState::default());
-		self.view.borrow_mut().talking.clear();
-		self.refresh_tree();
-		self.chat.replace(Vec::new());
-		*self.history.borrow_mut() = HistoryView::default();
-		w.set_details(empty_details());
-		w.set_selected_tree_index(-1);
-		self.set_status(|s| {
-			*s = StatusInfo {
-				link: LinkState::Offline,
-				link_text: "Not connected".into(),
-				ping: -1,
-				..Default::default()
-			};
-		});
-	}
-
-	/// Open a server (replacing the open one) and switch to the server screen.
-	fn open_connection(
-		&self,
-		mut params: ConnectParams,
-		identity: Option<IdentityId>,
-		label: String,
-	) {
-		let Some(w) = self.window() else { return };
-		{
-			let mut backend = self.backend.borrow_mut();
-			let Backend::Live { client, connection, identity: used, store, .. } = &mut *backend
-			else {
-				return;
-			};
-			let mut identity = identity;
-			if params.nickname.is_empty() {
-				params.nickname = store.nickname();
-			}
-			if params.identity.is_none() {
-				match store.default_identity() {
-					Ok((key, id)) => {
-						params.identity = Some(key);
-						identity = Some(id);
-					}
-					Err(e) => tracing::warn!(%e, "no saved identity, the server gets a new one"),
-				}
-			}
-			if let Some(old) = connection.take() {
-				client.dispatch(Action::Disconnect { connection: old, message: None });
-			}
-			*used = identity;
-			*connection = Some(client.connect(params.clone()));
-		}
-		*self.last_failure.borrow_mut() = None;
-		*self.state.borrow_mut() = Arc::new(ServerState::default());
-		self.view.borrow_mut().talking.clear();
-		self.refresh_tree();
-		self.chat.replace(Vec::new());
-		*self.history.borrow_mut() = HistoryView::default();
-		w.set_details(empty_details());
-		w.set_selected_tree_index(-1);
-		// The tab names the server until we know our channel.
-		w.set_chat_title(label.as_str().into());
-		w.set_self_initial(chat_model::initial(&params.nickname));
-		w.set_self_color(chat_model::avatar_color(&params.nickname));
-		w.set_page(0);
-		w.set_screen(Screen::Server);
-		self.set_status(|s| {
-			*s = StatusInfo {
-				link: LinkState::Connecting,
-				link_text: "Connecting".into(),
-				server: label.into(),
-				nickname: params.nickname.into(),
-				ping: -1,
-				..Default::default()
-			};
-		});
-	}
-
-	/// Close the open server and return to the start screen.
-	fn leave_server(&self) {
-		if let Backend::Live { client, connection: Some(c), .. } = &*self.backend.borrow() {
-			client.dispatch(Action::Disconnect { connection: *c, message: None });
-		}
-		let notice = self.last_failure.borrow_mut().take();
-		self.show_start(notice);
-	}
-
 	fn with_store<R>(&self, f: impl FnOnce(&start::Store) -> R) -> Option<R> {
 		match &*self.backend.borrow() {
 			Backend::Live { store, .. } => Some(f(store)),
@@ -743,6 +651,8 @@ impl Ui {
 		}
 		self.refresh_tree();
 		self.update_channel_title();
+		let own = self.state.borrow().own_channel();
+		self.on_own_channel(own);
 	}
 
 	fn update_channel_title(&self) {
@@ -752,9 +662,6 @@ impl Ui {
 			.and_then(|c| state.channels.get(&c))
 			.map(|c| c.name.clone())
 			.unwrap_or_default();
-		if let Some(w) = self.window() {
-			w.set_chat_title(name.as_str().into());
-		}
 		let server = state.name.clone();
 		drop(state);
 		self.set_status(|s| {
@@ -764,13 +671,14 @@ impl Ui {
 	}
 
 	fn send(&self, text: String) {
-		if let Backend::Live { client, connection, .. } = &*self.backend.borrow() {
-			if let Some(connection) = connection {
-				client.dispatch(Action::SendMessage {
-					connection: *connection,
-					target: MessageTarget::Channel,
+		if matches!(*self.backend.borrow(), Backend::Live { .. }) {
+			match self.message_target() {
+				Ok(target) => self.dispatch(Action::SendMessage {
+					connection: self.connection(),
+					target,
 					text,
-				});
+				}),
+				Err(why) => self.push_local("Teas", why),
 			}
 			return;
 		}
@@ -862,9 +770,9 @@ impl Ui {
 		});
 	}
 
-	/// Live mode: replace the chat with the newest page of a channel's stored history.
-	fn show_channel_history(&self, channel: Option<u64>) {
-		*self.history.borrow_mut() = HistoryView { channel, ..Default::default() };
+	/// Live mode: replace the chat with the newest page of a chat's stored history.
+	fn show_history(&self, chat: Option<ChatKey>) {
+		*self.history.borrow_mut() = HistoryView { chat, ..Default::default() };
 		let page = self.history_page(None);
 		self.history.borrow_mut().newest = page.last().map_or(0, |m| m.id);
 		self.chat.replace(page);
@@ -876,19 +784,14 @@ impl Ui {
 	fn history_page(&self, before: Option<i64>) -> Vec<RawMessage> {
 		let Backend::Live { store, .. } = &*self.backend.borrow() else { return Vec::new() };
 		let mut view = self.history.borrow_mut();
-		let Some(channel) = view.channel else { return Vec::new() };
+		let Some(chat) = view.chat.clone() else { return Vec::new() };
 		if view.exhausted {
 			return Vec::new();
 		}
 		let state = self.state.borrow();
 		let own_uid = state.clients.get(&state.own_client).map(|c| c.uid.clone());
-		let (page, exhausted) = history_page(
-			&store.db.lock().unwrap(),
-			&state.uid,
-			channel,
-			before,
-			own_uid.as_deref(),
-		);
+		let (page, exhausted) =
+			history_page(&store.db.lock().unwrap(), &state.uid, &chat, before, own_uid.as_deref());
 		view.exhausted = exhausted;
 		page
 	}
@@ -1001,36 +904,55 @@ impl Ui {
 	}
 
 	fn on_notification(&self, n: Notification) {
-		// Only the open connection; a closed one may still report its last words.
+		// Identities belong to the tab whatever is on screen.
+		match &n {
+			Notification::IdentityCreated { connection, export, .. } => {
+				// Only when connecting without an identity (not done from the UI): keep it.
+				if self.tab_identity(*connection).is_none() {
+					match self.with_store(|s| s.identities.import("Default", export)) {
+						Some(Ok(info)) => self.set_tab_identity(*connection, info.id),
+						Some(Err(e)) => tracing::warn!(%e, "cannot save the new identity"),
+						None => {}
+					}
+				}
+				return;
+			}
+			Notification::IdentityUpgraded { connection, export, .. } => {
+				if let Some(id) = self.tab_identity(*connection)
+					&& let Some(Err(e)) =
+						self.with_store(|s| s.identities.update_from_connection(id, export))
+				{
+					tracing::warn!(%e, "cannot save the raised security level");
+				}
+				return;
+			}
+			_ => {}
+		}
+		// Notifications for other tabs update their parked state; closed tabs are ignored.
 		if let Some(c) = n.connection()
 			&& let Backend::Live { connection, .. } = &*self.backend.borrow()
 			&& *connection != Some(c)
 		{
+			if self.is_parked(c) {
+				self.on_parked(c, n);
+			}
 			return;
 		}
 		match n {
-			Notification::Status { status, .. } => {
-				let (link, text) = match &status {
-					ConnectionStatus::Connecting => {
-						(LinkState::Connecting, "Connecting".to_string())
-					}
-					ConnectionStatus::Connected => (LinkState::Connected, "Connected".to_string()),
-					ConnectionStatus::Reconnecting { attempt, .. } => {
-						(LinkState::Reconnecting, format!("Reconnecting (try {attempt})"))
-					}
-					ConnectionStatus::Failed { reason } => {
-						*self.last_failure.borrow_mut() = Some(reason.clone());
-						(LinkState::Failed, format!("Could not connect: {reason}"))
-					}
-					ConnectionStatus::Disconnected => {
-						self.show_start(None);
-						return;
-					}
-				};
+			Notification::Status { connection, status } => {
+				if status == ConnectionStatus::Disconnected {
+					self.close_tab(connection, false);
+					return;
+				}
+				if let ConnectionStatus::Failed { reason } = &status {
+					*self.last_failure.borrow_mut() = Some(reason.clone());
+				}
+				let (link, text) = link_text(&status);
 				self.set_status(|s| {
 					s.link = link;
 					s.link_text = text.into();
 				});
+				self.refresh_tabs();
 			}
 			Notification::State { state, .. } => {
 				let channel = state.own_channel();
@@ -1042,42 +964,10 @@ impl Ui {
 				*self.state.borrow_mut() = state;
 				self.refresh_tree();
 				self.update_channel_title();
-				if channel.is_some() && channel != self.history.borrow().channel {
-					self.show_channel_history(channel);
-				}
+				self.on_own_channel(channel);
+				self.refresh_tabs();
 			}
-			Notification::Message { chat, message, .. } => {
-				let own_channel = self.state.borrow().own_channel();
-				let shown = match &chat {
-					ChatKey::Channel(c) => Some(*c) == own_channel,
-					ChatKey::Server => true,
-					ChatKey::Private { .. } => true,
-				};
-				if shown {
-					let prefix = match chat {
-						ChatKey::Server => "[server] ",
-						ChatKey::Private { .. } => "[private] ",
-						ChatKey::Channel(_) => "",
-					};
-					let id = match message.history_id {
-						// Already shown by the page loaded when entering the channel.
-						Some(row) if row <= self.history.borrow().newest => return,
-						Some(row) => row,
-						None => {
-							self.live_ids.set(self.live_ids.get() + 1);
-							self.live_ids.get()
-						}
-					};
-					self.chat.push(RawMessage {
-						id,
-						sender: format!("{prefix}{}", message.sender_name),
-						body: message.body,
-						sent_at: message.sent_at,
-						own: message.own,
-					});
-					self.bump_chat();
-				}
-			}
+			Notification::Message { chat, message, .. } => self.on_message(chat, message),
 			Notification::Talking { client, talking, .. } => {
 				let changed = {
 					let mut v = self.view.borrow_mut();
@@ -1115,25 +1005,23 @@ impl Ui {
 				s.input_muted = v.input_muted;
 				s.output_muted = v.output_muted;
 			}),
-			Notification::IdentityCreated { export, .. } => {
-				// Only when connecting without an identity (not done from the UI): keep it.
-				if let Backend::Live { store, identity, .. } = &mut *self.backend.borrow_mut()
-					&& identity.is_none()
-				{
-					match store.identities.import("Default", &export) {
-						Ok(info) => *identity = Some(info.id),
-						Err(e) => tracing::warn!(%e, "cannot save the new identity"),
-					}
-				}
-			}
-			Notification::IdentityUpgraded { export, .. } => {
-				if let Backend::Live { store, identity: Some(id), .. } = &*self.backend.borrow()
-					&& let Err(e) = store.identities.update_from_connection(*id, &export)
-				{
-					tracing::warn!(%e, "cannot save the raised security level");
-				}
-			}
+			Notification::IdentityCreated { .. } | Notification::IdentityUpgraded { .. } => {}
 		}
+	}
+}
+
+/// The status bar's state and text for a connection status.
+fn link_text(status: &ConnectionStatus) -> (LinkState, String) {
+	match status {
+		ConnectionStatus::Connecting => (LinkState::Connecting, "Connecting".into()),
+		ConnectionStatus::Connected => (LinkState::Connected, "Connected".into()),
+		ConnectionStatus::Reconnecting { attempt, .. } => {
+			(LinkState::Reconnecting, format!("Reconnecting (try {attempt})"))
+		}
+		ConnectionStatus::Failed { reason } => {
+			(LinkState::Failed, format!("Could not connect: {reason}"))
+		}
+		ConnectionStatus::Disconnected => (LinkState::Offline, "Disconnected".into()),
 	}
 }
 
@@ -1256,27 +1144,24 @@ fn open_url(url: &str) {
 	}
 }
 
-/// Up to [`HISTORY_PAGE`] stored messages of a channel older than `before` (all if `None`),
+/// Up to [`HISTORY_PAGE`] stored messages of a chat older than `before` (all if `None`),
 /// oldest first, and whether that was the last of them.
 fn history_page(
 	db: &Database,
 	server_uid: &str,
-	channel: u64,
+	chat: &ChatKey,
 	before: Option<i64>,
 	own_uid: Option<&str>,
 ) -> (Vec<RawMessage>, bool) {
-	let rows = db
-		.messages(
-			server_uid,
-			teas_store::ChatKind::Channel,
-			&channel.to_string(),
-			before,
-			HISTORY_PAGE,
-		)
-		.unwrap_or_else(|e| {
-			tracing::warn!(%e, "could not read message history");
-			Vec::new()
-		});
+	let (kind, target) = match chat {
+		ChatKey::Server => (teas_store::ChatKind::Server, String::new()),
+		ChatKey::Channel(c) => (teas_store::ChatKind::Channel, c.to_string()),
+		ChatKey::Private { uid } => (teas_store::ChatKind::Private, uid.clone()),
+	};
+	let rows = db.messages(server_uid, kind, &target, before, HISTORY_PAGE).unwrap_or_else(|e| {
+		tracing::warn!(%e, "could not read message history");
+		Vec::new()
+	});
 	let exhausted = rows.len() < HISTORY_PAGE;
 	let page = rows
 		.into_iter()
@@ -1322,14 +1207,15 @@ mod tests {
 			insert(&db, "2", "bob", "other channel");
 		}
 
-		let (newest, done) = history_page(&db, "srv", 1, None, Some("me"));
+		let (newest, done) = history_page(&db, "srv", &ChatKey::Channel(1), None, Some("me"));
 		assert_eq!(newest.len(), HISTORY_PAGE);
 		assert!(!done);
 		assert_eq!(newest.last().unwrap().body, format!("m{}", total - 1));
 		assert!(newest.windows(2).all(|w| w[0].id < w[1].id), "oldest first");
 		assert!(newest.iter().all(|m| m.own == (m.sender == "me")));
 
-		let (older, done) = history_page(&db, "srv", 1, Some(newest[0].id), Some("me"));
+		let (older, done) =
+			history_page(&db, "srv", &ChatKey::Channel(1), Some(newest[0].id), Some("me"));
 		assert_eq!(older.len(), 50);
 		assert!(done);
 		assert_eq!(older[0].body, "m0");
@@ -1341,7 +1227,9 @@ mod tests {
 	fn other_servers_and_empty_history() {
 		let db = Database::open_in_memory().unwrap();
 		insert(&db, "1", "me", "hi");
-		assert_eq!(history_page(&db, "other", 1, None, None), (Vec::new(), true));
-		assert_eq!(history_page(&db, "srv", 9, None, None), (Vec::new(), true));
+		let one = ChatKey::Channel(1);
+		assert_eq!(history_page(&db, "other", &one, None, None), (Vec::new(), true));
+		assert_eq!(history_page(&db, "srv", &ChatKey::Channel(9), None, None), (Vec::new(), true));
+		assert_eq!(history_page(&db, "srv", &ChatKey::Server, None, None), (Vec::new(), true));
 	}
 }

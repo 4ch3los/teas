@@ -197,6 +197,8 @@ export component ChannelTree inherits Rectangle {
     in-out property <int> selected-index: -1;
     callback select(int);
     callback join(int);
+    // Open a private chat with this client.
+    callback message(int);
     callback toggle(int);
     callback context-menu(int, Point);
     pure callback drag-data(int) -> data-transfer;
@@ -246,6 +248,7 @@ export component ChannelTree inherits Rectangle {
                 }
                 double-clicked => {
                     if (item.kind == RowKind.channel) { root.join(item.id); }
+                    if (item.kind == RowKind.client && !item.is-self) { root.message(item.id); }
                 }
                 toggle => { root.toggle(item.id); }
                 menu(p) => { root.context-menu(i, p); }
