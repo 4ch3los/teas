@@ -8,7 +8,7 @@ section 8.
 | Plan item | State |
 |---|---|
 | Workspace, licence files, `cargo deny` | Done. Apache-2.0, `NOTICE`, DCO in `CONTRIBUTING.md`, allow-list in `deny.toml` (`cargo deny check` passes) |
-| CI | `.github/workflows/ci.yml`: macOS fmt/clippy/test/build, `cargo deny`, iOS device + simulator builds, compile-only Windows, Linux and Android (headless crates). Not run on GitHub yet: there is no remote |
+| CI | `.github/workflows/ci.yml`: macOS fmt/clippy/test/build, `cargo deny`, iOS device + simulator builds, compile-only Windows, Linux and Android (headless crates). First run on GitHub: macOS and `cargo deny` pass; iOS, Linux, Windows and Android failed on an unused import (iOS), a macOS-only tray call (Linux, Windows) and an empty NDK path (Android). Fixes written, not pushed; CI on hold |
 | Toolchain pins | `rust-toolchain.toml` (1.100.0), `tsclientlib` pinned to git rev `ee3bc6f` |
 | Protocol prototype | `teas-cli connect`: connects, joins a channel, sends a message, plays received audio and sends the microphone, stdin chat with `/join`, `/pm`, `/poke`, `/mute`, `/away`. Built on `teas-client`, not on `tsclientlib` directly |
 | UI prototype | `teas` binary: 10 000 messages, 500-row channel tree, desktop three-pane and mobile single-pane layouts |
@@ -63,15 +63,28 @@ Not covered yet: a test with real microphone and speakers between two people (ru
 latency compared with the official client (phase 2). Connecting to `localhost` takes about
 5 s because it tries IPv6 `::1` first while the container listens on IPv4; use `127.0.0.1`.
 
+## iOS simulator (done 14 November 2026)
+
+`scripts/ios-sim-app.sh --run` on an iPhone 17 Pro simulator (iOS 26.5):
+
+- The demo starts in the phone layout, with 44 pt rows and the hold-to-talk button. Tree,
+  chat with wrapped text, inline images, colour emoji and links render as on the Mac.
+- Content now respects `safe-area-insets` (Dynamic Island, home indicator) and moves up for
+  the on-screen keyboard (`virtual-keyboard-size`).
+- Touch navigation between tree, chat and details works; typing and sending (button or
+  Return) work.
+- Live: `xcrun simctl launch booted org.example.teas --connect 127.0.0.1 --nickname iPhone`
+  connects to the local test server through `teas-client`. Chat works in both directions with
+  a `teas-cli` client on the Mac.
+- Not tested on iOS yet: audio (no audio session or microphone permission until phase 7).
+
 ## Still open before the phase 0 exit
 
-- **Run on an iOS simulator and a device.** Builds link; this machine has no iOS simulator
-  runtime installed (`xcodebuild -downloadPlatform iOS`, several GB). Then
-  `scripts/ios-sim-app.sh --run`. A device build needs signing and a bundle id (open
-  decision 12.1).
+- **Run on a real iOS device.** Needs signing and a bundle id (open decision 12.1). The
+  simulator works, see below.
 - **"Feels at home on the Mac" review.** A person has to judge this. Things to look at: the
   Cupertino widget style, scrolling feel, text rendering, keyboard focus, VoiceOver.
-- **First CI run** once the repository has a GitHub remote.
+- **CI green:** push the three fixes and rerun.
 
 ## Known issues and follow-ups
 

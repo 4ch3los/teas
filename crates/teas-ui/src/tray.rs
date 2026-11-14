@@ -38,11 +38,13 @@ impl Tray {
 			&quit,
 		])?;
 
-		let icon = TrayIconBuilder::new()
-			.with_menu(Box::new(menu))
-			.with_tooltip("Teas")
-			.with_icon_templated(icon()?)
-			.build()?;
+		let builder = TrayIconBuilder::new().with_menu(Box::new(menu)).with_tooltip("Teas");
+		// On macOS a template icon follows the menu bar's light/dark look.
+		#[cfg(target_os = "macos")]
+		let builder = builder.with_icon_templated(icon()?);
+		#[cfg(not(target_os = "macos"))]
+		let builder = builder.with_icon(icon()?);
+		let icon = builder.build()?;
 		Ok(Self { _icon: icon, show_id: show.id().clone(), quit_id: quit.id().clone(), mute, away })
 	}
 

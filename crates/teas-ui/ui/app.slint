@@ -105,6 +105,13 @@ export component AppWindow inherits Window {
         }
 
         VerticalLayout {
+            // Keep clear of the notch, status bar and home indicator on phones, and of the
+            // on-screen keyboard while it is shown. All zero on desktop.
+            padding-top: root.safe-area-insets.top;
+            padding-left: root.safe-area-insets.left;
+            padding-right: root.safe-area-insets.right;
+            padding-bottom: max(root.safe-area-insets.bottom, root.virtual-keyboard-size.height);
+
             // ---- Desktop: three panes ------------------------------------------------
             if !root.compact: HorizontalLayout {
                 vertical-stretch: 1;
@@ -203,6 +210,7 @@ export component AppWindow inherits Window {
                 if root.page == 1: ChatView {
                     vertical-stretch: 1;
                     touch: true;
+                    show-title: false;
                     messages: root.messages;
                     title: root.chat-title;
                     loading-older: root.loading-older;

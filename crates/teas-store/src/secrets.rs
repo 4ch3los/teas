@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use crate::{Error, Result};
+use crate::Result;
 
 /// Keychain service name under which all Teas secrets are stored.
 const SERVICE: &str = "Teas";
@@ -59,6 +59,7 @@ impl SecretStore for MemorySecrets {
 #[cfg(all(feature = "keyring", not(any(target_os = "ios", target_os = "android"))))]
 mod os {
 	use super::*;
+	use crate::Error;
 
 	/// The OS keychain: macOS Keychain, Windows Credential Manager, Secret Service.
 	pub struct KeyringSecrets;

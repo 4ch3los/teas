@@ -1,6 +1,43 @@
 # Teas: project plan
 
-Status: proposal, November 2026. This document is self-contained and meant to be the first file in a new, empty repository.
+Status: phase 0 in progress, updated 14 November 2026. Written as a proposal in November 2026; the specification in sections 1–12 still applies. "Current state" below records progress and what phase 0 has found so far; details are in `docs/phase-0.md`.
+
+## Current state (14 November 2026)
+
+**Phase 0 is mostly done; the exit check is not.**
+
+| Phase 0 item | State |
+|---|---|
+| Workspace, licence files, `cargo deny` | Done: five crates (`teas-client`, `teas-audio`, `teas-store`, `teas-ui`, `teas-cli`), Apache-2.0, `NOTICE`, DCO in `CONTRIBUTING.md`. `cargo deny check` passes |
+| CI | Configured. First run on GitHub: macOS (fmt, clippy, tests, build) and `cargo deny` pass. iOS, Linux, Windows and Android failed on three small errors; fixes are written but not pushed, and CI is on hold for now |
+| Local TeamSpeak test server | Done: official server in Docker (`scripts/test-server.sh`), licence accepted by the project owner |
+| Protocol prototype | Done: `teas-cli` connects, joins, chats and handles voice through `teas-client` |
+| Audio round trip | Done with a test tone: `scripts/e2e-audio.sh` sends 440 Hz through capture and Opus and decodes it at the other client (8 s received, exact level, 440 Hz). Not yet done with a real microphone and speakers between two people |
+| UI prototype | Done: 10 000 messages, 500-row tree, desktop three-pane and phone layouts |
+| Runs on Mac and iOS | Mac: yes. iOS simulator: yes, with demo data and live against the test server (chat both ways). Real iOS device: not yet (needs signing and a bundle id, open decision 1) |
+| Opus, SQLite, `cpal` build for both | Yes (device and simulator targets link) |
+| "Feels at home on the Mac" | Not judged yet; needs a person |
+
+**What the prototypes showed (section 3):**
+
+1. Rich chat text works. Slint 1.18 has a stable `StyledText` element (Markdown subset with links, colours, inline code). BBCode is converted to it; code blocks are highlighted with `syntect`; colour emoji and inline images render.
+2. Long lists with rows of varying height work, with one constraint: a repeater nested inside a `ListView` row does not get the row width, so wrapped text overlaps. Each segment of a message (text, code block, image) is therefore its own row.
+3. Drag and drop is built into Slint 1.18 (`DragArea`, `DropArea`, files from the OS). Wired up, not yet tried with a real mouse.
+4. The tray icon (`tray-icon`) runs next to Slint's event loop.
+5. On iOS, Slint exposes `safe-area-insets` and `virtual-keyboard-size`; the phone layout uses both.
+
+So far nothing points to the SwiftUI fallback; the Mac review decides.
+
+**Already built ahead of later phases:** much of phase 1 and 2 exists in first form: reconnect state machine, typed server state, `Action` enum, notifications, voice session object, lifecycle events (`teas-client`); SQLite with migrations and FTS5 history search, TOML settings, keychain secrets (`teas-store`); Opus, voice activation, push-to-talk, noise suppression, per-user volume (`teas-audio`). Not done: recorded-event tests, identity management, bookmarks wired into the client, encrypted-file secret fallback, history paging in the UI, whisper UI, latency tuning.
+
+**Next steps:**
+
+1. Mac review of the UI prototype by a person (scrolling, text, focus, VoiceOver, drag and drop, start at the newest message).
+2. A real voice conversation between two people on the test server.
+3. CI back to green (fixes ready; on hold).
+4. Then phase 1, starting with recorded event sequences from the test server.
+
+**Known issues:** advisory RUSTSEC-2026-0387 in `crypto-bigint` 0.5, which comes in through `tsclientlib` (`p256` 0.13) and needs an upstream update; documented exception in `deny.toml`. Icons are placeholders.
 
 ## 1. Goal
 
@@ -27,7 +64,7 @@ The project starts from an empty repository. The only TeamSpeak-specific depende
 Rules:
 
 1. **No code from Qint or any other AGPL/GPL client.** Not copied, not translated, not paraphrased file by file. This plan and the feature list in section 5 are the specification. Developers who know Qint's source should work from this document and from observed behaviour, not from its code.
-2. **Every dependency is checked by `cargo deny`** in CI with an allow-list of permissive licences (MIT, Apache-2.0, BSD, ISC, Zlib, MPL-2.0, Unicode). Slint is the one explicit exception and is used under its royalty-free licence; confirm its current terms and attribution requirement before starting.
+2. **Every dependency is checked by `cargo deny`** in CI with an allow-list of permissive licences (MIT, Apache-2.0, BSD, ISC, Zlib, MPL-2.0, Unicode). Slint is the one explicit exception and is used under its royalty-free licence (`LicenseRef-Slint-Royalty-free-2.0`, checked for Slint 1.18; attribution is shown in the About sheet).
 3. **Project licence: Apache-2.0.** The repository carries `LICENSE` and a `NOTICE` file, and every crate sets `license = "Apache-2.0"`. `tsclientlib` is used under its Apache-2.0 option.
 4. **Open source with outside contributions.** Contributors sign off each commit (Developer Certificate of Origin) and the contributing guide states rule 1 explicitly. Pull requests that port code from copyleft clients are declined.
 5. **Do not reimplement the protocol.** There is no official specification, only the reverse-engineered notes that `tsclientlib` is built from, and the library's licence already allows everything this project needs.
@@ -275,6 +312,8 @@ Estimates assume one developer working full time.
 
 **Exit:** audio round trip and smooth, correct UI on macOS and iOS, and the prototype feels at home on the Mac. Otherwise apply the fallback in section 3.
 
+**State (14 November 2026):** all items built; tone round trip and iOS simulator done. Open: Mac review, real-device iOS run, voice between two people, CI green. See "Current state".
+
 ### Phase 1: Client foundation (4 weeks)
 
 - `teas-client`: connections, state model, actions, change notifications, reconnect.
@@ -340,12 +379,13 @@ What a clean machine needs:
 | For | Install |
 |---|---|
 | All | Rust via `rustup` (stable), `cargo-deny`, CMake, a C compiler |
+| macOS | `pkg-config` and Homebrew `opus` (linked statically); building the bundled Opus with CMake fails with some Command Line Tools versions |
 | Linux | ALSA or PipeWire development headers, fontconfig |
 | Android | Android SDK and NDK, `rustup` Android targets, `cargo-apk` or `xbuild` |
 | iOS and macOS | Xcode, `rustup` Apple targets, an Apple developer account for device builds |
-| Testing | A local TeamSpeak 3 server (the official server runs without a licence for a small number of slots; check its current terms) |
+| Testing | Docker for the local TeamSpeak 3 server (`scripts/test-server.sh`; the first start requires accepting TeamSpeak's server licence) |
 
-Pin the Rust toolchain in `rust-toolchain.toml` and the `tsclientlib` git revision in `Cargo.toml`.
+Pin the Rust toolchain in `rust-toolchain.toml` and the `tsclientlib` git revision in `Cargo.toml`. Done: Rust 1.100.0, `tsclientlib` rev `ee3bc6f`. `.cargo/config.toml` sets one deployment target for Rust and C code (iOS 17, macOS 12), otherwise iOS builds fail to link.
 
 ## 10. Testing
 
@@ -361,9 +401,9 @@ Pin the Rust toolchain in `rust-toolchain.toml` and the `tsclientlib` git revisi
 
 | Risk | Mitigation |
 |---|---|
-| Slint cannot render rich chat well | Phase 0 prototype before any real UI work |
+| Slint cannot render rich chat well | Phase 0 prototype before any real UI work. Checked: it can (see "Current state") |
 | Audio quality or latency falls short | Phase 2 has its own exit test; compare against the official client throughout |
-| `tsclientlib` lacks a needed feature or breaks | Pin the revision; contribute fixes upstream; fork under its permissive licence if needed |
+| `tsclientlib` lacks a needed feature or breaks | Pin the revision; contribute fixes upstream; fork under its permissive licence if needed. Current case: its `p256` 0.13 pulls in a `crypto-bigint` advisory |
 | Copyleft code enters by accident | Rule 1 in section 2; `cargo deny` in CI; review of contributions |
 | Apple rejects or removes the app | iOS does not depend on the App Store: TestFlight, EU marketplaces, sideloading and self-builds are the planned routes |
 | Keeping iOS working slows macOS progress | Until phase 7, iOS gets the shared mobile shell and a smoke test per phase; CallKit and background work wait |
@@ -371,11 +411,12 @@ Pin the Rust toolchain in `rust-toolchain.toml` and the `tsclientlib` git revisi
 | Slint does not feel native enough on the Mac | Judged in phase 0; SwiftUI over the Rust core is the alternative (section 3) |
 | TeamSpeak objects to an unofficial client | No trademark use; no bundled TeamSpeak assets; accurate "compatible with" wording |
 | Scope grows before the first release | Only v1 items in section 5 block the macOS release |
-| Toolkit facts here are out of date | Verify Slint's platform, licence and widget status at the start of phase 0 |
+| Toolkit facts here are out of date | Verify Slint's platform, licence and widget status at the start of phase 0. Done for Slint 1.18 |
+| Slint `ListView` limits (nested repeaters lose the row width) | Keep list rows flat; report upstream |
 
 ## 12. Open decisions
 
 1. **Bundle identifier,** which needs a domain the project controls.
 2. **CarPlay timing:** last, as planned, or directly after the iOS release.
 
-Decided: the name is Teas; it is open source under Apache-2.0; platform order is macOS, iOS, Windows, Android, Linux.
+Decided: the name is Teas; it is open source under Apache-2.0; platform order is macOS, iOS, Windows, Android, Linux; the official TeamSpeak 3 server (licence accepted) is the local test server. Until open decision 1 is made, builds use the placeholder bundle id `org.example.teas`.

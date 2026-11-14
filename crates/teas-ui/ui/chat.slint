@@ -79,6 +79,8 @@ export component ChatView inherits Rectangle {
     in property <string> title;
     in property <bool> loading-older;
     in property <bool> touch;
+    // The phone layout shows the title in its own navigation bar.
+    in property <bool> show-title: true;
     // Bumped by Rust when new messages arrive; the view follows if it was at the bottom.
     in property <int> revision;
     callback send(string);
@@ -147,7 +149,7 @@ export component ChatView inherits Rectangle {
 
     VerticalLayout {
         // Header
-        Rectangle {
+        if root.show-title: Rectangle {
             height: 40px;
             border-width: 0px;
             HorizontalLayout {
