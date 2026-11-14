@@ -4,6 +4,10 @@
 //!   (gain, voice activation, Opus) instead of the microphone.
 //! - `--listen` decodes and mixes received voice exactly like playback would, but measures
 //!   the result instead of sending it to the speakers.
+//! - `--bursts` (with `--tone`) sends 0.5 s of tone every 2 s and logs `[tone] onset <ms>`
+//!   (Unix time) when each burst is captured; `--listen` logs `[audio] onset <ms>` when sound
+//!   arrives after silence. On one machine the difference is the latency from capture to
+//!   playback, without the audio devices.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -58,7 +62,10 @@ impl Stats {
 
 impl HeadlessAudio {
 	/// Start the 20 ms clock. Packets produced by `tone` go to the returned receiver.
-	pub fn start(tone: Option<f32>) -> anyhow::Result<(Arc<Self>, mpsc::Receiver<OutPacket>)> {
+	pub fn start(
+		tone: Option<f32>,
+		bursts: bool,
+	) -> anyhow::Result<(Arc<Self>, mpsc::Receiver<OutPacket>)> {
 		let mut capture = CaptureProcessor::new()?;
 		capture.set_mode(TransmitMode::Continuous);
 		let this = Arc::new(Self {
@@ -73,14 +80,24 @@ impl HeadlessAudio {
 			tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Burst);
 			let mut phase = 0.0f32;
 			let mut out = vec![0.0f32; FRAME_SAMPLES * 2];
+			// Frames since start, for bursts; silent frames in a row, for onsets.
+			let mut frame_no = 0u64;
+			let mut silent = u32::MAX;
 			loop {
 				tick.tick().await;
 				if let Some(hz) = tone {
+					// Bursts: 25 frames (0.5 s) on, 75 off.
+					let on = !bursts || frame_no % 100 < 25;
+					if bursts && frame_no.is_multiple_of(100) {
+						eprintln!("[tone] onset {}", unix_ms());
+					}
+					frame_no += 1;
 					let step = hz * std::f32::consts::TAU / teas_audio::SAMPLE_RATE as f32;
+					let amplitude = if on { 0.3 } else { 0.0 };
 					let frame: Vec<f32> = (0..FRAME_SAMPLES)
 						.map(|_| {
 							phase = (phase + step) % std::f32::consts::TAU;
-							0.3 * phase.sin()
+							amplitude * phase.sin()
 						})
 						.collect();
 					let mut sent = 0;
@@ -96,7 +113,14 @@ impl HeadlessAudio {
 				let mono: Vec<f32> = out.chunks(2).map(|c| c[0]).collect();
 				let mean_sq = mono.iter().map(|s| s * s).sum::<f32>() / mono.len() as f32;
 				let db = (10.0 * mean_sq.max(1e-10).log10()).max(-100.0);
-				if db > -60.0 {
+				if db <= -60.0 {
+					silent = silent.saturating_add(1);
+				} else {
+					// Sound after at least 0.2 s of silence.
+					if silent >= 10 {
+						eprintln!("[audio] onset {}", unix_ms());
+					}
+					silent = 0;
 					let mut s = clock.stats.lock().unwrap();
 					s.voiced_frames += 1;
 					s.sum_db += f64::from(db);
@@ -155,4 +179,11 @@ impl VoiceIo for HeadlessAudio {
 	fn is_transmitting(&self) -> bool {
 		self.capture.lock().unwrap().is_transmitting()
 	}
+}
+
+fn unix_ms() -> u128 {
+	std::time::SystemTime::now()
+		.duration_since(std::time::UNIX_EPOCH)
+		.map(|d| d.as_millis())
+		.unwrap_or(0)
 }

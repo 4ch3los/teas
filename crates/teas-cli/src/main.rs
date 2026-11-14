@@ -82,6 +82,10 @@ enum Command {
 		/// Send a generated sine tone of this frequency instead of the microphone (no devices).
 		#[arg(long)]
 		tone: Option<f32>,
+		/// With `--tone`: send 0.5 s bursts every 2 s and log when each starts, for
+		/// measuring latency against `--listen` (which logs when sound starts arriving).
+		#[arg(long, requires = "tone")]
+		bursts: bool,
 		/// Decode received voice and report what arrived, without speakers (no devices).
 		#[arg(long)]
 		listen: bool,
@@ -253,6 +257,7 @@ fn main() -> Result<()> {
 			vad,
 			continuous,
 			tone,
+			bursts,
 			listen,
 			duration,
 			verbose,
@@ -278,6 +283,7 @@ fn main() -> Result<()> {
 				audio: !no_audio,
 				mic: !no_mic,
 				tone,
+				bursts,
 				listen,
 				duration: duration.map(std::time::Duration::from_secs),
 				mode: if continuous {
@@ -298,6 +304,7 @@ struct ConnectOpts {
 	mic: bool,
 	mode: TransmitMode,
 	tone: Option<f32>,
+	bursts: bool,
 	listen: bool,
 	duration: Option<std::time::Duration>,
 }
@@ -559,7 +566,7 @@ async fn connect(paths: Paths, resolver: Resolver, opts: ConnectOpts) -> Result<
 	let mut config = ClientConfig { store: Some(db), ..Default::default() };
 	let mut headless = None;
 	let _engine = if opts.tone.is_some() || opts.listen {
-		let (audio, rx) = headless::HeadlessAudio::start(opts.tone)?;
+		let (audio, rx) = headless::HeadlessAudio::start(opts.tone, opts.bursts)?;
 		config.audio = Some(audio.clone());
 		config.audio_packets = opts.tone.is_some().then_some(rx);
 		headless = Some(audio.clone());

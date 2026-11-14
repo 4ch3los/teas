@@ -28,7 +28,7 @@ Status: phase 0 in progress, updated 14 November 2026. Written as a proposal in 
 
 So far nothing points to the SwiftUI fallback; the Mac review decides.
 
-**Already built ahead of later phases:** much of phase 1 and 2 exists in first form: reconnect state machine, typed server state, `Action` enum, notifications, voice session object, lifecycle events (`teas-client`); SQLite with migrations and FTS5 history search, TOML settings, keychain secrets (`teas-store`); Opus, voice activation, push-to-talk, noise suppression, per-user volume (`teas-audio`). Phase 1 has started: tests on recorded sessions, identity management, bookmarks with saved server passwords and recent servers in the client and CLI (`docs/phase-1.md`). Phase 2 has whisper in the client and CLI, checked end to end (`docs/phase-2.md`). Not done: whisper UI, latency tuning.
+**Already built ahead of later phases:** much of phase 1 and 2 exists in first form: reconnect state machine, typed server state, `Action` enum, notifications, voice session object, lifecycle events (`teas-client`); SQLite with migrations and FTS5 history search, TOML settings, keychain secrets (`teas-store`); Opus, voice activation, push-to-talk, noise suppression, per-user volume (`teas-audio`). Phase 1 has started: tests on recorded sessions, identity management, bookmarks with saved server passwords and recent servers in the client and CLI (`docs/phase-1.md`). Phase 2 has whisper in the client and CLI, checked end to end, and a device-free latency baseline of about 40–60 ms (`docs/phase-2.md`). Not done: whisper UI, latency tuning.
 
 **Next steps:**
 
