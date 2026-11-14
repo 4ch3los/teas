@@ -40,15 +40,6 @@ So about 40–60 ms before the audio devices; their input and output buffers com
 mouth to ear and are not measured here. This is the figure to compare with the official
 client and to watch while tuning.
 
-## Latency baseline (14 November 2026)
-
-[`scripts/latency.sh`](../scripts/latency.sh) sends 0.5 s tone bursts every 2 s
-(`teas-cli connect --tone 440 --bursts`) and times their arrival at a headless listener on
-the same machine: capture, Opus, local test server, jitter buffer and mixer, without audio
-devices. Two runs of 30 s: median 59 ms (40–60) and 64 ms (44–66); the measurement has
-20 ms steps. Add the devices' buffers for mouth-to-ear. The official client has not been
-measured the same way yet.
-
 ## Still open in phase 2
 
 - A real voice conversation between two people (from phase 0).

@@ -8,7 +8,7 @@ section 8.
 | Plan item | State |
 |---|---|
 | Workspace, licence files, `cargo deny` | Done. Apache-2.0, `NOTICE`, DCO in `CONTRIBUTING.md`, allow-list in `deny.toml` (`cargo deny check` passes) |
-| CI | `.github/workflows/ci.yml`: macOS fmt/clippy/test/build, `cargo deny`, iOS device + simulator builds, compile-only Windows, Linux and Android (headless crates). First run on GitHub: macOS and `cargo deny` pass; iOS, Linux, Windows and Android failed on an unused import (iOS), a macOS-only tray call (Linux, Windows) and an empty NDK path (Android). Fixes written, not pushed; CI on hold |
+| CI | `.github/workflows/ci.yml`: macOS fmt/clippy/test/build, `cargo deny`, iOS device + simulator builds, compile-only Windows, Linux and Android (headless crates). First run on GitHub: macOS and `cargo deny` pass; iOS, Linux, Windows and Android failed on an unused import (iOS), a macOS-only tray call (Linux, Windows) and an empty NDK path (Android). Fixed in `f9bdc84`; since then all seven jobs pass ([run on `5068407`](https://github.com/4ch3los/teas/actions/runs/43615831659), 14 November) |
 | Toolchain pins | `rust-toolchain.toml` (1.100.0), `tsclientlib` pinned to git rev `ee3bc6f` |
 | Protocol prototype | `teas-cli connect`: connects, joins a channel, sends a message, plays received audio and sends the microphone, stdin chat with `/join`, `/pm`, `/poke`, `/mute`, `/away`. Built on `teas-client`, not on `tsclientlib` directly |
 | UI prototype | `teas` binary: 10 000 messages, 500-row channel tree, desktop three-pane and mobile single-pane layouts |
@@ -84,7 +84,6 @@ latency compared with the official client (phase 2). Connecting to `localhost` t
   simulator works, see below.
 - **"Feels at home on the Mac" review.** A person has to judge this. Things to look at: the
   Cupertino widget style, scrolling feel, text rendering, keyboard focus, VoiceOver.
-- **CI green:** push the three fixes and rerun.
 
 ## Known issues and follow-ups
 

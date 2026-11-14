@@ -1,22 +1,24 @@
 # Teas: project plan
 
-Status: phase 0 in progress, updated 14 November 2026. Written as a proposal in November 2026; the specification in sections 1–12 still applies. "Current state" below records progress and what phase 0 has found so far; details are in `docs/phase-0.md`.
+Status: phase 1 done for the CLI, phase 2 under way, phase 0 exit still open; updated 14 November 2026. Written as a proposal in November 2026; the specification in sections 1–12 still applies. "Current state" below records progress and findings; details are in `docs/phase-0.md`, `docs/phase-1.md` and `docs/phase-2.md`.
 
 ## Current state (14 November 2026)
 
-**Phase 0 is mostly done; the exit check is not.**
+**Summary:** the headless client is complete for "Connecting" and "Text chat" (phase 1), tested on sessions recorded from a real server. Phase 2 has whisper and a latency baseline. What is left of phase 0 needs people: the Mac review of the UI and a real voice call. Until the Mac review, no further UI work (section 3, fallback).
 
-| Phase 0 item | State |
+### Phase 0: setup and prototypes
+
+| Item | State |
 |---|---|
 | Workspace, licence files, `cargo deny` | Done: five crates (`teas-client`, `teas-audio`, `teas-store`, `teas-ui`, `teas-cli`), Apache-2.0, `NOTICE`, DCO in `CONTRIBUTING.md`. `cargo deny check` passes |
-| CI | Configured. First run on GitHub: macOS (fmt, clippy, tests, build) and `cargo deny` pass. iOS, Linux, Windows and Android failed on three small errors; fixes are written but not pushed, and CI is on hold for now |
+| CI | Green: all seven jobs pass on `5068407` (macOS, `cargo deny`, iOS device and simulator, compile-only Windows, Linux and Android). The first run had failed on three small errors, fixed in `f9bdc84` |
 | Local TeamSpeak test server | Done: official server in Docker (`scripts/test-server.sh`), licence accepted by the project owner |
 | Protocol prototype | Done: `teas-cli` connects, joins, chats and handles voice through `teas-client` |
-| Audio round trip | Done with a test tone: `scripts/e2e-audio.sh` sends 440 Hz through capture and Opus and decodes it at the other client (8 s received, exact level, 440 Hz). Not yet done with a real microphone and speakers between two people |
+| Audio round trip | Done with a test tone (`scripts/e2e-audio.sh`: 8 s at 440 Hz, exact level). **Open:** real microphone and speakers between two people |
 | UI prototype | Done: 10 000 messages, 500-row tree, desktop three-pane and phone layouts |
-| Runs on Mac and iOS | Mac: yes. iOS simulator: yes, with demo data and live against the test server (chat both ways). Real iOS device: not yet (needs signing and a bundle id, open decision 1) |
+| Runs on Mac and iOS | Mac: yes. iOS simulator: yes, live against the test server, history kept across restarts. **Open:** real iOS device (needs signing and a bundle id, open decision 1) |
 | Opus, SQLite, `cpal` build for both | Yes (device and simulator targets link) |
-| "Feels at home on the Mac" | Not judged yet; needs a person |
+| "Feels at home on the Mac" | **Open:** needs a person |
 
 **What the prototypes showed (section 3):**
 
@@ -28,16 +30,38 @@ Status: phase 0 in progress, updated 14 November 2026. Written as a proposal in 
 
 So far nothing points to the SwiftUI fallback; the Mac review decides.
 
-**Already built ahead of later phases:** much of phase 1 and 2 exists in first form: reconnect state machine, typed server state, `Action` enum, notifications, voice session object, lifecycle events (`teas-client`); SQLite with migrations and FTS5 history search, TOML settings, keychain secrets (`teas-store`); Opus, voice activation, push-to-talk, noise suppression, per-user volume (`teas-audio`). Phase 1 has started: tests on recorded sessions, identity management, bookmarks with saved server passwords and recent servers in the client and CLI (`docs/phase-1.md`). Phase 2 has whisper in the client and CLI, checked end to end, and a device-free latency baseline of about 40–60 ms (`docs/phase-2.md`). Not done: whisper UI, latency tuning.
+### Phase 1: client foundation — done for the CLI
 
-**Next steps:**
+| Section 5 area | State |
+|---|---|
+| Connecting | Bookmarks with saved server passwords, quick connect, recent servers, several servers at once (tabs), identities (create, import incl. the official client's format, export, rename, delete, raise level), automatic reconnect with visible state. All in `teas-client`, used by `teas-cli` |
+| Text chat | Server, channel and private chats with unread counts, BBCode passed through, history in SQLite with full-text search, pokes. The UI keeps history and pages older messages |
+| Secrets | OS keychain, per data directory; where there is none, an encrypted file with a machine key (owner's choice) |
+| Tests on recorded sessions | `teas-cli connect --record` and `Client::replay`; five recordings from the test server (chat, kick, ban, server shutdown, admin changes), 11 replay tests. `scripts/record-sessions.sh` re-records them |
 
-1. Mac review of the UI prototype by a person (scrolling, text, focus, VoiceOver, drag and drop, start at the newest message).
+Not in phase 1, by plan: link previews (phase 4) and every UI screen for these features (phase 3).
+
+**Bugs the recordings and live tests found, all fixed:** a server shutdown or restart ended the connection instead of reconnecting; after an outage longer than the protocol timeout, the server's refusal of the old client's "clone" ended in Failed instead of retrying; levels raised by a server while connecting were thrown away; a test data directory could overwrite the real identity in the keychain.
+
+### Phase 2: audio — under way
+
+- Whisper to clients and channels in the client and CLI; `scripts/e2e-whisper.sh` checks it end to end (target hears it, the channel does not).
+- Latency baseline without audio devices (`scripts/latency.sh`): about 40–60 ms from capture to decoded playback on the local server.
+- **Open:** a real voice call between two people, latency and quality compared with the official client, the pipeline on an iOS device.
+
+### Next steps
+
+1. Mac review of the UI prototype by a person (scrolling, text, focus, VoiceOver, drag and drop, start at the newest message). Decides between Slint and the SwiftUI fallback.
 2. A real voice conversation between two people on the test server.
-3. CI back to green (fixes ready; on hold).
-4. Phase 1: started. Tests on sessions recorded from the test server are in place (chat, private messages, pokes, channel moves and passwords, away, kick, ban, server shutdown with reconnect); they found and fixed a bug where a server restart ended the connection instead of reconnecting; identity management and bookmarks are done in the client and CLI; so is several servers at once. The exit review found the CLI side met and fixed a reconnect bug after long outages; history paging in the UI is done too; so is the encrypted-file fallback for secrets (machine key). Phase 1 is complete for the CLI, see `docs/phase-1.md`.
+3. The official client against the same server, for the latency and quality comparison.
+4. A run on a real iOS device (decide the bundle id, open decision 1).
+5. Then phase 3: the core UI on macOS and iOS, on top of the identities, bookmarks and tabs the client now has.
 
-**Known issues:** advisory RUSTSEC-2026-0387 in `crypto-bigint` 0.5, which comes in through `tsclientlib` (`p256` 0.13) and needs an upstream update; documented exception in `deny.toml`. Icons are placeholders.
+**Known issues:**
+
+- Advisory RUSTSEC-2026-0387 in `crypto-bigint` 0.5, which comes in through `tsclientlib` (`p256` 0.13) and needs an upstream update; documented exception in `deny.toml`.
+- The free-text message of a kick or ban does not reach the user: `tsclientlib`'s removal event carries the reason code and invoker, not the message. Needs an upstream change.
+- Icons are placeholders.
 
 ## 1. Goal
 
@@ -312,7 +336,7 @@ Estimates assume one developer working full time.
 
 **Exit:** audio round trip and smooth, correct UI on macOS and iOS, and the prototype feels at home on the Mac. Otherwise apply the fallback in section 3.
 
-**State (14 November 2026):** all items built; tone round trip and iOS simulator done. Open: Mac review, real-device iOS run, voice between two people, CI green. See "Current state".
+**State (14 November 2026):** all items built; tone round trip and iOS simulator done. Open: Mac review, real-device iOS run, voice between two people. CI green. See "Current state".
 
 ### Phase 1: Client foundation (4 weeks)
 
@@ -322,12 +346,16 @@ Estimates assume one developer working full time.
 
 **Exit:** a headless CLI can do everything in "Connecting" and "Text chat" from section 5, with tests driven by recorded event sequences.
 
+**State (14 November 2026):** exit met for the CLI; see "Current state" and `docs/phase-1.md`.
+
 ### Phase 2: Audio (3–4 weeks, can overlap with phase 1)
 
 - `teas-audio`: devices, Opus encode and decode, processing chain, three transmission modes, whisper, per-user volume.
 - Latency and quality tuning against the official client.
 
 **Exit:** a headless CLI holds a stable voice session on macOS, and the same pipeline runs on an iOS device.
+
+**State (14 November 2026):** whisper and a latency baseline done; voice between two people, the comparison with the official client and the iOS device run are open. See `docs/phase-2.md`.
 
 ### Phase 3: Core UI on macOS and iOS (4 weeks)
 
