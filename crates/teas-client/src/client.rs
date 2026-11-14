@@ -162,6 +162,12 @@ impl Client {
 			Action::Poke { connection, client, text } => {
 				inner.send(connection, Command::Poke { client, text });
 			}
+			Action::Kick { connection, client, from_server, reason } => {
+				inner.send(connection, Command::Kick { client, from_server, reason });
+			}
+			Action::Ban { connection, client, duration, reason } => {
+				inner.send(connection, Command::Ban { client, duration, reason });
+			}
 			Action::SetAway { connection, message } => {
 				inner.send(connection, Command::SetAway(message));
 			}

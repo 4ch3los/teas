@@ -1,6 +1,6 @@
 # Teas: project plan
 
-Status: phase 1 done for the CLI, phase 2 under way, phase 0 exit still open; updated 14 November 2026. Written as a proposal in November 2026; the specification in sections 1–12 still applies. "Current state" below records progress and findings; details are in `docs/phase-0.md`, `docs/phase-1.md` and `docs/phase-2.md`.
+Status: phase 1 done for the CLI, phase 2 under way, phase 3 built with its exit open, phase 4 started; updated 15 November 2026. Written as a proposal in November 2026; the specification in sections 1–12 still applies. "Current state" below records progress and findings; details are in `docs/phase-0.md`, `docs/phase-1.md`, `docs/phase-2.md` and `docs/phase-4.md`.
 
 ## Current state (14 November 2026)
 
@@ -72,6 +72,18 @@ Not in phase 1, by plan: link previews (phase 4) and every UI screen for these f
 | Real iPhone | 15 November 2026, iPhone 16 Pro on iOS 27.2, through `scripts/ios-device-app.sh --run` (Personal Team; installs last 7 days). iOS 27 stops apps without the scene lifecycle at launch, so the bundle's `UIApplicationSceneManifest` names Slint's `SlintWindowSceneDelegate`; with UIKit's default scene instead, each frame only showed after the next touch. The app runs and connects to the test server (playback on the phone not confirmed yet). Teas now asks for microphone access before opening the input and says so in settings and setup when it is off. While the iPhone was under remote control its microphone delivered exact silence (every sample 0.0) with access granted, also to a minimal native AVAudioEngine app; with remote control off the microphone works: the listening CLI client heard the iPhone's voice above -60 dBFS between the tone sender's bursts. Playback on the phone is not confirmed yet |
 | Open for the exit | Daily use by a person on a Mac. Needs people |
 | Moved to phase 4 | Context menus, command palette, poke dialog, whisper UI, with the rest of section 5 |
+
+### Phase 4: feature completion — started
+
+Started 15 November 2026; inventory and details in `docs/phase-4.md`.
+
+| Item | State |
+|---|---|
+| Moderation | Kick (channel or server) and ban (with duration) in `teas-client` and the CLI; `scripts/e2e-moderation.sh` passes against the test server (poke, both kicks, ban) |
+| Context menus | Right-click on users (message, poke, whisper, mute for me, kick, ban) and channels (join, whisper, expand); the same as buttons in the details panel for phones |
+| Poke, kick and ban dialog | One sheet with message or reason, kick target, ban duration |
+| Whisper UI | Whisper list of users and channels, ear markers in the tree, "Whispering to …" in the status bar to stop it |
+| Open | Group and channel icons, avatars, link previews, channel editing, own description and avatar, files and transfers, identities in settings, privacy and spoken notifications, command palette |
 
 ### Next steps
 

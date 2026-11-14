@@ -625,6 +625,9 @@ async fn connect(paths: Paths, resolver: Resolver, opts: ConnectOpts) -> Result<
 	);
 	eprintln!("  /server <text> /poke <client id> <text> /mute /unmute /away [msg] /back /quit");
 	eprintln!(
+		"  /kick <client id> [reason] /kickch <client id> [reason] /ban <client id> <minutes> [reason]"
+	);
+	eprintln!(
 		"  /whisper <client id>… #<channel id>… | off  /tabs /tab <n> /connect <bookmark or address>"
 	);
 
@@ -831,6 +834,33 @@ fn handle_line(client: &Client, id: ConnectionId, line: &str) {
 				}
 			} else {
 				Action::Poke { connection: id, client: target, text: text.into() }
+			}
+		}
+		"/kick" | "/kickch" => {
+			let (target, reason) = rest.split_once(' ').unwrap_or((rest, ""));
+			let Ok(target) = target.parse() else {
+				return eprintln!("usage: {cmd} <client id> [reason]");
+			};
+			Action::Kick {
+				connection: id,
+				client: target,
+				from_server: cmd == "/kick",
+				reason: (!reason.is_empty()).then(|| reason.to_string()),
+			}
+		}
+		"/ban" => {
+			let mut words = rest.splitn(3, ' ');
+			let usage = "usage: /ban <client id> <minutes, 0 for permanent> [reason]";
+			let (Some(Ok(target)), Some(Ok(minutes))) =
+				(words.next().map(str::parse), words.next().map(str::parse::<u64>))
+			else {
+				return eprintln!("{usage}");
+			};
+			Action::Ban {
+				connection: id,
+				client: target,
+				duration: (minutes > 0).then(|| std::time::Duration::from_secs(minutes * 60)),
+				reason: words.next().map(str::to_string),
 			}
 		}
 		"/server" if !rest.is_empty() => {

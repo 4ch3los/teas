@@ -9,6 +9,7 @@ export component StatusBar inherits Rectangle {
     callback toggle-mic();
     callback toggle-speakers();
     callback push-to-talk(bool);
+    callback stop-whisper();
 
     property <brush> link-color: status.link == LinkState.connected ? Theme.talking
         : status.link == LinkState.failed ? Theme.danger
@@ -61,6 +62,18 @@ export component StatusBar inherits Rectangle {
             horizontal-stretch: 1;
         }
 
+        // Whispering instead of talking to the channel; clicking talks to the channel again.
+        if status.whisper != "": ToolButton {
+            touch: root.touch;
+            show-label: !root.touch;
+            icon-size: root.touch ? 20px : 14px;
+            icon: Icons.ear;
+            label: "Whispering to " + status.whisper;
+            tooltip: "Stop whispering and talk to the channel";
+            fg: Theme.accent;
+            fill: Theme.accent-soft;
+            clicked => { root.stop-whisper(); }
+        }
         if status.ping >= 0 && !touch: HorizontalLayout {
             spacing: 6px;
             Rectangle {

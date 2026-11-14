@@ -35,8 +35,8 @@ pub struct TabMeta {
 
 /// A server tab that is not on screen.
 pub struct Parked {
-	state: Arc<ServerState>,
-	view: TreeViewState,
+	pub(crate) state: Arc<ServerState>,
+	pub(crate) view: TreeViewState,
 	status: StatusInfo,
 	history: HistoryView,
 	chats: ChatList,
@@ -70,7 +70,7 @@ impl Default for ChatList {
 }
 
 impl Ui {
-	fn active_tab(&self) -> Option<ConnectionId> {
+	pub(crate) fn active_tab(&self) -> Option<ConnectionId> {
 		match &*self.backend.borrow() {
 			Backend::Live { connection, .. } => *connection,
 			Backend::Demo { .. } => None,
@@ -151,6 +151,7 @@ impl Ui {
 				link: LinkState::Offline,
 				link_text: "Not connected".into(),
 				ping: -1,
+				whisper: self.whisper_label.borrow().as_str().into(),
 				..Default::default()
 			};
 		});
@@ -200,6 +201,7 @@ impl Ui {
 				server: label.into(),
 				nickname: params.nickname.into(),
 				ping: -1,
+				whisper: self.whisper_label.borrow().as_str().into(),
 				..Default::default()
 			};
 		});
@@ -229,6 +231,7 @@ impl Ui {
 		self.set_active_tab(Some(id));
 		let nickname = p.status.nickname.clone();
 		self.set_status(|s| *s = p.status);
+		self.show_whisper_label();
 		w.set_self_initial(chat_model::initial(&nickname));
 		w.set_self_color(chat_model::avatar_color(&nickname));
 		w.set_details(empty_details());
@@ -251,6 +254,7 @@ impl Ui {
 		if disconnect && let Backend::Live { client, .. } = &*self.backend.borrow() {
 			client.dispatch(Action::Disconnect { connection: id, message: None });
 		}
+		self.forget_whisper(id);
 		self.tabs.borrow_mut().retain(|t| t.id != id);
 		self.parked.borrow_mut().remove(&id);
 		if self.active_tab() != Some(id) {

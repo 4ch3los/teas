@@ -1,5 +1,5 @@
 import { ListView } from "std-widgets.slint";
-import { TreeItem, RowKind, SpacerAlign } from "types.slint";
+import { TreeItem, RowKind, SpacerAlign, UserAction } from "types.slint";
 import { Theme, Icons } from "theme.slint";
 import { Avatar, Icon } from "widgets.slint";
 
@@ -49,7 +49,8 @@ component TreeRow inherits Rectangle {
         double-clicked => { root.double-clicked(); }
         pointer-event(e) => {
             if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
-                root.menu({ x: self.mouse-x, y: self.mouse-y });
+                // In window coordinates; the tree places its menu from there.
+                root.menu({ x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y });
             }
         }
     }
@@ -122,6 +123,10 @@ component TreeRow inherits Rectangle {
             overflow: elide;
             horizontal-stretch: 1;
         }
+        if item.whispered: Rectangle {
+            width: 14px;
+            Icon { source: Icons.ear; size: 14px; colorize: Theme.accent; }
+        }
         if item.client-count > 0: Text {
             text: item.client-count;
             color: Theme.dim-text;
@@ -172,6 +177,14 @@ component TreeRow inherits Rectangle {
             overflow: elide;
             horizontal-stretch: 1;
         }
+        if item.whispered: Rectangle {
+            width: 15px;
+            Icon { source: Icons.ear; size: 15px; colorize: Theme.accent; }
+        }
+        if item.local-muted: Rectangle {
+            width: 15px;
+            Icon { source: Icons.speaker-off; size: 15px; colorize: Theme.dim-text; }
+        }
         if item.away: Rectangle {
             width: 15px;
             Icon { source: Icons.moon; size: 15px; colorize: Theme.warning; }
@@ -200,11 +213,79 @@ export component ChannelTree inherits Rectangle {
     // Open a private chat with this client.
     callback message(int);
     callback toggle(int);
-    callback context-menu(int, Point);
+    // An entry of the context menu was chosen for the row with this id.
+    callback action(UserAction, int);
     pure callback drag-data(int) -> data-transfer;
     callback client-dropped(data-transfer, int);
+    // We whisper to someone; the menu offers to stop.
+    in property <bool> whispering;
+
+    // The row the menu was opened on.
+    property <TreeItem> menu-item;
+    property <bool> menu-client: menu-item.kind == RowKind.client;
+    property <bool> menu-other: menu-client && !menu-item.is-self;
+    property <bool> menu-channel: menu-item.kind == RowKind.channel;
 
     background: Theme.sidebar;
+
+    // Opened from code at the pointer, for the row that was right-clicked. Zero-sized so it
+    // never takes clicks itself.
+    menu-area := ContextMenuArea {
+        x: 0;
+        y: 0;
+        width: 0;
+        height: 0;
+        Menu {
+            if root.menu-other: MenuItem {
+                title: "Send Message";
+                activated => { root.action(UserAction.message, root.menu-item.id); }
+            }
+            if root.menu-other: MenuItem {
+                title: "Poke…";
+                activated => { root.action(UserAction.poke, root.menu-item.id); }
+            }
+            if root.menu-other: MenuItem {
+                title: root.menu-item.whispered ? "Stop Whispering to " + root.menu-item.name : "Whisper to " + root.menu-item.name;
+                activated => { root.action(root.menu-item.whispered ? UserAction.unwhisper : UserAction.whisper, root.menu-item.id); }
+            }
+            if root.menu-other: MenuItem {
+                title: root.menu-item.local-muted ? "Unmute for Me" : "Mute for Me";
+                activated => { root.action(root.menu-item.local-muted ? UserAction.unmute-local : UserAction.mute-local, root.menu-item.id); }
+            }
+            if root.menu-other: MenuSeparator { }
+            if root.menu-other: MenuItem {
+                title: "Kick from Channel…";
+                activated => { root.action(UserAction.kick-channel, root.menu-item.id); }
+            }
+            if root.menu-other: MenuItem {
+                title: "Kick from Server…";
+                activated => { root.action(UserAction.kick-server, root.menu-item.id); }
+            }
+            if root.menu-other: MenuItem {
+                title: "Ban…";
+                activated => { root.action(UserAction.ban, root.menu-item.id); }
+            }
+
+            if root.menu-channel && !root.menu-item.is-current: MenuItem {
+                title: "Join Channel";
+                activated => { root.action(UserAction.join, root.menu-item.id); }
+            }
+            if root.menu-channel: MenuItem {
+                title: root.menu-item.whispered ? "Stop Whispering to Channel" : "Whisper to Channel";
+                activated => { root.action(root.menu-item.whispered ? UserAction.unwhisper-channel : UserAction.whisper-channel, root.menu-item.id); }
+            }
+            if root.menu-channel && root.menu-item.has-children: MenuItem {
+                title: root.menu-item.collapsed ? "Expand" : "Collapse";
+                activated => { root.action(UserAction.toggle, root.menu-item.id); }
+            }
+
+            if root.whispering && (root.menu-client || root.menu-channel): MenuSeparator { }
+            if root.whispering: MenuItem {
+                title: "Stop Whispering";
+                activated => { root.action(UserAction.stop-whisper, 0); }
+            }
+        }
+    }
     accessible-role: list;
     accessible-label: "Channels and users";
 
@@ -251,7 +332,13 @@ export component ChannelTree inherits Rectangle {
                     if (item.kind == RowKind.client && !item.is-self) { root.message(item.id); }
                 }
                 toggle => { root.toggle(item.id); }
-                menu(p) => { root.context-menu(i, p); }
+                menu(p) => {
+                    if (item.kind == RowKind.spacer) { return; }
+                    root.selected-index = i;
+                    root.select(i);
+                    root.menu-item = item;
+                    menu-area.show({ x: p.x - menu-area.absolute-position.x, y: p.y - menu-area.absolute-position.y });
+                }
                 drag-data(id) => { return root.drag-data(id); }
                 client-dropped(d, ch) => { root.client-dropped(d, ch); }
             }

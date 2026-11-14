@@ -73,6 +73,20 @@ pub enum Action {
 		client: u16,
 		text: String,
 	},
+	/// Kick a user from their channel (back to the default channel) or off the server.
+	Kick {
+		connection: ConnectionId,
+		client: u16,
+		from_server: bool,
+		reason: Option<String>,
+	},
+	/// Ban a user; `None` bans permanently.
+	Ban {
+		connection: ConnectionId,
+		client: u16,
+		duration: Option<std::time::Duration>,
+		reason: Option<String>,
+	},
 	SetInputMuted(bool),
 	SetOutputMuted(bool),
 	SetAway {

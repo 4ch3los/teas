@@ -11,6 +11,7 @@ use teas_audio::{OutPacket, TalkerId};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep_until};
 use tracing::{debug, info, warn};
+use tsclientlib::Reason;
 use tsclientlib::events::Event;
 use tsclientlib::messages::c2s;
 use tsclientlib::prelude::*;
@@ -52,6 +53,16 @@ pub(crate) enum Command {
 	Poke {
 		client: u16,
 		text: String,
+	},
+	Kick {
+		client: u16,
+		from_server: bool,
+		reason: Option<String>,
+	},
+	Ban {
+		client: u16,
+		duration: Option<Duration>,
+		reason: Option<String>,
 	},
 	SetAway(Option<String>),
 	SetMuted {
@@ -198,6 +209,9 @@ fn command_name(c: &Command) -> &'static str {
 		Command::MoveClient { .. } => "move user",
 		Command::SendMessage { .. } => "send message",
 		Command::Poke { .. } => "poke",
+		Command::Kick { from_server: false, .. } => "kick from channel",
+		Command::Kick { from_server: true, .. } => "kick from server",
+		Command::Ban { .. } => "ban",
 		Command::SetAway(_) => "set away",
 		Command::SetMuted { .. } => "set mute",
 		Command::Audio(_) => "audio",
@@ -517,6 +531,27 @@ fn apply_command(
 		}
 		Command::Poke { client, text } => {
 			let msg = con.get_state()?.send_message(TsTarget::Poke(ClientId(client)), &text);
+			Ok(Some(msg.send_with_result(con)?))
+		}
+		// Kick and ban are built directly: the target may sit in a channel we are not
+		// subscribed to, so it need not be in our book.
+		Command::Kick { client, from_server, reason } => {
+			let part = c2s::OutClientKickPart {
+				client_id: ClientId(client),
+				reason: if from_server { Reason::KickServer } else { Reason::KickChannel },
+				reason_message: reason.filter(|r| !r.is_empty()).map(Into::into),
+			};
+			let msg = c2s::OutClientKickMessage::new(&mut iter::once(part));
+			Ok(Some(msg.send_with_result(con)?))
+		}
+		Command::Ban { client, duration, reason } => {
+			let part = c2s::OutBanClientPart {
+				client_id: ClientId(client),
+				// TeamSpeak reads a missing time as permanent.
+				time: duration.map(|d| time::Duration::seconds(d.as_secs() as i64)),
+				ban_reason: reason.filter(|r| !r.is_empty()).map(Into::into),
+			};
+			let msg = c2s::OutBanClientMessage::new(&mut iter::once(part));
 			Ok(Some(msg.send_with_result(con)?))
 		}
 		Command::SetAway(message) => {

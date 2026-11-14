@@ -1,5 +1,5 @@
-import { Button, AboutSlint, Slider, Palette } from "std-widgets.slint";
-import { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData } from "types.slint";
+import { Button, AboutSlint, Slider, Palette, ComboBox, ScrollView } from "std-widgets.slint";
+import { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UserAction, PromptInfo } from "types.slint";
 import { Theme, Icons } from "theme.slint";
 import { Avatar, Icon, ToolButton, Field, PushButton, Sheet } from "widgets.slint";
 import { StartScreen, BookmarkEditor } from "start.slint";
@@ -8,7 +8,7 @@ import { ChannelTree } from "tree.slint";
 import { ChatView } from "chat.slint";
 import { StatusBar } from "status.slint";
 
-export { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData }
+export { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UserAction, PromptInfo }
 
 // Details of the selected channel or user.
 component Details inherits Rectangle {
@@ -17,109 +17,176 @@ component Details inherits Rectangle {
     callback show-about();
     callback volume-changed(int, float);
     callback message(int);
+    callback action(UserAction, int);
     background: Theme.pane;
     accessible-role: groupbox;
     accessible-label: "Details";
 
-    VerticalLayout {
-        padding-left: 22px;
-        padding-right: 22px;
-        padding-top: 20px;
-        padding-bottom: 14px;
-        spacing: 14px;
+    // A different row is shown: start at the top again.
+    property <int> shown: info.kind == DetailsKind.channel ? -1 - info.id : info.id;
+    changed shown => { details-scroll.content-y = 0; }
 
-        // Header: avatar or channel icon, name, one status line.
-        HorizontalLayout {
+    // Scrolls when the actions do not fit, instead of making the window taller.
+    details-scroll := ScrollView {
+        content-width: self.visible-width;
+        content-height: details-body.height;
+        details-body := VerticalLayout {
+            width: details-scroll.visible-width;
+            height: max(details-scroll.visible-height, self.preferred-height);
+            padding-left: 22px;
+            padding-right: 22px;
+            padding-top: 20px;
+            padding-bottom: 14px;
             spacing: 14px;
-            if info.kind == DetailsKind.client: Rectangle {
-                width: 56px;
-                height: 56px;
-                Avatar {
-                    size: 56px;
-                    initial: info.initial;
-                    fill: info.avatar-color;
-                    talking: info.talking;
+
+            // Header: avatar or channel icon, name, one status line.
+            HorizontalLayout {
+                spacing: 14px;
+                if info.kind == DetailsKind.client: Rectangle {
+                    width: 56px;
+                    height: 56px;
+                    Avatar {
+                        size: 56px;
+                        initial: info.initial;
+                        fill: info.avatar-color;
+                        talking: info.talking;
+                    }
+                }
+                if info.kind == DetailsKind.channel: Rectangle {
+                    width: 44px;
+                    height: 44px;
+                    border-radius: 10px;
+                    background: Theme.raised;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    Icon { source: Icons.channel; size: 20px; colorize: Theme.accent; }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 3px;
+                    Text {
+                        text: info.heading;
+                        font-weight: 700;
+                        font-size: info.kind == DetailsKind.none ? 15px : 18px;
+                        wrap: word-wrap;
+                    }
+                    if info.subtitle != "": Text {
+                        text: info.subtitle;
+                        font-weight: 500;
+                        wrap: word-wrap;
+                        color: info.talking ? Theme.talking-text : info.away ? Theme.warning : Theme.muted-text;
+                    }
                 }
             }
-            if info.kind == DetailsKind.channel: Rectangle {
-                width: 44px;
-                height: 44px;
+
+            StyledText {
+                text: info.body;
+                default-color: Theme.muted-text;
+                link-color: Theme.link;
+            }
+
+            if info.kind == DetailsKind.client && !info.is-self: VerticalLayout {
+                spacing: 8px;
+                PushButton {
+                    text: "Send message";
+                    primary: true;
+                    touch: root.touch;
+                    clicked => { root.message(info.id); }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    PushButton {
+                        horizontal-stretch: 1;
+                        text: "Poke";
+                        touch: root.touch;
+                        clicked => { root.action(UserAction.poke, info.id); }
+                    }
+                    PushButton {
+                        horizontal-stretch: 1;
+                        text: info.whispered ? "Stop whisper" : "Whisper";
+                        touch: root.touch;
+                        clicked => { root.action(info.whispered ? UserAction.unwhisper : UserAction.whisper, info.id); }
+                    }
+                    PushButton {
+                        horizontal-stretch: 1;
+                        text: info.local-muted ? "Unmute" : "Mute";
+                        touch: root.touch;
+                        clicked => { root.action(info.local-muted ? UserAction.unmute-local : UserAction.mute-local, info.id); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    PushButton {
+                        horizontal-stretch: 1;
+                        text: "Kick";
+                        danger: true;
+                        touch: root.touch;
+                        clicked => { root.action(UserAction.kick-channel, info.id); }
+                    }
+                    PushButton {
+                        horizontal-stretch: 1;
+                        text: "Ban";
+                        danger: true;
+                        touch: root.touch;
+                        clicked => { root.action(UserAction.ban, info.id); }
+                    }
+                }
+            }
+
+            if info.kind == DetailsKind.channel: HorizontalLayout {
+                spacing: 8px;
+                if !info.is-current: PushButton {
+                    horizontal-stretch: 1;
+                    text: "Join";
+                    primary: true;
+                    touch: root.touch;
+                    clicked => { root.action(UserAction.join, info.id); }
+                }
+                PushButton {
+                    horizontal-stretch: 1;
+                    text: info.whispered ? "Stop whisper" : "Whisper to channel";
+                    touch: root.touch;
+                    clicked => { root.action(info.whispered ? UserAction.unwhisper-channel : UserAction.whisper-channel, info.id); }
+                }
+            }
+
+            // Local volume for someone else.
+            if info.kind == DetailsKind.client && !info.is-self: Rectangle {
                 border-radius: 10px;
                 background: Theme.raised;
                 border-width: 1px;
                 border-color: Theme.border;
-                Icon { source: Icons.channel; size: 20px; colorize: Theme.accent; }
+                VerticalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    padding-top: 10px;
+                    padding-bottom: 6px;
+                    spacing: 2px;
+                    HorizontalLayout {
+                        Text { text: "Volume for you"; font-weight: 600; horizontal-stretch: 1; }
+                        Text { text: Math.round(volume.value) + " %"; color: Theme.muted-text; }
+                    }
+                    volume := Slider {
+                        minimum: 0;
+                        maximum: 200;
+                        value: info.volume;
+                        accessible-label: "Volume for " + info.heading;
+                        changed(v) => { root.volume-changed(info.id, v); }
+                    }
+                }
             }
-            VerticalLayout {
-                alignment: center;
-                spacing: 3px;
+
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                alignment: start;
                 Text {
-                    text: info.heading;
-                    font-weight: 700;
-                    font-size: info.kind == DetailsKind.none ? 15px : 18px;
-                    wrap: word-wrap;
+                    text: "About Teas";
+                    color: Theme.accent;
+                    font-size: 12px;
+                    accessible-role: button;
+                    accessible-action-default => { root.show-about(); }
+                    TouchArea { clicked => { root.show-about(); } }
                 }
-                if info.subtitle != "": Text {
-                    text: info.subtitle;
-                    font-weight: 500;
-                    wrap: word-wrap;
-                    color: info.talking ? Theme.talking-text : info.away ? Theme.warning : Theme.muted-text;
-                }
-            }
-        }
-
-        StyledText {
-            text: info.body;
-            default-color: Theme.muted-text;
-            link-color: Theme.link;
-        }
-
-        if info.kind == DetailsKind.client && !info.is-self: HorizontalLayout {
-            PushButton {
-                horizontal-stretch: 1;
-                text: "Send message";
-                primary: true;
-                touch: root.touch;
-                clicked => { root.message(info.id); }
-            }
-        }
-
-        // Local volume for someone else.
-        if info.kind == DetailsKind.client && !info.is-self: Rectangle {
-            border-radius: 10px;
-            background: Theme.raised;
-            border-width: 1px;
-            border-color: Theme.border;
-            VerticalLayout {
-                padding-left: 14px;
-                padding-right: 14px;
-                padding-top: 10px;
-                padding-bottom: 6px;
-                spacing: 2px;
-                HorizontalLayout {
-                    Text { text: "Volume for you"; font-weight: 600; horizontal-stretch: 1; }
-                    Text { text: Math.round(volume.value) + " %"; color: Theme.muted-text; }
-                }
-                volume := Slider {
-                    minimum: 0;
-                    maximum: 200;
-                    value: info.volume;
-                    accessible-label: "Volume for " + info.heading;
-                    changed(v) => { root.volume-changed(info.id, v); }
-                }
-            }
-        }
-
-        Rectangle { vertical-stretch: 1; }
-        HorizontalLayout {
-            alignment: start;
-            Text {
-                text: "About Teas";
-                color: Theme.accent;
-                font-size: 12px;
-                accessible-role: button;
-                accessible-action-default => { root.show-about(); }
-                TouchArea { clicked => { root.show-about(); } }
             }
         }
     }
@@ -364,7 +431,8 @@ export component AppWindow inherits Window {
     callback tree-select(int);
     callback join-channel(int);
     callback toggle-channel(int);
-    callback tree-context-menu(int, Point);
+    // Context menu and details panel actions on a user or channel.
+    callback user-action(UserAction, int);
     pure callback client-drag-data(int) -> data-transfer;
     callback client-dropped(data-transfer, int);
     callback send-message(string);
@@ -447,6 +515,11 @@ export component AppWindow inherits Window {
     in property <string> password-channel;
     in property <string> password-error;
     callback join-with-password(int, string);
+
+    // Poke, kick and ban: Rust fills `prompt` and sets `prompting`.
+    in-out property <bool> prompting;
+    in property <PromptInfo> prompt;
+    callback prompt-confirmed(UserAction, int, string, int);
 
     // Keyboard shortcuts
     FocusScope {
@@ -609,7 +682,8 @@ export component AppWindow inherits Window {
                         join(id) => { root.join-channel(id); }
                     message(id) => { root.message-client(id); }
                         toggle(id) => { root.toggle-channel(id); }
-                        context-menu(i, p) => { root.tree-context-menu(i, p); }
+                        whispering: root.status.whisper != "";
+                        action(a, id) => { root.user-action(a, id); }
                         drag-data(id) => { return root.client-drag-data(id); }
                         client-dropped(d, ch) => { root.client-dropped(d, ch); }
                     }
@@ -627,6 +701,7 @@ export component AppWindow inherits Window {
                         show-about => { root.show-about = true; }
                         volume-changed(id, v) => { root.user-volume(id, v); }
                         message(id) => { root.message-client(id); }
+                        action(a, id) => { root.user-action(a, id); }
                     }
                 }
                 Splitter {
@@ -714,6 +789,8 @@ export component AppWindow inherits Window {
                     join(id) => { root.join-channel(id); }
                     message(id) => { root.message-client(id); }
                     toggle(id) => { root.toggle-channel(id); }
+                    whispering: root.status.whisper != "";
+                    action(a, id) => { root.user-action(a, id); }
                     drag-data(id) => { return root.client-drag-data(id); }
                     client-dropped(d, ch) => { root.client-dropped(d, ch); }
                 }
@@ -739,7 +816,8 @@ export component AppWindow inherits Window {
                     info: root.details;
                     show-about => { root.show-about = true; }
                     volume-changed(id, v) => { root.user-volume(id, v); }
-                        message(id) => { root.message-client(id); }
+                    message(id) => { root.message-client(id); }
+                    action(a, id) => { root.user-action(a, id); }
                 }
             }
 
@@ -749,6 +827,7 @@ export component AppWindow inherits Window {
                 toggle-mic => { root.toggle-mic(); }
                 toggle-speakers => { root.toggle-speakers(); }
                 push-to-talk(p) => { root.push-to-talk(p); }
+                stop-whisper => { root.user-action(UserAction.stop-whisper, 0); }
             }
         }
     }
@@ -823,6 +902,54 @@ export component AppWindow inherits Window {
                 primary: true;
                 touch: root.compact;
                 clicked => { root.join-with-password(root.password-channel-id, pw.text); }
+            }
+        }
+    }
+
+    if root.prompting: Sheet {
+        title: root.prompt.title;
+        cancel => { root.prompting = false; }
+        VerticalLayout {
+            spacing: 4px;
+            Text { text: root.prompt.title; font-size: 15px; font-weight: 700; wrap: word-wrap; }
+            if root.prompt.message != "": Text { text: root.prompt.message; color: Theme.muted-text; wrap: word-wrap; }
+        }
+        prompt-field := Field {
+            label: root.prompt.field-label;
+            placeholder: root.prompt.placeholder;
+            touch: root.compact;
+            init => { if (!root.compact) { self.focus(); } }
+            accepted => {
+                root.prompt-confirmed(root.prompt.action, root.prompt.id, self.text, prompt-choice.current-index);
+            }
+        }
+        // Hidden when there is no choice; kept in the tree so its index can always be read.
+        VerticalLayout {
+            visible: root.prompt.choices.length > 0;
+            height: root.prompt.choices.length > 0 ? self.preferred-height : 0px;
+            spacing: 6px;
+            Text { text: root.prompt.choice-label; font-weight: 600; font-size: 12px; color: Theme.muted-text; }
+            prompt-choice := ComboBox {
+                model: root.prompt.choices;
+                current-index: root.prompt.choice;
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            PushButton {
+                text: "Cancel";
+                touch: root.compact;
+                clicked => { root.prompting = false; }
+            }
+            PushButton {
+                text: root.prompt.confirm;
+                primary: !root.prompt.danger;
+                danger: root.prompt.danger;
+                touch: root.compact;
+                clicked => {
+                    root.prompt-confirmed(root.prompt.action, root.prompt.id, prompt-field.text, prompt-choice.current-index);
+                }
             }
         }
     }

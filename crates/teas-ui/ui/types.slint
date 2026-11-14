@@ -27,6 +27,44 @@ export struct TreeItem {
     // Avatar: first letter of the name on a colour derived from it.
     initial: string,
     avatar-color: color,
+    // Muted for us only (clients).
+    local-muted: bool,
+    // In the whisper list (clients and channels).
+    whispered: bool,
+}
+
+// What can be done to a user or channel, from the tree's context menu or the details panel.
+export enum UserAction {
+    message,
+    poke,
+    kick-channel,
+    kick-server,
+    ban,
+    mute-local,
+    unmute-local,
+    whisper,
+    unwhisper,
+    whisper-channel,
+    unwhisper-channel,
+    stop-whisper,
+    join,
+    toggle,
+}
+
+// The dialog asking for the text of a poke, kick or ban. Rust fills it.
+export struct PromptInfo {
+    action: UserAction,
+    id: int,
+    title: string,
+    message: string,
+    field-label: string,
+    placeholder: string,
+    confirm: string,
+    danger: bool,
+    // A choice under the field, for example the ban duration; empty for none.
+    choice-label: string,
+    choices: [string],
+    choice: int,
 }
 
 export enum SegmentKind { text, code, image }
@@ -67,6 +105,8 @@ export struct StatusInfo {
     nickname: string,
     // Round-trip time in ms; negative when unknown.
     ping: int,
+    // Whom we whisper to, for example "Ann, Ben"; empty when talking to the channel.
+    whisper: string,
 }
 
 export enum DetailsKind { none, channel, client }
@@ -86,6 +126,10 @@ export struct DetailsInfo {
     body: styled-text,
     // Local playback volume in percent (clients only).
     volume: float,
+    local-muted: bool,
+    whispered: bool,
+    // Channels: we are in it.
+    is-current: bool,
 }
 
 // Which top-level screen the window shows.

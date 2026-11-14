@@ -7,6 +7,7 @@
 //! Two modes: live (the start screen with bookmarks, then a real server) and a demo with
 //! generated data (10 000 messages, a 500-row channel tree) to judge the toolkit.
 
+mod actions;
 mod audio;
 pub mod bbcode;
 pub mod chat_model;
@@ -120,6 +121,12 @@ struct Ui {
 	chats: RefCell<tabs::ChatList>,
 	/// Voice (live mode); `None` in the demo.
 	audio: RefCell<Option<audio::Audio>>,
+	/// The server tab whose whisper list is in use; only one whispers at a time.
+	whisper_tab: std::cell::Cell<Option<ConnectionId>>,
+	/// Its whisper list for the status bar, shown on every tab.
+	whisper_label: RefCell<String>,
+	/// The connection that carries our voice, as the client last reported it.
+	voice_connection: std::cell::Cell<Option<ConnectionId>>,
 	settings: RefCell<teas_store::Settings>,
 	#[cfg(all(
 		feature = "desktop",
@@ -217,6 +224,9 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 		parked: RefCell::new(HashMap::new()),
 		chats: RefCell::new(tabs::ChatList::default()),
 		audio: RefCell::new(audio),
+		whisper_tab: std::cell::Cell::new(None),
+		whisper_label: RefCell::default(),
+		voice_connection: std::cell::Cell::new(None),
 		settings: RefCell::new(settings),
 		#[cfg(all(
 			feature = "desktop",
@@ -290,6 +300,60 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 			.ok()
 			.and_then(|v| v.parse().ok())
 			.unwrap_or(2000);
+		// TEAS_SNAPSHOT_SELECT=client (or channel) selects the first other user (or channel)
+		// first; TEAS_SNAPSHOT_ACTIONS=whisper,mute then applies those actions to it, to
+		// picture the details panel and the markers.
+		if let Ok(select) = std::env::var("TEAS_SNAPSHOT_SELECT") {
+			let actions = std::env::var("TEAS_SNAPSHOT_ACTIONS").unwrap_or_default();
+			Timer::single_shot(Duration::from_millis(delay / 2), move || {
+				with_ui(|ui| {
+					let found = {
+						let state = ui.state.borrow();
+						ui.rows.borrow().iter().enumerate().find_map(|(i, row)| match *row {
+							TreeRow::Client { id, .. }
+								if select == "client" && id != state.own_client =>
+							{
+								Some((i, i32::from(id)))
+							}
+							TreeRow::Channel { id, .. }
+								if select == "channel"
+									&& state.channels[&id].kind == ChannelKind::Normal =>
+							{
+								Some((i, id as i32))
+							}
+							_ => None,
+						})
+					};
+					let Some((index, id)) = found else { return };
+					let channel = select == "channel";
+					for action in actions.split(',').filter(|a| !a.is_empty()) {
+						let action = match (action, channel) {
+							("whisper", false) => UserAction::Whisper,
+							("whisper", true) => UserAction::WhisperChannel,
+							("mute", _) => UserAction::MuteLocal,
+							("poke", _) => UserAction::Poke,
+							("ban", _) => UserAction::Ban,
+							_ => continue,
+						};
+						ui.user_action(action, id);
+					}
+					// Actions may have changed the rows; find the target again.
+					let index = ui
+						.rows
+						.borrow()
+						.iter()
+						.position(|r| match *r {
+							TreeRow::Client { id: c, .. } => !channel && i32::from(c) == id,
+							TreeRow::Channel { id: c, .. } => channel && c as i32 == id,
+						})
+						.unwrap_or(index) as i32;
+					if let Some(w) = ui.window() {
+						w.set_selected_tree_index(index);
+					}
+					ui.show_details(index);
+				});
+			});
+		}
 		Timer::single_shot(Duration::from_millis(delay), move || {
 			if let Some(w) = weak.upgrade() {
 				match w.window().take_snapshot() {
@@ -337,6 +401,7 @@ impl Ui {
 				.map(|c| (c.name.clone(), c.away_message.is_some()));
 			(state.clients.len(), me)
 		};
+		self.prune_whisper();
 		if let Some(w) = self.window() {
 			w.set_server_meta(if online > 0 {
 				format!("{online} online").into()
@@ -544,9 +609,10 @@ impl Ui {
 		w.on_describe_key(|text, ctrl, alt, shift, meta| {
 			prefs::describe_key(&text, ctrl, alt, shift, meta).into()
 		});
-		w.on_tree_context_menu(|_, _| {
-			// Context menus arrive in phase 3.
-		});
+		w.on_user_action(cb!(|ui, action, id| ui.user_action(action, id)));
+		w.on_prompt_confirmed(cb!(|ui, action, id, text, choice| {
+			ui.prompt_confirmed(action, id, &text, choice)
+		}));
 		w.on_panes_resized(|_, _| {});
 	}
 
@@ -556,7 +622,7 @@ impl Ui {
 		let state = self.state.borrow();
 		let view = self.view.borrow();
 		let details = match row {
-			TreeRow::Channel { id, .. } => channel_details(&state, id),
+			TreeRow::Channel { id, .. } => channel_details(&state, &view, id),
 			TreeRow::Client { id, .. } => client_details(&state, &view, id),
 		};
 		w.set_details(details.unwrap_or_else(empty_details));
@@ -569,7 +635,7 @@ impl Ui {
 		let state = self.state.borrow();
 		let fresh = match current.kind {
 			DetailsKind::None => return,
-			DetailsKind::Channel => channel_details(&state, current.id as u64),
+			DetailsKind::Channel => channel_details(&state, &self.view.borrow(), current.id as u64),
 			DetailsKind::Client => client_details(&state, &self.view.borrow(), current.id as u16),
 		};
 		let fresh = fresh.unwrap_or_else(empty_details);
@@ -1067,12 +1133,23 @@ impl Ui {
 				}
 			}
 			Notification::CommandFailed { what, error, .. } => {
-				self.push_local("Teas", format!("[color=#d63939]{what} failed: {error}[/color]"));
+				let text = if error.contains("Permission") {
+					format!("Could not {what}: you do not have the permission on this server.")
+				} else {
+					format!("{what} failed: {error}")
+				};
+				self.push_local(
+					"Teas",
+					format!("[color=#d63939]{}[/color]", bbcode::escape(&text)),
+				);
 			}
-			Notification::Voice(v) => self.set_status(|s| {
-				s.input_muted = v.input_muted;
-				s.output_muted = v.output_muted;
-			}),
+			Notification::Voice(v) => {
+				self.voice_connection.set(v.connection);
+				self.set_status(|s| {
+					s.input_muted = v.input_muted;
+					s.output_muted = v.output_muted;
+				});
+			}
 			Notification::IdentityCreated { .. } | Notification::IdentityUpgraded { .. } => {}
 		}
 	}
@@ -1106,7 +1183,7 @@ fn empty_details() -> DetailsInfo {
 	}
 }
 
-fn channel_details(state: &ServerState, id: u64) -> Option<DetailsInfo> {
+fn channel_details(state: &ServerState, view: &TreeViewState, id: u64) -> Option<DetailsInfo> {
 	let ch = state.channels.get(&id)?;
 	if matches!(ch.kind, ChannelKind::Spacer { .. }) {
 		return None;
@@ -1129,6 +1206,8 @@ fn channel_details(state: &ServerState, id: u64) -> Option<DetailsInfo> {
 		heading: ch.name.as_str().into(),
 		subtitle: subtitle.into(),
 		body: StyledText::from_markdown(&bbcode::escape(&ch.topic)).unwrap_or_default(),
+		whispered: view.whisper.channels.contains(&id),
+		is_current: state.own_channel() == Some(id),
 		..Default::default()
 	})
 }
@@ -1165,6 +1244,9 @@ fn client_details(state: &ServerState, view: &TreeViewState, id: u16) -> Option<
 		is_self: id == state.own_client,
 		body: StyledText::from_markdown(&facts.join("\n\n")).unwrap_or_default(),
 		volume: view.volumes.get(&id).copied().unwrap_or(100.0),
+		local_muted: view.local_muted.contains(&id),
+		whispered: view.whisper.clients.contains(&id),
+		is_current: false,
 	})
 }
 
