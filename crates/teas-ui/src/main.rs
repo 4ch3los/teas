@@ -12,12 +12,25 @@
 use teas_client::ConnectParams;
 
 fn main() -> anyhow::Result<()> {
-	tracing_subscriber::fmt()
-		.with_env_filter(
-			tracing_subscriber::EnvFilter::try_from_default_env()
-				.unwrap_or_else(|_| "warn,teas=info".into()),
-		)
-		.init();
+	let filter = || {
+		tracing_subscriber::EnvFilter::try_from_default_env()
+			.unwrap_or_else(|_| "warn,teas=info".into())
+	};
+	// TEAS_LOG_FILE=path writes the log to a file (relative to $HOME), for devices whose
+	// console is out of reach, like an iPhone.
+	match std::env::var_os("TEAS_LOG_FILE")
+		.map(|p| std::path::Path::new(&std::env::var_os("HOME").unwrap_or_default()).join(p))
+	{
+		Some(path) => {
+			let file = std::fs::File::create(&path)?;
+			tracing_subscriber::fmt()
+				.with_env_filter(filter())
+				.with_ansi(false)
+				.with_writer(std::sync::Mutex::new(file))
+				.init();
+		}
+		None => tracing_subscriber::fmt().with_env_filter(filter()).init(),
+	}
 
 	let mut opts = teas_ui::RunOptions {
 		audio: true,

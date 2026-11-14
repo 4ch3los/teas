@@ -35,6 +35,8 @@ pub struct AudioEngine {
 	capture: Arc<Mutex<CaptureProcessor>>,
 	control: std_mpsc::Sender<Control>,
 	thread: Option<JoinHandle<()>>,
+	/// Whether the microphone is open (capture was asked for and access was granted).
+	microphone: bool,
 }
 
 impl AudioEngine {
@@ -67,7 +69,7 @@ impl AudioEngine {
 					})();
 					let streams = match streams {
 						Ok(s) => {
-							let _ = ready_tx.send(Ok(()));
+							let _ = ready_tx.send(Ok(s.1.is_some()));
 							s
 						}
 						Err(e) => {
@@ -85,8 +87,8 @@ impl AudioEngine {
 				.map_err(|e| Error::Device(e.to_string()))?
 		};
 
-		ready_rx.recv().map_err(|_| Error::EngineStopped)??;
-		Ok(Self { mixer, capture, control, thread: Some(thread) })
+		let microphone = ready_rx.recv().map_err(|_| Error::EngineStopped)??;
+		Ok(Self { mixer, capture, control, thread: Some(thread), microphone })
 	}
 
 	/// Queue a received voice packet for playback. Returns `true` if the talker just started.
@@ -96,6 +98,11 @@ impl AudioEngine {
 
 	pub fn mixer(&self) -> MutexGuard<'_, Mixer> {
 		self.mixer.lock().unwrap()
+	}
+
+	/// False when capture was asked for but the user has not allowed microphone access.
+	pub fn has_microphone(&self) -> bool {
+		self.microphone
 	}
 
 	pub fn capture(&self) -> MutexGuard<'_, CaptureProcessor> {
@@ -141,7 +148,9 @@ fn open_input(
 ) -> Result<cpal::Stream> {
 	let device = find_input(config.input_device.as_deref())?;
 	// Prefer mono; many built-in microphones only offer their native channel count.
-	let channels = device.default_input_config().map(|c| c.channels()).unwrap_or(1).max(1);
+	let default = device.default_input_config();
+	tracing::info!(device = ?crate::devices::device_name(&device), ?default, "opening input");
+	let channels = default.map(|c| c.channels()).unwrap_or(1).max(1);
 	let stream_config =
 		StreamConfig { channels, sample_rate: SAMPLE_RATE, buffer_size: BufferSize::Default };
 	let mut mono = Vec::new();

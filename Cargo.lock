@@ -6967,8 +6967,10 @@ name = "teas-audio"
 version = "0.1.0"
 dependencies = [
  "audiopus",
+ "block2 0.6.2",
  "cpal",
  "nnnoiseless",
+ "objc2 0.6.5",
  "objc2-avf-audio",
  "thiserror 2.0.21",
  "tokio",

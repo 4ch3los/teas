@@ -16,6 +16,13 @@
 # Settings: TEAS_BUNDLE_ID (default me.kaifink.teas), TEAS_TEAM_ID (default: from the
 # certificate), TEAS_DEVICE (device identifier from `xcrun devicectl list devices`;
 # default: the first available iPhone).
+#
+# The iPhone's console is out of reach, so to read the log, launch with a log file and copy it:
+#   xcrun devicectl device process launch --device DEVICE --terminate-existing \
+#     --environment-variables '{"TEAS_LOG_FILE":"tmp/teas.log","RUST_LOG":"warn,teas_audio=debug"}' me.kaifink.teas
+#   xcrun devicectl device copy from --device DEVICE --domain-type appDataContainer \
+#     --domain-identifier me.kaifink.teas --source tmp/teas.log --destination teas.log
+# (Quit the app first; the copy fails while the file is open.)
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -132,6 +139,18 @@ cat >"$APP/Info.plist" <<PLIST
 	<key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
 	<key>UILaunchScreen</key><dict/>
 	<key>UIRequiresFullScreen</key><false/>
+	<!-- iOS 27 stops apps without the scene lifecycle; Slint brings the scene delegate. -->
+	<key>UIApplicationSceneManifest</key><dict>
+		<key>UIApplicationSupportsMultipleScenes</key><false/>
+		<key>UISceneConfigurations</key><dict>
+			<key>UIWindowSceneSessionRoleApplication</key><array>
+				<dict>
+					<key>UISceneConfigurationName</key><string>Default</string>
+					<key>UISceneDelegateClassName</key><string>SlintWindowSceneDelegate</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
 	<key>NSMicrophoneUsageDescription</key><string>Teas uses the microphone for voice chat.</string>
 	<key>NSLocalNetworkUsageDescription</key><string>Teas connects to TeamSpeak servers on your network.</string>
 </dict>

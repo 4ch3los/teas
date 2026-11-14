@@ -53,13 +53,8 @@ impl Ui {
 					match result {
 						Ok(()) => w.set_audio_error(SharedString::new()),
 						Err(e) => {
-							tracing::warn!(%e, "cannot open audio devices");
-							w.set_audio_error(
-								format!(
-									"Cannot open the microphone or speakers: {e}. Pick another device."
-								)
-								.into(),
-							);
+							tracing::warn!(%e, "audio");
+							w.set_audio_error(e.into());
 						}
 					}
 				});

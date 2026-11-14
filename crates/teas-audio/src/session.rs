@@ -88,6 +88,17 @@ impl AudioSession for IosSession {
 				tracing::warn!(?e, "cannot prefer 48 kHz");
 			}
 			session.setActive_error(true).map_err(|e| fail("activate", &e))?;
+			tracing::info!(
+				sample_rate = session.sampleRate(),
+				input_available = session.isInputAvailable(),
+				input_channels = session.inputNumberOfChannels(),
+				input_gain = session.inputGain(),
+				input_muted = objc2_avf_audio::AVAudioApplication::sharedInstance().isInputMuted(),
+				category = ?session.category(),
+				mode = ?session.mode(),
+				route = ?session.currentRoute(),
+				"audio session active"
+			);
 		}
 		Ok(())
 	}
@@ -96,6 +107,34 @@ impl AudioSession for IosSession {
 		// SAFETY: as above.
 		unsafe {
 			let _ = objc2_avf_audio::AVAudioSession::sharedInstance().setActive_error(false);
+		}
+	}
+
+	/// Without access iOS still opens the input but delivers silence, so ask first. The
+	/// system shows its prompt on the main thread; this runs on the audio thread and waits.
+	fn request_microphone(&mut self) -> bool {
+		use objc2_avf_audio::{AVAudioApplication, AVAudioApplicationRecordPermission};
+		// SAFETY: the shared application object is a process-wide singleton; asking for
+		// record permission is its documented use, and the block only sends on a channel.
+		unsafe {
+			let permission = AVAudioApplication::sharedInstance().recordPermission();
+			tracing::info!(?permission, "microphone permission");
+			match permission {
+				AVAudioApplicationRecordPermission::Granted => return true,
+				AVAudioApplicationRecordPermission::Denied => {
+					tracing::warn!("microphone access is denied");
+					return false;
+				}
+				_ => {}
+			}
+			let (tx, rx) = std::sync::mpsc::channel();
+			let answer = block2::RcBlock::new(move |granted: objc2::runtime::Bool| {
+				let _ = tx.send(granted.as_bool());
+			});
+			AVAudioApplication::requestRecordPermissionWithCompletionHandler(&answer);
+			let granted = rx.recv().unwrap_or(false);
+			tracing::info!(granted, "asked for microphone access");
+			granted
 		}
 	}
 }

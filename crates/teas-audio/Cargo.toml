@@ -20,7 +20,15 @@ tsproto-packets.workspace = true
 
 # The iOS audio session (category, mode, sample rate).
 [target.'cfg(target_os = "ios")'.dependencies]
-objc2-avf-audio = { version = "0.3", features = ["AVAudioSession", "AVAudioSessionTypes"] }
+block2 = "0.6"
+objc2 = "0.6"
+objc2-avf-audio = { version = "0.3", features = [
+	"AVAudioApplication",
+	"AVAudioSession",
+	"AVAudioSessionRoute",
+	"AVAudioSessionTypes",
+	"block2",
+] }
 
 [lints]
 workspace = true

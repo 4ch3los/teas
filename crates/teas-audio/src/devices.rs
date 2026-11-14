@@ -9,7 +9,7 @@ pub struct DeviceInfo {
 	pub is_default: bool,
 }
 
-fn device_name(d: &cpal::Device) -> Option<String> {
+pub(crate) fn device_name(d: &cpal::Device) -> Option<String> {
 	d.description().ok().map(|desc| desc.name().to_owned())
 }
 

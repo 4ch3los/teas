@@ -1197,19 +1197,20 @@ fn now_ms() -> i64 {
 
 /// Open http(s) links in the default browser.
 fn open_url(url: &str) {
-	if !(url.starts_with("https://") || url.starts_with("http://")) {
-		return;
-	}
+	let web = url.starts_with("https://") || url.starts_with("http://");
 	#[cfg(target_os = "macos")]
-	let r = std::process::Command::new("open").arg(url).spawn();
+	let program = "open";
 	#[cfg(target_os = "windows")]
-	let r = std::process::Command::new("explorer").arg(url).spawn();
+	let program = "explorer";
 	#[cfg(target_os = "linux")]
-	let r = std::process::Command::new("xdg-open").arg(url).spawn();
+	let program = "xdg-open";
 	#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-	if let Err(e) = r {
+	if web && let Err(e) = std::process::Command::new(program).arg(url).spawn() {
 		tracing::warn!(%e, "could not open link");
 	}
+	// Phones do not open links yet.
+	#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+	let _ = web;
 }
 
 /// Up to [`HISTORY_PAGE`] stored messages of a chat older than `before` (all if `None`),

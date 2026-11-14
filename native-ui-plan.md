@@ -4,7 +4,7 @@ Status: phase 1 done for the CLI, phase 2 under way, phase 0 exit still open; up
 
 ## Current state (14 November 2026)
 
-**Summary:** the headless client is complete for "Connecting" and "Text chat" (phase 1), tested on sessions recorded from a real server. Phase 2 has whisper and a latency baseline. The owner decided on 14 November 2026 to keep Slint, so the SwiftUI fallback (section 3) is off the table. Phase 3 is built: design mockups, the restyled main window, start screen and connect flow, server and chat tabs, first-run setup, settings, voice on by default, global shortcuts, notifications and the menu bar extra. Voice from the app was checked end to end against the test server on the Mac with real devices and in the iOS simulator. What is left of the phase 3 exit needs people: daily use on a Mac and a run on a real iOS device (signing, open decision 1).
+**Summary:** the headless client is complete for "Connecting" and "Text chat" (phase 1), tested on sessions recorded from a real server. Phase 2 has whisper and a latency baseline. The owner decided on 14 November 2026 to keep Slint, so the SwiftUI fallback (section 3) is off the table. Phase 3 is built: design mockups, the restyled main window, start screen and connect flow, server and chat tabs, first-run setup, settings, voice on by default, global shortcuts, notifications and the menu bar extra. Voice from the app was checked end to end against the test server on the Mac with real devices and in the iOS simulator. Teas runs on a real iPhone (iOS 27). Its microphone reaches the test server (it is silent only while the phone is under remote control). What is left of the phase 3 exit needs a person: daily use on a Mac.
 
 ### Phase 0: setup and prototypes
 
@@ -16,7 +16,7 @@ Status: phase 1 done for the CLI, phase 2 under way, phase 0 exit still open; up
 | Protocol prototype | Done: `teas-cli` connects, joins, chats and handles voice through `teas-client` |
 | Audio round trip | Done with a test tone (`scripts/e2e-audio.sh`: 8 s at 440 Hz, exact level). **Open:** real microphone and speakers between two people |
 | UI prototype | Done: 10 000 messages, 500-row tree, desktop three-pane and phone layouts |
-| Runs on Mac and iOS | Mac: yes. iOS simulator: yes, live against the test server, history kept across restarts. **Open:** real iOS device (needs signing and a bundle id, open decision 1) |
+| Runs on Mac and iOS | Mac: yes. iOS simulator: yes, live against the test server, history kept across restarts. Real iPhone (iOS 27): runs, connects and sends voice |
 | Opus, SQLite, `cpal` build for both | Yes (device and simulator targets link) |
 | "Feels at home on the Mac" | Decided by the owner on 14 November 2026: keep Slint. A hands-on pass for scrolling, focus, VoiceOver and drag and drop moves to phase 5 (usability) |
 
@@ -69,13 +69,14 @@ Not in phase 1, by plan: link previews (phase 4) and every UI screen for these f
 | Phones | All of the above in the compact layout, without tray and hotkeys; first-run setup and settings checked in the iOS simulator |
 | Voice, checked | 14 November 2026, against the test server with two CLI clients (one sending a 440 Hz tone, one listening). **Mac, real devices:** the app played the tone (talking ring on the sender) and its microphone reached the listener. **iOS simulator:** the same in both directions, after the iOS audio session above. Devices open on a background thread: on iOS the microphone prompt needs the main thread, and blocking it had frozen the app |
 | Fixed after the check | Our own row shows the talking ring (the server does not report it, the client does); on phones fields are no longer focused from code, since iOS only opens the keyboard for a tap; the phone status bar shortens its text so the buttons stay on screen |
-| Open for the exit | Daily use by a person on a Mac; a run on a real iOS device. Bundle id chosen: `me.kaifink.teas` (open decision 1). `scripts/ios-device-app.sh --run` builds for the iPhone, gets a profile through a placeholder app with automatic signing (Personal Team works; installs last 7 days), signs and installs; it waits for an Apple Development certificate on this Mac. Both need people |
+| Real iPhone | 15 November 2026, iPhone 16 Pro on iOS 27.2, through `scripts/ios-device-app.sh --run` (Personal Team; installs last 7 days). iOS 27 stops apps without the scene lifecycle at launch, so the bundle's `UIApplicationSceneManifest` names Slint's `SlintWindowSceneDelegate`; with UIKit's default scene instead, each frame only showed after the next touch. The app runs and connects to the test server (playback on the phone not confirmed yet). Teas now asks for microphone access before opening the input and says so in settings and setup when it is off. While the iPhone was under remote control its microphone delivered exact silence (every sample 0.0) with access granted, also to a minimal native AVAudioEngine app; with remote control off the microphone works: the listening CLI client heard the iPhone's voice above -60 dBFS between the tone sender's bursts. Playback on the phone is not confirmed yet |
+| Open for the exit | Daily use by a person on a Mac. Needs people |
 | Moved to phase 4 | Context menus, command palette, poke dialog, whisper UI, with the rest of section 5 |
 
 ### Next steps
 
 1. Use the app daily with voice on a Mac (phase 3 exit) and a real voice conversation between two people on the test server.
-2. A run on a real iOS device (decide the bundle id, open decision 1).
+2. Confirm that the iPhone plays others' voices (its microphone already reaches the server).
 3. The official client against the same server, for the latency and quality comparison.
 
 **Known issues:**

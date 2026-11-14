@@ -35,6 +35,18 @@ cat > "$APP/Info.plist" <<PLIST
 	<key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
 	<key>UILaunchScreen</key><dict/>
 	<key>UIRequiresFullScreen</key><false/>
+	<!-- iOS 27 stops apps without the scene lifecycle; Slint brings the scene delegate. -->
+	<key>UIApplicationSceneManifest</key><dict>
+		<key>UIApplicationSupportsMultipleScenes</key><false/>
+		<key>UISceneConfigurations</key><dict>
+			<key>UIWindowSceneSessionRoleApplication</key><array>
+				<dict>
+					<key>UISceneConfigurationName</key><string>Default</string>
+					<key>UISceneDelegateClassName</key><string>SlintWindowSceneDelegate</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
 	<key>NSMicrophoneUsageDescription</key><string>Teas uses the microphone for voice chat.</string>
 </dict>
 </plist>

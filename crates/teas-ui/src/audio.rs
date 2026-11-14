@@ -125,6 +125,8 @@ impl Audio {
 	///
 	/// Opening runs on its own thread and `done` is called there with the outcome: it can
 	/// take a while, and on iOS the system's microphone prompt needs the main thread free.
+	/// An error is a sentence for the user. Without microphone access the speakers still
+	/// play, and `done` gets the error that says so.
 	pub fn start(
 		&self,
 		settings: &AudioSettings,
@@ -162,12 +164,15 @@ impl Audio {
 				Ok(engine) => {
 					restore(&engine, &switch.carried.lock().unwrap());
 					apply(&engine, &settings);
+					let microphone = engine.has_microphone();
 					*switch.engine.lock().unwrap() = Some(Arc::new(engine));
-					done(Ok(()));
+					done(if microphone { Ok(()) } else { Err(NO_MICROPHONE.into()) });
 				}
 				Err(e) => {
 					*opened.lock().unwrap() = None;
-					done(Err(e.to_string()));
+					done(Err(format!(
+						"Cannot open the microphone or speakers: {e}. Pick another device."
+					)));
 				}
 			}
 		});
@@ -240,6 +245,9 @@ pub fn device_choices(devices: teas_audio::Result<Vec<DeviceInfo>>) -> Vec<Strin
 	}
 	names
 }
+
+const NO_MICROPHONE: &str = "Teas may not use the microphone, so others cannot hear you. \
+	Allow it in Settings → Privacy & Security → Microphone, then restart Teas.";
 
 /// The picker entry that stands for `None`.
 pub const DEFAULT_DEVICE: &str = "System default";
