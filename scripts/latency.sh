@@ -37,6 +37,10 @@ awk '
 	END {
 		if (m == 0) { print "FAIL: no bursts arrived"; exit 1 }
 		for (i = 0; i < m; i++) for (j = i + 1; j < m; j++) if (lat[j] < lat[i]) { t = lat[i]; lat[i] = lat[j]; lat[j] = t }
-		printf "%d bursts: median %d ms, min %d ms, max %d ms\n", m, lat[int(m / 2)], lat[0], lat[m - 1]
+		printf "%d bursts: median %d ms, 95th percentile %d ms, min %d ms, max %d ms\n", m, lat[int(m / 2)], lat[int(m * 0.95)], lat[0], lat[m - 1]
+		over = 0; for (i = 0; i < m; i++) if (lat[i] > 100) over++
+		if (over) printf "%d bursts over 100 ms:", over
+		for (i = 0; i < m; i++) if (lat[i] > 100) printf " %d", lat[i]
+		if (over) printf "\n"
 	}
 ' "$TMP/tx.log" "$TMP/rx.log"

@@ -8,6 +8,9 @@
 //!   (Unix time) when each burst is captured; `--listen` logs `[audio] onset <ms>` when sound
 //!   arrives after silence. On one machine the difference is the latency from capture to
 //!   playback, without the audio devices.
+//! - `--listen` also counts dropouts: silence shorter than 1 s between received sound, which
+//!   in a continuous tone means lost or late packets. `--report SECS` prints the counters of
+//!   each window (see `scripts/soak.sh`).
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -40,6 +43,10 @@ pub struct Stats {
 	samples: u64,
 	/// Packets sent with `--tone`.
 	pub sent_packets: u64,
+	/// Gaps of silence shorter than 1 s between received sound.
+	pub dropouts: u64,
+	/// 20 ms frames in those gaps.
+	pub dropout_frames: u64,
 }
 
 impl Stats {
@@ -57,6 +64,20 @@ impl Stats {
 			return 0.0;
 		}
 		self.crossings as f32 / 2.0 / (self.samples as f32 / teas_audio::SAMPLE_RATE as f32)
+	}
+
+	/// The counters since `earlier`, for one report window. The peak is not windowed.
+	pub fn since(&self, earlier: &Stats) -> Stats {
+		Stats {
+			voiced_frames: self.voiced_frames - earlier.voiced_frames,
+			peak_db: self.peak_db,
+			sum_db: self.sum_db - earlier.sum_db,
+			crossings: self.crossings - earlier.crossings,
+			samples: self.samples - earlier.samples,
+			sent_packets: self.sent_packets - earlier.sent_packets,
+			dropouts: self.dropouts - earlier.dropouts,
+			dropout_frames: self.dropout_frames - earlier.dropout_frames,
+		}
 	}
 }
 
@@ -120,8 +141,13 @@ impl HeadlessAudio {
 					if silent >= 10 {
 						eprintln!("[audio] onset {}", unix_ms());
 					}
-					silent = 0;
 					let mut s = clock.stats.lock().unwrap();
+					// Shorter than 1 s: a dropout inside a stretch of sound, not a pause.
+					if (1..50).contains(&silent) {
+						s.dropouts += 1;
+						s.dropout_frames += u64::from(silent);
+					}
+					silent = 0;
 					s.voiced_frames += 1;
 					s.sum_db += f64::from(db);
 					s.peak_db = s.peak_db.max(db);
@@ -181,7 +207,7 @@ impl VoiceIo for HeadlessAudio {
 	}
 }
 
-fn unix_ms() -> u128 {
+pub fn unix_ms() -> u128 {
 	std::time::SystemTime::now()
 		.duration_since(std::time::UNIX_EPOCH)
 		.map(|d| d.as_millis())

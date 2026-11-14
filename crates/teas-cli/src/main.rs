@@ -89,6 +89,10 @@ enum Command {
 		/// Decode received voice and report what arrived, without speakers (no devices).
 		#[arg(long)]
 		listen: bool,
+		/// With `--tone` or `--listen`: print what was sent and received every this many
+		/// seconds, as `[audio] window …` lines (see `scripts/soak.sh`).
+		#[arg(long)]
+		report: Option<u64>,
 		/// Disconnect after this many seconds; stdin is then optional.
 		#[arg(long)]
 		duration: Option<u64>,
@@ -259,6 +263,7 @@ fn main() -> Result<()> {
 			tone,
 			bursts,
 			listen,
+			report,
 			duration,
 			verbose,
 			record,
@@ -285,6 +290,7 @@ fn main() -> Result<()> {
 				tone,
 				bursts,
 				listen,
+				report: report.map(std::time::Duration::from_secs),
 				duration: duration.map(std::time::Duration::from_secs),
 				mode: if continuous {
 					TransmitMode::Continuous
@@ -306,6 +312,7 @@ struct ConnectOpts {
 	tone: Option<f32>,
 	bursts: bool,
 	listen: bool,
+	report: Option<std::time::Duration>,
 	duration: Option<std::time::Duration>,
 }
 
@@ -626,8 +633,28 @@ async fn connect(paths: Paths, resolver: Resolver, opts: ConnectOpts) -> Result<
 	let mut names = HashMap::new();
 	let deadline = opts.duration.map(|d| tokio::time::Instant::now() + d);
 	let mut quitting = false;
+	let mut report = opts
+		.report
+		.filter(|_| headless.is_some())
+		.map(|d| tokio::time::interval_at(tokio::time::Instant::now() + d, d));
+	let mut last_report = headless::Stats::default();
 	loop {
 		tokio::select! {
+			_ = async { report.as_mut().unwrap().tick().await }, if report.is_some() => {
+				let now = headless.as_ref().unwrap().stats();
+				let w = now.since(&last_report);
+				last_report = now;
+				eprintln!(
+					"[audio] window {} sent={} voiced={} dropouts={} dropout_frames={} hz={:.0} avg_db={:.1}",
+					headless::unix_ms(),
+					w.sent_packets,
+					w.voiced_frames,
+					w.dropouts,
+					w.dropout_frames,
+					w.estimated_hz(),
+					w.average_db(),
+				);
+			}
 			_ = async { tokio::time::sleep_until(deadline.unwrap()).await }, if deadline.is_some() && !quitting => {
 				quitting = true;
 				tabs.disconnect_all(&client);
@@ -755,12 +782,14 @@ async fn connect(paths: Paths, resolver: Resolver, opts: ConnectOpts) -> Result<
 		}
 		if opts.listen {
 			eprintln!(
-				"[audio] received {} frames with audio ({:.1} s), average {:.1} dBFS, peak {:.1} dBFS, pitch about {:.0} Hz",
+				"[audio] received {} frames with audio ({:.1} s), average {:.1} dBFS, peak {:.1} dBFS, pitch about {:.0} Hz, {} dropouts ({} frames)",
 				s.voiced_frames,
 				s.voiced_frames as f32 * 0.02,
 				s.average_db(),
 				s.peak_db,
-				s.estimated_hz()
+				s.estimated_hz(),
+				s.dropouts,
+				s.dropout_frames
 			);
 		}
 	}

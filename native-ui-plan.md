@@ -46,7 +46,8 @@ Not in phase 1, by plan: link previews (phase 4) and every UI screen for these f
 ### Phase 2: audio — under way
 
 - Whisper to clients and channels in the client and CLI; `scripts/e2e-whisper.sh` checks it end to end (target hears it, the channel does not).
-- Latency baseline without audio devices (`scripts/latency.sh`): about 40–60 ms from capture to decoded playback on the local server.
+- Latency baseline without audio devices (`scripts/latency.sh`): about 40–60 ms from capture to decoded playback on the local server. Longer runs keep that median but show a tail: about 9 % of bursts take 100–220 ms, in 20 ms steps, which suggests the jitter buffer (to investigate).
+- Soak test (`scripts/soak.sh`): a 10-minute tone session through the headless CLI, with 0.08 % dropout frames, pitch steady and memory flat. This covers the CLI half of the exit without devices.
 - **Open:** a real voice call between two people, latency and quality compared with the official client, the pipeline on an iOS device.
 
 ### Next steps
