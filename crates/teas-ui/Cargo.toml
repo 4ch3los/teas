@@ -1,0 +1,43 @@
+[package]
+name = "teas-ui"
+description = "Slint front end for Teas: desktop and mobile shells"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "teas_ui"
+path = "src/lib.rs"
+
+[[bin]]
+name = "teas"
+path = "src/main.rs"
+
+[features]
+default = ["desktop"]
+# Tray icon and other pieces that only exist on desktop platforms.
+desktop = ["dep:tray-icon"]
+
+[dependencies]
+anyhow.workspace = true
+slint.workspace = true
+syntect = { version = "5", default-features = false, features = ["default-fancy"] }
+teas-audio.workspace = true
+teas-client.workspace = true
+teas-store.workspace = true
+time = { workspace = true, features = ["local-offset"] }
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
+tray-icon = { version = "0.26", optional = true }
+
+[build-dependencies]
+slint-build.workspace = true
+
+[lints]
+workspace = true

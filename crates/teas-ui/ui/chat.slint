@@ -1,0 +1,250 @@
+import { ListView, LineEdit, Button } from "std-widgets.slint";
+import { MessageItem, SegmentKind } from "types.slint";
+import { Theme } from "theme.slint";
+
+component MessageRow inherits VerticalLayout {
+    in property <MessageItem> msg;
+    callback link-clicked(string);
+
+    padding-left: Theme.gutter;
+    padding-right: Theme.gutter;
+    padding-top: msg.show-header ? 10px : 2px;
+    padding-bottom: msg.last ? 2px : 0px;
+    spacing: 3px;
+
+    accessible-role: list-item;
+    accessible-label: (msg.show-header ? msg.sender + ", " + msg.time + ": " : "") + msg.plain;
+
+    if msg.show-header: HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: msg.sender;
+            color: msg.sender-color;
+            font-weight: 700;
+        }
+        Text {
+            text: msg.time;
+            color: Theme.muted-text;
+            font-size: 11px;
+            vertical-alignment: bottom;
+            horizontal-stretch: 1;
+        }
+    }
+
+    if msg.kind == SegmentKind.text: StyledText {
+        text: msg.text;
+        default-color: Theme.text;
+        link-color: Theme.link;
+        link-clicked(url) => { root.link-clicked(url); }
+    }
+
+    if msg.kind == SegmentKind.code: Rectangle {
+        background: Theme.code-bg;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: Theme.border;
+        VerticalLayout {
+            padding: 8px;
+            spacing: 4px;
+            if msg.language != "": Text {
+                text: msg.language;
+                color: Theme.muted-text;
+                font-size: 10px;
+            }
+            StyledText {
+                text: msg.text;
+                default-color: Theme.text;
+                default-font-family: Theme.mono-font;
+                default-font-size: 12px;
+            }
+        }
+    }
+
+    if msg.kind == SegmentKind.image: HorizontalLayout {
+        alignment: start;
+        Image {
+            source: msg.image;
+            max-width: 320px;
+            max-height: 240px;
+            image-fit: contain;
+            accessible-role: image;
+            accessible-label: "Image from " + root.msg.sender;
+        }
+    }
+}
+
+// Chat history plus composer.
+export component ChatView inherits Rectangle {
+    in property <[MessageItem]> messages;
+    in property <string> title;
+    in property <bool> loading-older;
+    in property <bool> touch;
+    // Bumped by Rust when new messages arrive; the view follows if it was at the bottom.
+    in property <int> revision;
+    callback send(string);
+    callback load-older();
+    callback link-clicked(string);
+    callback files-dropped(data-transfer);
+
+    property <bool> at-bottom: list.content-y <= list.visible-height - list.content-height + 4px;
+    property <bool> follow: true;
+
+    public function scroll-to-bottom() {
+        list.content-y = min(0px, list.visible-height - list.content-height);
+        root.follow = true;
+    }
+
+    function keep-following() {
+        if (root.follow) {
+            root.settle-frames = 0;
+            root.stable-frames = 0;
+            follow-timer.running = true;
+        }
+    }
+    changed revision => { root.keep-following(); }
+    // The window gets its real size after the first layout, and rows are measured as they
+    // appear: both move the bottom, so follow again while we are following.
+    property <length> list-visible-height: list.visible-height;
+    property <length> list-content-height: list.content-height;
+    changed list-visible-height => { root.keep-following(); }
+    changed list-content-height => {
+        if (!follow-timer.running) { root.keep-following(); }
+    }
+
+    // Rows have variable height and the list only learns their size once laid out, so
+    // the bottom moves while we scroll there. Keep snapping until it has stayed put for a
+    // few frames (or give up after about four seconds).
+    property <int> settle-frames;
+    property <int> stable-frames;
+    property <length> last-content-height;
+    follow-timer := Timer {
+        interval: 16ms;
+        running: false;
+        triggered => {
+            root.scroll-to-bottom();
+            root.settle-frames += 1;
+            if (root.at-bottom && list.content-height == root.last-content-height) {
+                root.stable-frames += 1;
+            } else {
+                root.stable-frames = 0;
+            }
+            root.last-content-height = list.content-height;
+            if (root.stable-frames >= 8 || root.settle-frames > 240) {
+                self.running = false;
+            }
+        }
+    }
+
+    background: Theme.pane;
+
+    drop := DropArea {
+        can-drop(e) => { return DragAction.copy; }
+        dropped(e) => {
+            root.files-dropped(e.data);
+            return DragAction.copy;
+        }
+    }
+
+    VerticalLayout {
+        // Header
+        Rectangle {
+            height: 40px;
+            border-width: 0px;
+            HorizontalLayout {
+                padding-left: Theme.gutter;
+                padding-right: Theme.gutter;
+                Text {
+                    text: root.title;
+                    font-weight: 700;
+                    font-size: 15px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    accessible-role: text;
+                }
+            }
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: Theme.border;
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            list := ListView {
+                accessible-label: "Messages";
+                scrolled => {
+                    root.follow = root.at-bottom;
+                    if (self.content-y > -40px && !root.loading-older) {
+                        root.load-older();
+                    }
+                }
+                for m in root.messages: MessageRow {
+                    msg: m;
+                    link-clicked(url) => { root.link-clicked(url); }
+                }
+            }
+
+            if root.loading-older: Rectangle {
+                y: 6px;
+                height: 22px;
+                width: 160px;
+                border-radius: 11px;
+                background: Theme.selection;
+                Text { text: "Loading older messages…"; font-size: 11px; color: Theme.muted-text; }
+            }
+
+            if !root.at-bottom: Rectangle {
+                x: parent.width - self.width - 16px;
+                y: parent.height - self.height - 12px;
+                width: root.touch ? Theme.touch : 32px;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: Theme.accent;
+                drop-shadow-blur: 6px;
+                drop-shadow-color: #0004;
+                accessible-role: button;
+                accessible-label: "Scroll to newest message";
+                accessible-action-default => { root.scroll-to-bottom(); }
+                Text { text: "↓"; color: white; font-weight: 700; }
+                TouchArea { clicked => { root.scroll-to-bottom(); } }
+            }
+
+            if drop.has-drag: Rectangle {
+                background: #3b82f633;
+                border-width: 2px;
+                border-color: Theme.accent;
+                border-radius: 8px;
+                Text { text: "Drop files to upload to this channel"; font-weight: 600; }
+            }
+        }
+
+        // Composer
+        HorizontalLayout {
+            padding: 8px;
+            spacing: 8px;
+            input := LineEdit {
+                placeholder-text: "Message " + root.title;
+                accessible-label: "Message text";
+                height: root.touch ? Theme.touch : 30px;
+                accepted(text) => {
+                    if (text != "") {
+                        root.send(text);
+                        self.text = "";
+                        root.scroll-to-bottom();
+                    }
+                }
+            }
+            Button {
+                text: "Send";
+                enabled: input.text != "";
+                height: root.touch ? Theme.touch : 30px;
+                clicked => {
+                    root.send(input.text);
+                    input.text = "";
+                    root.scroll-to-bottom();
+                }
+            }
+        }
+    }
+}

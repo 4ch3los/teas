@@ -1,0 +1,256 @@
+import { Button, AboutSlint } from "std-widgets.slint";
+import { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign } from "types.slint";
+import { Theme } from "theme.slint";
+import { ChannelTree } from "tree.slint";
+import { ChatView } from "chat.slint";
+import { StatusBar } from "status.slint";
+
+export { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign }
+
+component Details inherits Rectangle {
+    in property <string> heading;
+    in property <styled-text> body;
+    callback show-about();
+    background: Theme.sidebar;
+    accessible-role: groupbox;
+    accessible-label: "Details";
+    VerticalLayout {
+        padding: Theme.gutter;
+        spacing: 8px;
+        Text { text: heading; font-weight: 700; font-size: 15px; wrap: word-wrap; }
+        StyledText { text: body; default-color: Theme.muted-text; }
+        Rectangle { vertical-stretch: 1; }
+        Text {
+            text: "About Teas";
+            color: Theme.accent;
+            font-size: 11px;
+            accessible-role: button;
+            TouchArea { clicked => { root.show-about(); } }
+        }
+    }
+}
+
+// Vertical drag handle between panes.
+component Splitter inherits Rectangle {
+    callback moved(length);
+    width: 5px;
+    background: ta.has-hover || ta.pressed ? Theme.accent : transparent;
+    Rectangle { x: 2px; width: 1px; background: Theme.border; }
+    ta := TouchArea {
+        mouse-cursor: col-resize;
+        moved => { root.moved(self.mouse-x - self.pressed-x); }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Teas";
+    preferred-width: 1100px;
+    preferred-height: 720px;
+    min-width: 320px;
+    min-height: 420px;
+    background: Theme.pane;
+
+    // Models
+    in property <[TreeItem]> tree-items;
+    in property <[MessageItem]> messages;
+    in property <string> chat-title: "Chat";
+    in property <StatusInfo> status;
+    in property <bool> loading-older;
+    in property <int> chat-revision;
+    in property <string> details-heading;
+    in property <styled-text> details-body;
+    in-out property <int> selected-tree-index: -1;
+    out property <bool> dark: Theme.dark;
+
+    // Layout
+    in property <bool> force-compact;
+    // Updated from `changed` handlers, not a binding: the layout depends on it, and a binding
+    // on the window width would form a loop through the window's own size constraints.
+    out property <bool> compact: force-compact;
+    property <bool> show-details: true;
+    changed width => {
+        root.compact = root.force-compact || root.width < 720px;
+        root.show-details = root.width >= 960px;
+    }
+    changed force-compact => { root.compact = root.force-compact || root.width < 720px; }
+    in-out property <length> tree-width: 280px;
+    in-out property <length> details-width: 240px;
+    // Mobile stack page: 0 tree, 1 chat, 2 details.
+    in-out property <int> page: 0;
+    property <bool> show-about;
+
+    callback tree-select(int);
+    callback join-channel(int);
+    callback toggle-channel(int);
+    callback tree-context-menu(int, Point);
+    pure callback client-drag-data(int) -> data-transfer;
+    callback client-dropped(data-transfer, int);
+    callback send-message(string);
+    callback load-older();
+    callback link-clicked(string);
+    callback files-dropped(data-transfer);
+    callback toggle-mic();
+    callback toggle-speakers();
+    callback push-to-talk(bool);
+    callback panes-resized(length, length);
+
+    // Keyboard shortcuts
+    FocusScope {
+        key-pressed(e) => {
+            if (e.modifiers.control || e.modifiers.meta) && e.modifiers.shift {
+                if (e.text == "m" || e.text == "M") { root.toggle-mic(); return accept; }
+                if (e.text == "d" || e.text == "D") { root.toggle-speakers(); return accept; }
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            // ---- Desktop: three panes ------------------------------------------------
+            if !root.compact: HorizontalLayout {
+                vertical-stretch: 1;
+                ChannelTree {
+                    width: root.tree-width;
+                    items: root.tree-items;
+                    selected-index <=> root.selected-tree-index;
+                    select(i) => { root.tree-select(i); }
+                    join(id) => { root.join-channel(id); }
+                    toggle(id) => { root.toggle-channel(id); }
+                    context-menu(i, p) => { root.tree-context-menu(i, p); }
+                    drag-data(id) => { return root.client-drag-data(id); }
+                    client-dropped(d, ch) => { root.client-dropped(d, ch); }
+                }
+                Splitter {
+                    moved(dx) => {
+                        root.tree-width = clamp(root.tree-width + dx, 180px, 480px);
+                        root.panes-resized(root.tree-width, root.details-width);
+                    }
+                }
+                ChatView {
+                    horizontal-stretch: 1;
+                    messages: root.messages;
+                    title: root.chat-title;
+                    loading-older: root.loading-older;
+                    revision: root.chat-revision;
+                    send(t) => { root.send-message(t); }
+                    load-older => { root.load-older(); }
+                    link-clicked(u) => { root.link-clicked(u); }
+                    files-dropped(d) => { root.files-dropped(d); }
+                }
+                if root.show-details: Splitter {
+                    moved(dx) => {
+                        root.details-width = clamp(root.details-width - dx, 180px, 420px);
+                        root.panes-resized(root.tree-width, root.details-width);
+                    }
+                }
+                if root.show-details: Details {
+                    width: root.details-width;
+                    heading: root.details-heading;
+                    body: root.details-body;
+                    show-about => { root.show-about = true; }
+                }
+            }
+
+            // ---- Mobile: one page at a time -------------------------------------------
+            if root.compact: VerticalLayout {
+                vertical-stretch: 1;
+                Rectangle {
+                    height: Theme.touch;
+                    background: Theme.sidebar;
+                    HorizontalLayout {
+                        padding-left: 4px;
+                        padding-right: 8px;
+                        if root.page > 0: Rectangle {
+                            width: Theme.touch;
+                            accessible-role: button;
+                            accessible-label: "Back";
+                            accessible-action-default => { root.page -= 1; }
+                            Text { text: "‹"; font-size: 26px; color: Theme.accent; }
+                            TouchArea { clicked => { root.page -= 1; } }
+                        }
+                        Text {
+                            text: root.page == 0 ? root.status.server : root.page == 1 ? root.chat-title : root.details-heading;
+                            font-weight: 700;
+                            font-size: 16px;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                        if root.page == 0: Rectangle {
+                            width: Theme.touch;
+                            accessible-role: button;
+                            accessible-label: "Open chat";
+                            accessible-action-default => { root.page = 1; }
+                            Text { text: "💬"; font-size: 18px; }
+                            TouchArea { clicked => { root.page = 1; } }
+                        }
+                    }
+                }
+                if root.page == 0: ChannelTree {
+                    vertical-stretch: 1;
+                    touch: true;
+                    items: root.tree-items;
+                    selected-index <=> root.selected-tree-index;
+                    select(i) => {
+                        root.tree-select(i);
+                        root.page = 2;
+                    }
+                    join(id) => { root.join-channel(id); }
+                    toggle(id) => { root.toggle-channel(id); }
+                    drag-data(id) => { return root.client-drag-data(id); }
+                    client-dropped(d, ch) => { root.client-dropped(d, ch); }
+                }
+                if root.page == 1: ChatView {
+                    vertical-stretch: 1;
+                    touch: true;
+                    messages: root.messages;
+                    title: root.chat-title;
+                    loading-older: root.loading-older;
+                    revision: root.chat-revision;
+                    send(t) => { root.send-message(t); }
+                    load-older => { root.load-older(); }
+                    link-clicked(u) => { root.link-clicked(u); }
+                    files-dropped(d) => { root.files-dropped(d); }
+                }
+                if root.page == 2: Details {
+                    vertical-stretch: 1;
+                    heading: root.details-heading;
+                    body: root.details-body;
+                    show-about => { root.show-about = true; }
+                }
+            }
+
+            StatusBar {
+                status: root.status;
+                touch: root.compact;
+                toggle-mic => { root.toggle-mic(); }
+                toggle-speakers => { root.toggle-speakers(); }
+                push-to-talk(p) => { root.push-to-talk(p); }
+            }
+        }
+    }
+
+    // Slint's royalty-free licence asks for attribution; it lives in the About sheet.
+    if root.show-about: Rectangle {
+        background: #0008;
+        TouchArea { clicked => { root.show-about = false; } }
+        Rectangle {
+            width: min(420px, root.width - 32px);
+            height: min(360px, root.height - 32px);
+            background: Theme.pane;
+            border-radius: 12px;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+                Text { text: "Teas"; font-size: 20px; font-weight: 700; }
+                Text {
+                    text: "Open-source voice and text chat, compatible with TeamSpeak 3 servers. Licensed under Apache-2.0. Not affiliated with TeamSpeak Systems GmbH.";
+                    wrap: word-wrap;
+                    color: Theme.muted-text;
+                }
+                AboutSlint { vertical-stretch: 1; }
+                Button { text: "Close"; clicked => { root.show-about = false; } }
+            }
+        }
+    }
+}

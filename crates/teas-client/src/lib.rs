@@ -1,0 +1,29 @@
+//! The centre of Teas: server connections, typed state, actions and notifications.
+//!
+//! Front ends hold a [`Client`], send it [`Action`]s and subscribe to [`Notification`]s.
+//! Nothing above this crate talks to `tsclientlib` directly.
+
+mod action;
+mod chat;
+mod client;
+mod connection;
+mod notify;
+mod state;
+mod voice;
+
+pub use action::{Action, ConnectParams, LifecycleEvent, MessageTarget};
+pub use chat::{ChatBuffers, ChatKey, ChatMessage};
+pub use client::{Client, ClientConfig};
+pub use notify::Notification;
+pub use state::{
+	ChannelInfo, ChannelKind, ClientInfo, ConnectionId, ConnectionStatus, ServerState, SpacerAlign,
+	TreeRow, parse_spacer,
+};
+pub use voice::{VoiceIo, VoicePhase, VoiceState};
+
+/// Create a new identity and return it in TeamSpeak's `<counter>V<key>` export format,
+/// together with its public unique id.
+pub fn create_identity() -> (String, String) {
+	let identity = tsclientlib::Identity::create();
+	(connection::export_identity(&identity), identity.key().to_pub().get_uid())
+}

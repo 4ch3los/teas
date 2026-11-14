@@ -1,0 +1,33 @@
+[package]
+name = "teas-store"
+description = "Persistent storage for Teas: database, settings, secrets and file cache"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+default = ["keyring"]
+# OS keychain support (macOS/iOS Keychain, Windows Credential Manager, Secret Service).
+keyring = ["dep:keyring"]
+
+[dependencies]
+directories.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+tracing.workspace = true
+
+# The v1 keyring front end covers macOS, Windows and desktop Unix. iOS and Android get
+# their own keychain store in phase 7 / 9 through `keyring-core`.
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+keyring = { version = "4", optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

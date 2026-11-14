@@ -1,0 +1,20 @@
+Teas
+Copyright 2026 The Teas contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Teas is an independent client that is compatible with TeamSpeak 3 servers.
+It is not affiliated with, endorsed by or sponsored by TeamSpeak Systems GmbH.
+"TeamSpeak" is a trademark of its respective owner.
+
+This product includes third-party software:
+
+- tsclientlib, tsproto, ts-bookkeeping and related crates
+  (https://github.com/ReSpeak/tsclientlib), used under the Apache License 2.0.
+- tsdeclarations (https://github.com/ReSpeak/tsdeclarations), Apache License 2.0.
+- Slint (https://slint.dev), used under the Slint Royalty-free Desktop, Mobile,
+  and Web Applications License. Attribution is given in the application's
+  About screen as that licence requires.
+
+The full list of dependencies and their licences is produced by
+`cargo deny list` and checked in CI by `cargo deny check licenses`.

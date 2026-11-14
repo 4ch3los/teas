@@ -1,0 +1,64 @@
+# Teas
+
+An open-source voice and text chat client for TeamSpeak 3 servers, written in Rust with a
+native UI ([Slint](https://slint.dev)). One UI codebase for macOS, iOS, Windows, Android and
+Linux, built macOS first and iOS second.
+
+Teas is an independent project. It is compatible with TeamSpeak 3 servers and is not
+affiliated with TeamSpeak Systems GmbH.
+
+**Status:** phase 0 (setup and prototypes). See [docs/phase-0.md](docs/phase-0.md) for what
+works and what the prototypes showed, and [native-ui-plan.md](native-ui-plan.md) for the full
+plan.
+
+## Layout
+
+| Crate | What it does |
+|---|---|
+| `crates/teas-client` | Connections, typed server state, `Action`s, notifications, reconnect, voice session |
+| `crates/teas-audio` | Capture, playback, Opus, noise suppression, voice activation, per-user volume |
+| `crates/teas-store` | SQLite (migrations, history with full-text search), TOML settings, keychain secrets |
+| `crates/teas-ui` | Slint views, desktop and mobile shells, the `teas` binary |
+| `crates/teas-cli` | Headless client: the protocol prototype and a test tool |
+
+Only `teas-ui` depends on Slint. Everything else is headless and testable.
+
+## Building
+
+Needs Rust (pinned in `rust-toolchain.toml`), CMake and a C compiler. Opus and SQLite are
+built from source and linked statically (see `.cargo/config.toml`).
+
+```bash
+cargo run -p teas-ui --bin teas
+```
+
+That opens the UI prototype with generated data: 10 000 messages and a 500-row channel tree.
+Useful flags: `--compact` (mobile layout on the desktop), `--connect HOST --nickname NAME
+[--audio]` (live server).
+
+The headless client:
+
+```bash
+cargo run -p teas-cli -- connect localhost --nickname bot --channel Lobby --message hello
+```
+
+```bash
+cargo run -p teas-cli -- devices
+```
+
+iOS simulator bundle (needs an installed iOS simulator runtime to run):
+
+```bash
+scripts/ios-sim-app.sh --run
+```
+
+Checks run by CI:
+
+```bash
+cargo fmt --all -- --check && cargo clippy --workspace --all-targets && cargo test --workspace && cargo deny check
+```
+
+## Licence
+
+Apache-2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Contributions are welcome under the
+rules in [CONTRIBUTING.md](CONTRIBUTING.md).

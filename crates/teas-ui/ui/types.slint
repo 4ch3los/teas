@@ -1,0 +1,63 @@
+// Data passed from Rust to the views.
+
+export enum RowKind { channel, client, spacer }
+export enum SpacerAlign { left, center, right, repeat }
+
+// One row of the flattened channel tree.
+export struct TreeItem {
+    kind: RowKind,
+    id: int,
+    depth: int,
+    name: string,
+    // Channel rows
+    collapsed: bool,
+    has-children: bool,
+    locked: bool,
+    is-current: bool,
+    client-count: int,
+    align: SpacerAlign,
+    // Client rows
+    talking: bool,
+    input-muted: bool,
+    output-muted: bool,
+    away: bool,
+    is-self: bool,
+    country: string,
+}
+
+export enum SegmentKind { text, code, image }
+
+// One row of the chat list: one piece of a message (formatted text, a highlighted code
+// block or an inline image). A message with several pieces spans several rows; only the
+// first shows the sender header. Rows are flat on purpose: a repeater nested inside a
+// ListView row does not get the row width, so wrapped text would be measured as one line.
+export struct MessageItem {
+    id: int,
+    sender: string,
+    sender-color: color,
+    time: string,
+    show-header: bool,
+    // Last row of the message: adds spacing below.
+    last: bool,
+    kind: SegmentKind,
+    text: styled-text,
+    // Plain text of the row, for screen readers.
+    plain: string,
+    language: string,
+    image: image,
+    own: bool,
+}
+
+export enum LinkState { connecting, connected, reconnecting, failed, offline }
+
+export struct StatusInfo {
+    server: string,
+    channel: string,
+    link: LinkState,
+    link-text: string,
+    input-muted: bool,
+    output-muted: bool,
+    talking: bool,
+    // Round-trip time in ms; negative when unknown.
+    ping: int,
+}

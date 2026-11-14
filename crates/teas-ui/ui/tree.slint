@@ -1,0 +1,173 @@
+import { ListView } from "std-widgets.slint";
+import { TreeItem, RowKind, SpacerAlign } from "types.slint";
+import { Theme } from "theme.slint";
+
+component Dot inherits Rectangle {
+    in property <brush> fill;
+    width: 8px;
+    height: 8px;
+    border-radius: 4px;
+    background: fill;
+}
+
+component TreeRow inherits Rectangle {
+    in property <TreeItem> item;
+    in property <bool> selected;
+    in property <bool> touch;
+    callback clicked();
+    callback double-clicked();
+    callback toggle();
+    callback menu(Point);
+    // Drag and drop: clients can be dragged onto channels.
+    pure callback drag-data(int) -> data-transfer;
+    callback client-dropped(data-transfer, int);
+
+    height: touch ? Theme.touch : Theme.row-height;
+    background: selected ? Theme.selection : drop.has-drag ? Theme.hover : ta.has-hover ? Theme.hover : transparent;
+    border-radius: 4px;
+
+    accessible-role: list-item;
+    accessible-label: item.kind == RowKind.channel
+        ? (item.name + ", channel, " + item.client-count + " users" + (item.locked ? ", password protected" : "") + (item.is-current ? ", current channel" : ""))
+        : item.kind == RowKind.client
+            ? (item.name + (item.is-self ? ", you" : "") + (item.talking ? ", talking" : "") + (item.input-muted ? ", microphone muted" : "") + (item.away ? ", away" : ""))
+            : item.name;
+    accessible-item-selected: selected;
+    accessible-action-default => { clicked(); }
+
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+        double-clicked => { root.double-clicked(); }
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
+                root.menu({ x: self.mouse-x, y: self.mouse-y });
+            }
+        }
+    }
+
+    drop := DropArea {
+        enabled: item.kind == RowKind.channel;
+        can-drop(e) => { return DragAction.move; }
+        dropped(e) => {
+            root.client-dropped(e.data, item.id);
+            return DragAction.move;
+        }
+    }
+
+    if item.kind == RowKind.client: DragArea {
+        allow-move: true;
+        data: root.drag-data(item.id);
+    }
+
+    HorizontalLayout {
+        padding-left: 6px + item.depth * 16px;
+        padding-right: 8px;
+        spacing: 6px;
+
+        // Spacer rows are just text, aligned like the server asks.
+        if item.kind == RowKind.spacer: Text {
+            text: item.name;
+            color: Theme.muted-text;
+            vertical-alignment: center;
+            horizontal-alignment: item.align == SpacerAlign.center ? TextHorizontalAlignment.center
+                : item.align == SpacerAlign.right ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+            overflow: elide;
+        }
+
+        if item.kind == RowKind.channel: Rectangle {
+            width: 14px;
+            Text {
+                text: item.has-children ? (item.collapsed ? "▸" : "▾") : "";
+                color: Theme.muted-text;
+                vertical-alignment: center;
+            }
+            TouchArea {
+                enabled: item.has-children;
+                clicked => { root.toggle(); }
+            }
+        }
+
+        if item.kind == RowKind.channel: Text {
+            text: item.locked ? "🔒" : "#";
+            color: item.is-current ? Theme.accent : Theme.muted-text;
+            vertical-alignment: center;
+            width: 14px;
+            accessible-role: none;
+        }
+
+        if item.kind == RowKind.channel: Text {
+            text: item.name;
+            font-weight: item.is-current ? 600 : 400;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+
+        if item.kind == RowKind.channel && item.client-count > 0: Text {
+            text: item.client-count;
+            color: Theme.muted-text;
+            font-size: 11px;
+            vertical-alignment: center;
+        }
+
+        if item.kind == RowKind.client: Rectangle {
+            width: 14px;
+            Dot {
+                fill: item.talking ? Theme.talking : item.away ? Theme.warning : item.input-muted ? Theme.danger : Theme.muted-text;
+            }
+        }
+
+        if item.kind == RowKind.client: Text {
+            text: item.name + (item.is-self ? "  (you)" : "");
+            color: item.away ? Theme.muted-text : Theme.text;
+            font-weight: item.talking ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+
+        if item.kind == RowKind.client && (item.input-muted || item.output-muted): Text {
+            text: item.output-muted ? "sound off" : "mic off";
+            color: Theme.danger;
+            font-size: 10px;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// The channel tree as one virtualised list.
+export component ChannelTree inherits Rectangle {
+    in property <[TreeItem]> items;
+    in property <bool> touch;
+    in-out property <int> selected-index: -1;
+    callback select(int);
+    callback join(int);
+    callback toggle(int);
+    callback context-menu(int, Point);
+    pure callback drag-data(int) -> data-transfer;
+    callback client-dropped(data-transfer, int);
+
+    background: Theme.sidebar;
+    accessible-role: list;
+    accessible-label: "Channels and users";
+
+    ListView {
+        for item[i] in root.items: TreeRow {
+            item: item;
+            touch: root.touch;
+            selected: i == root.selected-index;
+            clicked => {
+                root.selected-index = i;
+                root.select(i);
+            }
+            double-clicked => {
+                if (item.kind == RowKind.channel) { root.join(item.id); }
+            }
+            toggle => { root.toggle(item.id); }
+            menu(p) => { root.context-menu(i, p); }
+            drag-data(id) => { return root.drag-data(id); }
+            client-dropped(d, ch) => { root.client-dropped(d, ch); }
+        }
+    }
+}

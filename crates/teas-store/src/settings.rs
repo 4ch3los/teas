@@ -1,0 +1,173 @@
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::Result;
+
+/// All user settings, saved as one TOML file.
+///
+/// Every field has a default, so files written by older versions (or edited by hand and
+/// missing keys) still load. `version` lets later releases migrate renamed keys.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+	pub version: u32,
+	/// Nickname used when a bookmark does not set one.
+	pub nickname: String,
+	/// Set once the first-run setup has been completed.
+	pub first_run_done: bool,
+	pub audio: AudioSettings,
+	pub appearance: Appearance,
+	pub privacy: PrivacySettings,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AudioSettings {
+	/// Device name; `None` means the system default.
+	pub input_device: Option<String>,
+	pub output_device: Option<String>,
+	pub activation: ActivationMode,
+	/// Voice activation threshold in dBFS.
+	pub vad_threshold_db: f32,
+	pub noise_suppression: bool,
+	/// Master output volume, 0.0..=2.0.
+	pub master_volume: f32,
+	/// Microphone gain, 0.0..=2.0.
+	pub input_gain: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ActivationMode {
+	VoiceActivation,
+	PushToTalk,
+	Continuous,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Appearance {
+	pub theme: Theme,
+	/// Persisted pane widths of the desktop shell, in logical pixels.
+	pub tree_width: f32,
+	pub details_width: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Theme {
+	System,
+	Light,
+	Dark,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PrivacySettings {
+	/// Fetch link previews and inline images from third-party hosts.
+	pub load_remote_content: bool,
+	/// Keep a local message history.
+	pub store_history: bool,
+}
+
+impl Settings {
+	pub const CURRENT_VERSION: u32 = 1;
+
+	/// Load settings, falling back to defaults when the file does not exist.
+	pub fn load(path: &Path) -> Result<Self> {
+		match std::fs::read_to_string(path) {
+			Ok(text) => Ok(toml::from_str(&text)?),
+			Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+			Err(e) => Err(e.into()),
+		}
+	}
+
+	/// Save atomically: write a temporary file next to the target, then rename it.
+	pub fn save(&self, path: &Path) -> Result<()> {
+		if let Some(parent) = path.parent() {
+			std::fs::create_dir_all(parent)?;
+		}
+		let text = toml::to_string_pretty(self)?;
+		let tmp = path.with_extension("toml.tmp");
+		std::fs::write(&tmp, text)?;
+		std::fs::rename(&tmp, path)?;
+		Ok(())
+	}
+}
+
+impl Default for Settings {
+	fn default() -> Self {
+		Self {
+			version: Self::CURRENT_VERSION,
+			nickname: String::new(),
+			first_run_done: false,
+			audio: AudioSettings::default(),
+			appearance: Appearance::default(),
+			privacy: PrivacySettings::default(),
+		}
+	}
+}
+
+impl Default for AudioSettings {
+	fn default() -> Self {
+		Self {
+			input_device: None,
+			output_device: None,
+			activation: ActivationMode::VoiceActivation,
+			vad_threshold_db: -45.0,
+			noise_suppression: true,
+			master_volume: 1.0,
+			input_gain: 1.0,
+		}
+	}
+}
+
+impl Default for Appearance {
+	fn default() -> Self {
+		Self { theme: Theme::System, tree_width: 280.0, details_width: 260.0 }
+	}
+}
+
+impl Default for PrivacySettings {
+	fn default() -> Self {
+		Self { load_remote_content: false, store_history: true }
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn missing_file_gives_defaults() {
+		let dir = tempfile::tempdir().unwrap();
+		let s = Settings::load(&dir.path().join("nope.toml")).unwrap();
+		assert_eq!(s, Settings::default());
+	}
+
+	#[test]
+	fn round_trip() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("settings.toml");
+		let s = Settings {
+			nickname: "tester".into(),
+			audio: AudioSettings { activation: ActivationMode::PushToTalk, ..Default::default() },
+			..Default::default()
+		};
+		s.save(&path).unwrap();
+		assert_eq!(Settings::load(&path).unwrap(), s);
+	}
+
+	#[test]
+	fn partial_file_fills_defaults() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("settings.toml");
+		std::fs::write(&path, "nickname = \"x\"\n[audio]\nactivation = \"continuous\"\n").unwrap();
+		let s = Settings::load(&path).unwrap();
+		assert_eq!(s.nickname, "x");
+		assert_eq!(s.audio.activation, ActivationMode::Continuous);
+		assert_eq!(s.audio.master_volume, 1.0);
+		assert_eq!(s.version, Settings::CURRENT_VERSION);
+	}
+}

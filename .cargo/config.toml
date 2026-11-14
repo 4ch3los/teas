@@ -1,0 +1,8 @@
+[env]
+# Opus's bundled CMakeLists predates CMake 4's minimum policy version. Used whenever Opus is
+# built from source (always for iOS and Android; on desktop when pkg-config finds no libopus).
+CMAKE_POLICY_VERSION_MINIMUM = "3.5"
+# One minimum OS version for Rust and the C dependencies (Opus, SQLite, aws-lc), otherwise
+# the C code targets the SDK's version and fails to link.
+IPHONEOS_DEPLOYMENT_TARGET = "17.0"
+MACOSX_DEPLOYMENT_TARGET = "12.0"

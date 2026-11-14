@@ -1,0 +1,56 @@
+[workspace]
+resolver = "3"
+members = [
+	"crates/teas-audio",
+	"crates/teas-cli",
+	"crates/teas-client",
+	"crates/teas-store",
+	"crates/teas-ui",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/teas-client/teas"
+rust-version = "1.90"
+publish = false
+
+[workspace.dependencies]
+# Internal crates
+teas-audio = { path = "crates/teas-audio" }
+teas-client = { path = "crates/teas-client" }
+teas-store = { path = "crates/teas-store" }
+
+# TeamSpeak protocol (MIT OR Apache-2.0, used under Apache-2.0).
+# Pinned to a git revision because the crates.io release is years behind master.
+tsclientlib = { git = "https://github.com/ReSpeak/tsclientlib", rev = "ee3bc6f45a7137db7793ba5593a321df400d53e5", default-features = false, features = ["audio", "default-tls"] }
+tsproto-packets = { git = "https://github.com/ReSpeak/tsclientlib", rev = "ee3bc6f45a7137db7793ba5593a321df400d53e5" }
+
+anyhow = "1"
+audiopus = "0.3.0-rc.0"
+clap = { version = "4", features = ["derive"] }
+cpal = "0.18"
+directories = "6"
+futures = "0.3"
+rusqlite = { version = "0.42", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+slint = "1.18"
+slint-build = "1.18"
+tempfile = "3"
+thiserror = "2"
+time = "0.3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "signal"] }
+toml = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.dev.package."*"]
+# Audio code and Opus are unusably slow without optimisation.
+opt-level = 2

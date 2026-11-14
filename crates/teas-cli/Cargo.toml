@@ -1,0 +1,26 @@
+[package]
+name = "teas-cli"
+description = "Headless Teas client: the phase 0 protocol prototype and a test tool"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "teas-cli"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+teas-audio.workspace = true
+teas-client.workspace = true
+teas-store.workspace = true
+tokio = { workspace = true, features = ["io-std", "io-util"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

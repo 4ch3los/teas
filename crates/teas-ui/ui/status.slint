@@ -1,0 +1,127 @@
+import { StatusInfo, LinkState } from "types.slint";
+import { Theme } from "theme.slint";
+
+component ToggleButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> active;
+    in property <bool> warn;
+    in property <bool> touch;
+    in property <string> tooltip;
+    callback clicked();
+
+    min-width: touch ? Theme.touch : 28px;
+    height: touch ? Theme.touch : 24px;
+    border-radius: 6px;
+    background: warn ? #d6393933 : ta.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-checked: active;
+    accessible-description: tooltip;
+    accessible-action-default => { clicked(); }
+    forward-focus: fs;
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    // Visible focus ring for keyboard users.
+    Rectangle {
+        border-width: fs.has-focus ? 2px : 0px;
+        border-color: Theme.accent;
+        border-radius: 6px;
+    }
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 4px;
+        Text { text: icon; vertical-alignment: center; color: warn ? Theme.danger : Theme.text; }
+        if !touch: Text { text: label; vertical-alignment: center; font-size: 11px; color: warn ? Theme.danger : Theme.muted-text; }
+    }
+    ta := TouchArea { clicked => { fs.focus(); root.clicked(); } }
+}
+
+// Our own state, always visible: server, channel, connection, microphone, speakers.
+export component StatusBar inherits Rectangle {
+    in property <StatusInfo> status;
+    in property <bool> touch;
+    callback toggle-mic();
+    callback toggle-speakers();
+    callback push-to-talk(bool);
+
+    height: touch ? 52px : 30px;
+    background: Theme.sidebar;
+    accessible-role: groupbox;
+    accessible-label: "Status";
+
+    Rectangle { y: 0; height: 1px; background: Theme.border; }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+
+        Rectangle {
+            width: 10px;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: status.link == LinkState.connected ? Theme.talking
+                    : status.link == LinkState.failed ? Theme.danger
+                    : status.link == LinkState.offline ? Theme.muted-text : Theme.warning;
+            }
+        }
+        Text {
+            text: status.link-text;
+            vertical-alignment: center;
+            font-size: 12px;
+            accessible-role: text;
+        }
+        Text {
+            text: status.server == "" ? "" : status.server + "  ›  " + status.channel;
+            color: Theme.muted-text;
+            vertical-alignment: center;
+            font-size: 12px;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if status.ping >= 0 && !touch: Text {
+            text: status.ping + " ms";
+            color: Theme.muted-text;
+            vertical-alignment: center;
+            font-size: 11px;
+        }
+        if touch: Rectangle {
+            width: 120px;
+            height: Theme.touch;
+            border-radius: 22px;
+            background: ptt.pressed ? Theme.talking : Theme.selection;
+            accessible-role: button;
+            accessible-label: "Push to talk";
+            Text { text: ptt.pressed ? "Talking…" : "Hold to talk"; }
+            ptt := TouchArea {
+                changed pressed => { root.push-to-talk(self.pressed); }
+            }
+        }
+        ToggleButton {
+            touch: root.touch;
+            icon: status.input-muted ? "🚫" : "🎙";
+            label: status.input-muted ? "Mic off" : "Mic on";
+            tooltip: "Toggle microphone (⌘⇧M)";
+            active: !status.input-muted;
+            warn: status.input-muted;
+            clicked => { root.toggle-mic(); }
+        }
+        ToggleButton {
+            touch: root.touch;
+            icon: status.output-muted ? "🔇" : "🔊";
+            label: status.output-muted ? "Sound off" : "Sound on";
+            tooltip: "Toggle speakers (⌘⇧D)";
+            active: !status.output-muted;
+            warn: status.output-muted;
+            clicked => { root.toggle-speakers(); }
+        }
+    }
+}

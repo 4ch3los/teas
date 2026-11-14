@@ -1,0 +1,765 @@
+//! The Slint front end of Teas.
+//!
+//! Rust glue maps `teas-client` state into Slint models and UI callbacks into
+//! [`teas_client::Action`]s. Updates from the client's background threads are posted to the
+//! UI thread with [`slint::invoke_from_event_loop`].
+//!
+//! Phase 0 ships two modes: a demo with generated data (10 000 messages, a 500-row channel
+//! tree) to judge the toolkit, and a live mode that connects to a real server.
+
+pub mod bbcode;
+pub mod chat_model;
+pub mod fake;
+pub mod highlight;
+#[cfg(all(
+	feature = "desktop",
+	any(target_os = "macos", target_os = "windows", target_os = "linux")
+))]
+mod tray;
+pub mod tree;
+
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use slint::{
+	ComponentHandle, DataTransfer, Model, ModelRc, SharedString, StyledText, Timer, TimerMode,
+	VecModel,
+};
+use teas_client::{
+	Action, ChatKey, Client, ClientConfig, ConnectParams, ConnectionId, ConnectionStatus,
+	MessageTarget, Notification, ServerState, TreeRow, VoiceIo,
+};
+
+use crate::chat_model::{ChatModel, RawMessage};
+use crate::fake::Rng;
+use crate::tree::{TreeViewState, tree_items};
+
+slint::include_modules!();
+
+/// How to start the UI.
+#[derive(Clone, Debug, Default)]
+pub struct RunOptions {
+	/// Connect to this server instead of showing demo data.
+	pub connect: Option<ConnectParams>,
+	/// Open audio devices in live mode.
+	pub audio: bool,
+	/// Force the single-pane mobile layout on desktop, for testing.
+	pub compact: bool,
+	/// Demo sizes.
+	pub demo_messages: usize,
+	pub demo_tree_rows: usize,
+}
+
+enum Backend {
+	Demo {
+		rng: Rng,
+		next_id: i64,
+		oldest_allowed: i64,
+	},
+	Live {
+		client: Client,
+		connection: ConnectionId,
+		_runtime: Arc<tokio::runtime::Runtime>,
+		_audio: Option<Arc<dyn VoiceIo>>,
+	},
+}
+
+struct Ui {
+	window: slint::Weak<AppWindow>,
+	chat: Rc<ChatModel>,
+	tree_model: Rc<VecModel<TreeItem>>,
+	rows: RefCell<Vec<TreeRow>>,
+	view: RefCell<TreeViewState>,
+	state: RefCell<Arc<ServerState>>,
+	backend: RefCell<Backend>,
+	live_ids: std::cell::Cell<i64>,
+	_timers: RefCell<Vec<Timer>>,
+	#[cfg(all(
+		feature = "desktop",
+		any(target_os = "macos", target_os = "windows", target_os = "linux")
+	))]
+	tray: RefCell<Option<tray::Tray>>,
+}
+
+thread_local! {
+	static UI: RefCell<Option<Rc<Ui>>> = const { RefCell::new(None) };
+}
+
+fn with_ui(f: impl FnOnce(&Rc<Ui>)) {
+	UI.with(|u| {
+		if let Some(ui) = u.borrow().as_ref() {
+			f(ui)
+		}
+	})
+}
+
+/// Start the UI and run the event loop until the window closes.
+pub fn run(opts: RunOptions) -> anyhow::Result<()> {
+	let window = AppWindow::new()?;
+	window.set_force_compact(opts.compact);
+
+	let chat = ChatModel::new(Box::new(fake::demo_image));
+	let tree_model = Rc::new(VecModel::default());
+	window.set_messages(ModelRc::from(chat.clone() as Rc<dyn Model<Data = MessageItem>>));
+	window.set_tree_items(ModelRc::from(tree_model.clone()));
+
+	let mut initial_state = Arc::new(ServerState::default());
+	let backend = match &opts.connect {
+		None => {
+			let mut rng = Rng::new(42);
+			let n = opts.demo_messages.max(1) as i64;
+			// Start with the newest 2000; older pages load as the user scrolls up.
+			let first_page = n.min(2000);
+			let state = fake::server(opts.demo_tree_rows, &mut rng);
+			chat.replace(fake::messages(first_page as usize, n, &mut rng));
+			window.set_chat_title("# Lobby".into());
+			initial_state = Arc::new(state);
+			Backend::Demo { rng, next_id: n, oldest_allowed: 0 }
+		}
+		Some(params) => {
+			let runtime = Arc::new(tokio::runtime::Runtime::new()?);
+			let mut config = ClientConfig::default();
+			let audio = if opts.audio {
+				let (tx, rx) = tokio::sync::mpsc::channel(64);
+				match teas_audio::AudioEngine::start(
+					teas_audio::EngineConfig { capture: true, ..Default::default() },
+					Box::new(teas_audio::NoopSession),
+					tx,
+				) {
+					Ok(engine) => {
+						let engine: Arc<dyn VoiceIo> = Arc::new(engine);
+						config.audio = Some(engine.clone());
+						config.audio_packets = Some(rx);
+						Some(engine)
+					}
+					Err(e) => {
+						tracing::warn!(%e, "audio unavailable, continuing without");
+						None
+					}
+				}
+			} else {
+				None
+			};
+			let client = Client::new(runtime.handle().clone(), config);
+			let mut notifications = client.subscribe();
+			let connection = client.connect(params.clone());
+			runtime.spawn(async move {
+				loop {
+					match notifications.recv().await {
+						Ok(n) => {
+							let _ = slint::invoke_from_event_loop(move || {
+								with_ui(|ui| ui.on_notification(n));
+							});
+						}
+						Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+						Err(_) => break,
+					}
+				}
+			});
+			window.set_chat_title("Connecting…".into());
+			Backend::Live { client, connection, _runtime: runtime, _audio: audio }
+		}
+	};
+
+	let ui = Rc::new(Ui {
+		window: window.as_weak(),
+		chat,
+		tree_model,
+		rows: RefCell::new(Vec::new()),
+		view: RefCell::new(TreeViewState::default()),
+		state: RefCell::new(initial_state),
+		backend: RefCell::new(backend),
+		live_ids: std::cell::Cell::new(1 << 40),
+		_timers: RefCell::new(Vec::new()),
+		#[cfg(all(
+			feature = "desktop",
+			any(target_os = "macos", target_os = "windows", target_os = "linux")
+		))]
+		tray: RefCell::new(None),
+	});
+	UI.with(|u| *u.borrow_mut() = Some(ui.clone()));
+
+	ui.connect_callbacks(&window);
+	ui.refresh_tree();
+	ui.set_status(|s| {
+		if matches!(*ui.backend.borrow(), Backend::Demo { .. }) {
+			s.link = LinkState::Connected;
+			s.link_text = "Demo".into();
+			s.server = ui.state.borrow().name.as_str().into();
+			s.channel = "Lobby".into();
+			s.ping = 23;
+		} else {
+			s.link = LinkState::Connecting;
+			s.link_text = "Connecting".into();
+			s.ping = -1;
+		}
+	});
+	ui.start_timers();
+	window.set_details_heading("Teas prototype".into());
+	window.set_details_body(StyledText::from_markdown(
+		"Select a channel or user to see details\\.\n\nDouble\\-click a channel to join, drag a user onto a channel to move them, drop files on the chat\\.",
+	).unwrap_or_default());
+
+	// Start at the newest message once the first layout pass has happened.
+	let weak = window.as_weak();
+	Timer::single_shot(Duration::from_millis(50), move || {
+		if let Some(w) = weak.upgrade() {
+			w.set_chat_revision(w.get_chat_revision() + 1);
+		}
+	});
+
+	#[cfg(all(
+		feature = "desktop",
+		any(target_os = "macos", target_os = "windows", target_os = "linux")
+	))]
+	{
+		let ui2 = ui.clone();
+		Timer::single_shot(Duration::from_millis(100), move || match tray::Tray::install() {
+			Ok(t) => *ui2.tray.borrow_mut() = Some(t),
+			Err(e) => tracing::warn!(%e, "no tray icon"),
+		});
+	}
+
+	// Development aid: TEAS_SNAPSHOT=path.bmp saves a picture of the window and quits.
+	if let Ok(path) = std::env::var("TEAS_SNAPSHOT") {
+		let weak = window.as_weak();
+		let delay = std::env::var("TEAS_SNAPSHOT_DELAY_MS")
+			.ok()
+			.and_then(|v| v.parse().ok())
+			.unwrap_or(2000);
+		Timer::single_shot(Duration::from_millis(delay), move || {
+			if let Some(w) = weak.upgrade() {
+				match w.window().take_snapshot() {
+					Ok(buf) => {
+						if let Err(e) = write_bmp(&path, &buf) {
+							tracing::error!(%e, "snapshot failed");
+						}
+					}
+					Err(e) => tracing::error!(%e, "snapshot failed"),
+				}
+			}
+			let _ = slint::quit_event_loop();
+		});
+	}
+
+	window.run()?;
+	UI.with(|u| u.borrow_mut().take());
+	Ok(())
+}
+
+impl Ui {
+	fn window(&self) -> Option<AppWindow> {
+		self.window.upgrade()
+	}
+
+	fn set_status(&self, f: impl FnOnce(&mut StatusInfo)) {
+		if let Some(w) = self.window() {
+			let mut s = w.get_status();
+			f(&mut s);
+			w.set_status(s);
+		}
+	}
+
+	fn refresh_tree(&self) {
+		let (items, rows) = tree_items(&self.state.borrow(), &self.view.borrow());
+		self.tree_model.set_vec(items);
+		*self.rows.borrow_mut() = rows;
+	}
+
+	fn dispatch(&self, action: Action) {
+		if let Backend::Live { client, .. } = &*self.backend.borrow() {
+			client.dispatch(action);
+		}
+	}
+
+	fn connection(&self) -> ConnectionId {
+		match &*self.backend.borrow() {
+			Backend::Live { connection, .. } => *connection,
+			Backend::Demo { .. } => ConnectionId(0),
+		}
+	}
+
+	fn connect_callbacks(self: &Rc<Self>, w: &AppWindow) {
+		let ui = Rc::downgrade(self);
+		macro_rules! cb {
+			(|$ui:ident $(, $arg:ident)*| $body:expr) => {{
+				let weak = ui.clone();
+				move |$($arg),*| {
+					if let Some($ui) = weak.upgrade() {
+						$body
+					}
+				}
+			}};
+		}
+
+		w.on_toggle_channel(cb!(|ui, id| {
+			ui.view.borrow_mut().toggle(id as u64);
+			ui.refresh_tree();
+		}));
+		w.on_tree_select(cb!(|ui, index| ui.show_details(index)));
+		w.on_join_channel(cb!(|ui, id| ui.join(id as u64)));
+		w.on_client_drag_data(|id| {
+			DataTransfer::from(SharedString::from(format!("teas-client:{id}")))
+		});
+		w.on_client_dropped(cb!(|ui, data, channel| {
+			let Ok(text) = data.plain_text() else { return };
+			let Some(client) =
+				text.strip_prefix("teas-client:").and_then(|s| s.parse::<u16>().ok())
+			else {
+				return;
+			};
+			ui.move_client(client, channel as u64);
+		}));
+		w.on_send_message(cb!(|ui, text| ui.send(text.to_string())));
+		w.on_load_older(cb!(|ui| ui.load_older()));
+		w.on_link_clicked(|url| open_url(&url));
+		w.on_files_dropped(cb!(|ui, data| {
+			let names: Vec<String> = data
+				.file_paths()
+				.map(|paths| paths.map(|p| p.display().to_string()).collect())
+				.unwrap_or_default();
+			let body = if names.is_empty() {
+				"Dropped something that is not a file.".to_string()
+			} else {
+				format!("[i]File upload arrives in phase 4. Dropped:[/i]\n{}", names.join("\n"))
+			};
+			ui.push_local("Teas", body);
+		}));
+		w.on_toggle_mic(cb!(|ui| {
+			let muted = !ui.window().map(|w| w.get_status().input_muted).unwrap_or(false);
+			ui.set_status(|s| s.input_muted = muted);
+			ui.dispatch(Action::SetInputMuted(muted));
+			ui.sync_tray();
+		}));
+		w.on_toggle_speakers(cb!(|ui| {
+			let muted = !ui.window().map(|w| w.get_status().output_muted).unwrap_or(false);
+			ui.set_status(|s| s.output_muted = muted);
+			ui.dispatch(Action::SetOutputMuted(muted));
+		}));
+		w.on_push_to_talk(cb!(|ui, pressed| {
+			ui.set_status(|s| s.talking = pressed);
+			ui.dispatch(Action::SetPushToTalk(pressed));
+		}));
+		w.on_tree_context_menu(|_, _| {
+			// Context menus arrive in phase 3.
+		});
+		w.on_panes_resized(|_, _| {});
+	}
+
+	fn show_details(&self, index: i32) {
+		let Some(w) = self.window() else { return };
+		let state = self.state.borrow();
+		let Some(row) = self.rows.borrow().get(index as usize).cloned() else { return };
+		let (heading, body) = match row {
+			TreeRow::Channel { id, .. } => {
+				let ch = &state.channels[&id];
+				let users = state.clients_in(id).len();
+				(
+					ch.name.clone(),
+					format!(
+						"**Users:** {users}\n\n**Password:** {}\n\n{}",
+						if ch.has_password { "yes" } else { "no" },
+						bbcode::escape(&ch.topic)
+					),
+				)
+			}
+			TreeRow::Client { id, .. } => {
+				let c = &state.clients[&id];
+				(
+					c.name.clone(),
+					format!(
+						"**Microphone:** {}\n\n**Speakers:** {}\n\n**Status:** {}",
+						if c.input_muted { "muted" } else { "on" },
+						if c.output_muted { "muted" } else { "on" },
+						c.away_message
+							.as_deref()
+							.map(bbcode::escape)
+							.unwrap_or_else(|| "online".into())
+					),
+				)
+			}
+		};
+		w.set_details_heading(heading.into());
+		w.set_details_body(StyledText::from_markdown(&body).unwrap_or_default());
+	}
+
+	fn join(&self, channel: u64) {
+		if matches!(*self.backend.borrow(), Backend::Live { .. }) {
+			let password = None; // Password prompt arrives in phase 3.
+			self.dispatch(Action::SwitchChannel {
+				connection: self.connection(),
+				channel,
+				password,
+			});
+			return;
+		}
+		let own = self.state.borrow().own_client;
+		self.move_local(own, channel);
+	}
+
+	fn move_client(&self, client: u16, channel: u64) {
+		if matches!(*self.backend.borrow(), Backend::Live { .. }) {
+			self.dispatch(Action::MoveClient { connection: self.connection(), client, channel });
+		} else {
+			self.move_local(client, channel);
+		}
+	}
+
+	/// Demo mode: apply a move locally.
+	fn move_local(&self, client: u16, channel: u64) {
+		{
+			let mut state = self.state.borrow_mut();
+			let s = Arc::make_mut(&mut state);
+			if !s.channels.contains_key(&channel) {
+				return;
+			}
+			if let Some(c) = s.clients.get_mut(&client) {
+				c.channel = channel;
+			}
+		}
+		self.refresh_tree();
+		self.update_channel_title();
+	}
+
+	fn update_channel_title(&self) {
+		let state = self.state.borrow();
+		let name = state
+			.own_channel()
+			.and_then(|c| state.channels.get(&c))
+			.map(|c| c.name.clone())
+			.unwrap_or_default();
+		if let Some(w) = self.window() {
+			w.set_chat_title(format!("# {name}").into());
+		}
+		let server = state.name.clone();
+		drop(state);
+		self.set_status(|s| {
+			s.channel = name.into();
+			s.server = server.into();
+		});
+	}
+
+	fn send(&self, text: String) {
+		if let Backend::Live { client, connection, .. } = &*self.backend.borrow() {
+			client.dispatch(Action::SendMessage {
+				connection: *connection,
+				target: MessageTarget::Channel,
+				text,
+			});
+			return;
+		}
+		{
+			let id = self.next_demo_id();
+			self.chat.push(RawMessage {
+				id,
+				sender: "You".into(),
+				body: text,
+				sent_at: now_ms(),
+				own: true,
+			});
+			self.bump_chat();
+		}
+	}
+
+	fn push_local(&self, sender: &str, body: String) {
+		let id = match &mut *self.backend.borrow_mut() {
+			Backend::Demo { next_id, .. } => {
+				*next_id += 1;
+				*next_id
+			}
+			Backend::Live { .. } => {
+				self.live_ids.set(self.live_ids.get() + 1);
+				self.live_ids.get()
+			}
+		};
+		self.chat.push(RawMessage {
+			id,
+			sender: sender.into(),
+			body,
+			sent_at: now_ms(),
+			own: false,
+		});
+		self.bump_chat();
+	}
+
+	fn next_demo_id(&self) -> i64 {
+		match &mut *self.backend.borrow_mut() {
+			Backend::Demo { next_id, .. } => {
+				*next_id += 1;
+				*next_id
+			}
+			Backend::Live { .. } => 0,
+		}
+	}
+
+	fn bump_chat(&self) {
+		if let Some(w) = self.window() {
+			w.set_chat_revision(w.get_chat_revision() + 1);
+		}
+	}
+
+	fn load_older(self: &Rc<Self>) {
+		let Some(w) = self.window() else { return };
+		if w.get_loading_older() {
+			return;
+		}
+		let Some(oldest) = self.chat.oldest_id() else { return };
+		let can_load = match &*self.backend.borrow() {
+			Backend::Demo { oldest_allowed, .. } => oldest > *oldest_allowed,
+			// Live history paging from the database arrives in phase 1.
+			Backend::Live { .. } => false,
+		};
+		if !can_load {
+			return;
+		}
+		w.set_loading_older(true);
+		let weak = Rc::downgrade(self);
+		// Simulate a database round trip.
+		Timer::single_shot(Duration::from_millis(250), move || {
+			let Some(ui) = weak.upgrade() else { return };
+			let page = {
+				let mut backend = ui.backend.borrow_mut();
+				let Backend::Demo { rng, oldest_allowed, .. } = &mut *backend else { return };
+				let count = (oldest - *oldest_allowed).min(500) as usize;
+				fake::messages(count, oldest, rng)
+			};
+			ui.chat.prepend(page);
+			if let Some(w) = ui.window() {
+				w.set_loading_older(false);
+			}
+		});
+	}
+
+	fn start_timers(self: &Rc<Self>) {
+		let mut timers = self._timers.borrow_mut();
+
+		// Follow the system light/dark switch for highlighted code.
+		let weak = Rc::downgrade(self);
+		let t = Timer::default();
+		t.start(TimerMode::Repeated, Duration::from_millis(500), move || {
+			if let Some(ui) = weak.upgrade()
+				&& let Some(w) = ui.window()
+			{
+				ui.chat.set_dark(w.get_dark());
+			}
+		});
+		timers.push(t);
+
+		#[cfg(all(
+			feature = "desktop",
+			any(target_os = "macos", target_os = "windows", target_os = "linux")
+		))]
+		{
+			let weak = Rc::downgrade(self);
+			let t = Timer::default();
+			t.start(TimerMode::Repeated, Duration::from_millis(150), move || {
+				let Some(ui) = weak.upgrade() else { return };
+				let cmds = ui.tray.borrow().as_ref().map(|t| t.poll()).unwrap_or_default();
+				for cmd in cmds {
+					ui.on_tray(cmd);
+				}
+			});
+			timers.push(t);
+		}
+
+		if !matches!(*self.backend.borrow(), Backend::Demo { .. }) {
+			return;
+		}
+		// Demo activity: new messages and talking indicators.
+		let weak = Rc::downgrade(self);
+		let t = Timer::default();
+		t.start(TimerMode::Repeated, Duration::from_millis(2500), move || {
+			let Some(ui) = weak.upgrade() else { return };
+			let msg = {
+				let mut backend = ui.backend.borrow_mut();
+				let Backend::Demo { rng, next_id, .. } = &mut *backend else { return };
+				*next_id += 1;
+				fake::next_message(*next_id, rng)
+			};
+			ui.chat.push(msg);
+			ui.bump_chat();
+		});
+		timers.push(t);
+
+		let weak = Rc::downgrade(self);
+		let t = Timer::default();
+		t.start(TimerMode::Repeated, Duration::from_millis(600), move || {
+			let Some(ui) = weak.upgrade() else { return };
+			let talkers: HashSet<u16> = {
+				let mut backend = ui.backend.borrow_mut();
+				let Backend::Demo { rng, .. } = &mut *backend else { return };
+				let state = ui.state.borrow();
+				let ids: Vec<u16> = state.clients.keys().copied().collect();
+				let mut talkers = HashSet::new();
+				for _ in 0..4 {
+					if rng.chance(70) {
+						talkers.insert(*rng.pick(&ids));
+					}
+				}
+				talkers
+			};
+			ui.view.borrow_mut().talking = talkers;
+			ui.refresh_tree();
+		});
+		timers.push(t);
+	}
+
+	#[cfg(all(
+		feature = "desktop",
+		any(target_os = "macos", target_os = "windows", target_os = "linux")
+	))]
+	fn on_tray(&self, cmd: tray::TrayCommand) {
+		let Some(w) = self.window() else { return };
+		match cmd {
+			tray::TrayCommand::ToggleMute => w.invoke_toggle_mic(),
+			tray::TrayCommand::SetAway(away) => {
+				self.dispatch(Action::SetAway {
+					connection: self.connection(),
+					message: away.then(|| "away".to_string()),
+				});
+			}
+			tray::TrayCommand::Show => {
+				let _ = w.show();
+			}
+			tray::TrayCommand::Quit => {
+				if let Backend::Live { client, connection, .. } = &*self.backend.borrow() {
+					client.dispatch(Action::Disconnect { connection: *connection, message: None });
+				}
+				let _ = slint::quit_event_loop();
+			}
+		}
+	}
+
+	fn sync_tray(&self) {
+		#[cfg(all(
+			feature = "desktop",
+			any(target_os = "macos", target_os = "windows", target_os = "linux")
+		))]
+		if let (Some(t), Some(w)) = (self.tray.borrow().as_ref(), self.window()) {
+			t.set_muted(w.get_status().input_muted);
+		}
+	}
+
+	fn on_notification(&self, n: Notification) {
+		match n {
+			Notification::Status { status, .. } => {
+				let (link, text) = match &status {
+					ConnectionStatus::Connecting => {
+						(LinkState::Connecting, "Connecting".to_string())
+					}
+					ConnectionStatus::Connected => (LinkState::Connected, "Connected".to_string()),
+					ConnectionStatus::Reconnecting { attempt, .. } => {
+						(LinkState::Reconnecting, format!("Reconnecting (try {attempt})"))
+					}
+					ConnectionStatus::Failed { reason } => {
+						(LinkState::Failed, format!("Failed: {reason}"))
+					}
+					ConnectionStatus::Disconnected => {
+						(LinkState::Offline, "Disconnected".to_string())
+					}
+				};
+				self.set_status(|s| {
+					s.link = link;
+					s.link_text = text.into();
+				});
+			}
+			Notification::State { state, .. } => {
+				*self.state.borrow_mut() = state;
+				self.refresh_tree();
+				self.update_channel_title();
+			}
+			Notification::Message { chat, message, .. } => {
+				let own_channel = self.state.borrow().own_channel();
+				let shown = match &chat {
+					ChatKey::Channel(c) => Some(*c) == own_channel,
+					ChatKey::Server => true,
+					ChatKey::Private { .. } => true,
+				};
+				if shown {
+					let prefix = match chat {
+						ChatKey::Server => "[server] ",
+						ChatKey::Private { .. } => "[private] ",
+						ChatKey::Channel(_) => "",
+					};
+					self.live_ids.set(self.live_ids.get() + 1);
+					self.chat.push(RawMessage {
+						id: self.live_ids.get(),
+						sender: format!("{prefix}{}", message.sender_name),
+						body: message.body,
+						sent_at: message.sent_at,
+						own: message.own,
+					});
+					self.bump_chat();
+				}
+			}
+			Notification::Talking { client, talking, .. } => {
+				let changed = {
+					let mut v = self.view.borrow_mut();
+					if talking { v.talking.insert(client) } else { v.talking.remove(&client) }
+				};
+				if changed {
+					self.refresh_tree();
+				}
+			}
+			Notification::OwnTalking { talking } => self.set_status(|s| s.talking = talking),
+			Notification::Poke { from_name, text, .. } => {
+				self.push_local("Poke", format!("[b]{from_name}[/b] poked you: {text}"));
+			}
+			Notification::CommandFailed { what, error, .. } => {
+				self.push_local("Teas", format!("[color=#d63939]{what} failed: {error}[/color]"));
+			}
+			Notification::Voice(v) => self.set_status(|s| {
+				s.input_muted = v.input_muted;
+				s.output_muted = v.output_muted;
+			}),
+			Notification::IdentityCreated { .. } => {}
+		}
+	}
+}
+
+fn write_bmp(path: &str, buf: &slint::SharedPixelBuffer<slint::Rgba8Pixel>) -> std::io::Result<()> {
+	let (w, h) = (buf.width(), buf.height());
+	let size = 54 + w * h * 4;
+	let mut out = Vec::with_capacity(size as usize);
+	out.extend_from_slice(b"BM");
+	out.extend_from_slice(&size.to_le_bytes());
+	out.extend_from_slice(&[0; 4]);
+	out.extend_from_slice(&54u32.to_le_bytes());
+	out.extend_from_slice(&40u32.to_le_bytes());
+	out.extend_from_slice(&(w as i32).to_le_bytes());
+	out.extend_from_slice(&(-(h as i32)).to_le_bytes());
+	out.extend_from_slice(&1u16.to_le_bytes());
+	out.extend_from_slice(&32u16.to_le_bytes());
+	out.extend_from_slice(&[0; 24]);
+	for px in buf.as_slice() {
+		out.extend_from_slice(&[px.b, px.g, px.r, px.a]);
+	}
+	std::fs::write(path, out)
+}
+
+fn now_ms() -> i64 {
+	std::time::SystemTime::now()
+		.duration_since(std::time::UNIX_EPOCH)
+		.map(|d| d.as_millis() as i64)
+		.unwrap_or(0)
+}
+
+/// Open http(s) links in the default browser.
+fn open_url(url: &str) {
+	if !(url.starts_with("https://") || url.starts_with("http://")) {
+		return;
+	}
+	#[cfg(target_os = "macos")]
+	let r = std::process::Command::new("open").arg(url).spawn();
+	#[cfg(target_os = "windows")]
+	let r = std::process::Command::new("explorer").arg(url).spawn();
+	#[cfg(target_os = "linux")]
+	let r = std::process::Command::new("xdg-open").arg(url).spawn();
+	#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+	if let Err(e) = r {
+		tracing::warn!(%e, "could not open link");
+	}
+}

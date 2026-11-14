@@ -1,0 +1,48 @@
+//! The `teas` binary.
+//!
+//! ```text
+//! teas                          demo data (phase 0 UI prototype)
+//! teas --connect HOST [--nickname NAME] [--channel PATH] [--audio]
+//! teas --compact                force the mobile layout
+//! ```
+
+use teas_client::ConnectParams;
+
+fn main() -> anyhow::Result<()> {
+	tracing_subscriber::fmt()
+		.with_env_filter(
+			tracing_subscriber::EnvFilter::try_from_default_env()
+				.unwrap_or_else(|_| "warn,teas=info".into()),
+		)
+		.init();
+
+	let mut opts =
+		teas_ui::RunOptions { demo_messages: 10_000, demo_tree_rows: 500, ..Default::default() };
+	let mut params = ConnectParams { nickname: "Teas user".into(), ..Default::default() };
+	let mut args = std::env::args().skip(1);
+	while let Some(arg) = args.next() {
+		let mut value =
+			|name: &str| args.next().ok_or_else(|| anyhow::anyhow!("{name} needs a value"));
+		match arg.as_str() {
+			"--connect" => params.address = value("--connect")?,
+			"--nickname" => params.nickname = value("--nickname")?,
+			"--channel" => params.default_channel = Some(value("--channel")?),
+			"--password" => params.server_password = Some(value("--password")?),
+			"--audio" => opts.audio = true,
+			"--compact" => opts.compact = true,
+			"--messages" => opts.demo_messages = value("--messages")?.parse()?,
+			"--tree-rows" => opts.demo_tree_rows = value("--tree-rows")?.parse()?,
+			"-h" | "--help" => {
+				println!(
+					"usage: teas [--connect HOST [--nickname NAME] [--channel PATH] [--password PW] [--audio]] [--compact]"
+				);
+				return Ok(());
+			}
+			other => anyhow::bail!("unknown argument {other}"),
+		}
+	}
+	if !params.address.is_empty() {
+		opts.connect = Some(params);
+	}
+	teas_ui::run(opts)
+}
