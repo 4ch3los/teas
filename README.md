@@ -52,6 +52,17 @@ iOS simulator bundle (needs an installed iOS simulator runtime to run):
 scripts/ios-sim-app.sh --run
 ```
 
+Local TeamSpeak 3 test server and the end-to-end check (Docker; the first start asks you to
+accept TeamSpeak's server licence):
+
+```bash
+scripts/test-server.sh start --accept-license
+```
+
+```bash
+scripts/e2e-audio.sh
+```
+
 Checks run by CI:
 
 ```bash

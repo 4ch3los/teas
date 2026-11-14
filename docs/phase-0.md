@@ -45,12 +45,26 @@ Screenshots were taken with the built-in snapshot aid:
 `TEAS_SNAPSHOT=out.bmp cargo run -p teas-ui --bin teas` (add `--compact` for the mobile
 layout).
 
+## Audio round trip against a real server (done 14 November 2026)
+
+Official TeamSpeak 3 server in Docker (`scripts/test-server.sh`; the licence was accepted by
+the project owner). `scripts/e2e-audio.sh` runs two headless `teas-cli` clients in the
+default channel:
+
+- chat: the message arrives at the other client, and the sender sees its own echo;
+- voice: the speaker sends a 440 Hz tone through the real capture chain (`CaptureProcessor`,
+  Opus) and `teas-client`'s voice routing; the listener decodes it through
+  `tsclientlib`'s jitter buffer and the `Mixer`, without speakers. Result: 401 packets sent,
+  8.0 s received, −13.5 dBFS (the tone's exact level), pitch measured at 440 Hz; talking
+  start/stop notifications on both sides.
+
+Not covered yet: a test with real microphone and speakers between two people (run
+`teas-cli connect 127.0.0.1 --nickname NAME` in two terminals, or the UI with `--audio`), and
+latency compared with the official client (phase 2). Connecting to `localhost` takes about
+5 s because it tries IPv6 `::1` first while the container listens on IPv4; use `127.0.0.1`.
+
 ## Still open before the phase 0 exit
 
-- **Audio round trip against a real server.** Needs a local TeamSpeak 3 server. The official
-  server image requires accepting TeamSpeak's server licence, which is a decision for the
-  project owner. Once one runs:
-  `cargo run -p teas-cli -- connect localhost --nickname a --channel Default` in two terminals.
 - **Run on an iOS simulator and a device.** Builds link; this machine has no iOS simulator
   runtime installed (`xcodebuild -downloadPlatform iOS`, several GB). Then
   `scripts/ios-sim-app.sh --run`. A device build needs signing and a bundle id (open

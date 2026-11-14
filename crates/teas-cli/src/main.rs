@@ -10,6 +10,8 @@
 //! teas-cli search "some words"
 //! ```
 
+mod headless;
+
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
@@ -64,6 +66,15 @@ enum Command {
 		vad: f32,
 		#[arg(long)]
 		continuous: bool,
+		/// Send a generated sine tone of this frequency instead of the microphone (no devices).
+		#[arg(long)]
+		tone: Option<f32>,
+		/// Decode received voice and report what arrived, without speakers (no devices).
+		#[arg(long)]
+		listen: bool,
+		/// Disconnect after this many seconds; stdin is then optional.
+		#[arg(long)]
+		duration: Option<u64>,
 		/// Log commands (-v), packets (-vv), UDP packets (-vvv).
 		#[arg(short, long, action = clap::ArgAction::Count)]
 		verbose: u8,
@@ -128,6 +139,9 @@ fn main() -> Result<()> {
 			no_mic,
 			vad,
 			continuous,
+			tone,
+			listen,
+			duration,
 			verbose,
 		} => {
 			let rt = tokio::runtime::Runtime::new()?;
@@ -144,6 +158,9 @@ fn main() -> Result<()> {
 				message,
 				audio: !no_audio,
 				mic: !no_mic,
+				tone,
+				listen,
+				duration: duration.map(std::time::Duration::from_secs),
 				mode: if continuous {
 					TransmitMode::Continuous
 				} else {
@@ -161,6 +178,9 @@ struct ConnectOpts {
 	audio: bool,
 	mic: bool,
 	mode: TransmitMode,
+	tone: Option<f32>,
+	listen: bool,
+	duration: Option<std::time::Duration>,
 }
 
 /// Where the CLI keeps the identity it created, so later runs reuse it.
@@ -175,7 +195,14 @@ async fn connect(paths: Paths, mut opts: ConnectOpts) -> Result<()> {
 	}
 
 	let mut config = ClientConfig { store: Some(db), ..Default::default() };
-	let _engine = if opts.audio {
+	let mut headless = None;
+	let _engine = if opts.tone.is_some() || opts.listen {
+		let (audio, rx) = headless::HeadlessAudio::start(opts.tone)?;
+		config.audio = Some(audio.clone());
+		config.audio_packets = opts.tone.is_some().then_some(rx);
+		headless = Some(audio.clone());
+		Some(audio as Arc<dyn VoiceIo>)
+	} else if opts.audio {
 		let (tx, rx) = tokio::sync::mpsc::channel(64);
 		let engine = AudioEngine::start(
 			EngineConfig {
@@ -209,29 +236,23 @@ async fn connect(paths: Paths, mut opts: ConnectOpts) -> Result<()> {
 	eprintln!("  /poke <client id> <text> /mute /unmute /away [msg] /back /quit");
 
 	let mut stdin = BufReader::new(tokio::io::stdin()).lines();
+	let mut stdin_open = true;
 	let mut greeted = false;
+	let mut names = std::collections::HashMap::new();
+	let deadline = opts.duration.map(|d| tokio::time::Instant::now() + d);
+	let mut quitting = false;
 	loop {
 		tokio::select! {
+			_ = async { tokio::time::sleep_until(deadline.unwrap()).await }, if deadline.is_some() && !quitting => {
+				quitting = true;
+				client.dispatch(Action::Disconnect { connection: id, message: None });
+			}
 			n = events.recv() => {
 				let Ok(n) = n else { continue };
 				match n {
 					Notification::Status { status, .. } => {
 						eprintln!("[status] {status:?}");
 						match status {
-							ConnectionStatus::Connected if !greeted => {
-								greeted = true;
-								if let Some(state) = client.state(id) {
-									eprintln!("[server] {}", state.name);
-									print_tree(&client, id);
-								}
-								if let Some(text) = opts.message.take() {
-									client.dispatch(Action::SendMessage {
-										connection: id,
-										target: MessageTarget::Channel,
-										text,
-									});
-								}
-							}
 							ConnectionStatus::Disconnected => break,
 							ConnectionStatus::Failed { .. } => {
 								eprintln!("Connection failed. /reconnect or /quit.");
@@ -251,10 +272,11 @@ async fn connect(paths: Paths, mut opts: ConnectOpts) -> Result<()> {
 						println!("[poke] {from_name}: {text}");
 					}
 					Notification::Talking { client: c, talking, .. } => {
-						let name = client
-							.state(id)
-							.and_then(|s| s.clients.get(&c).map(|c| c.name.clone()))
-							.unwrap_or_else(|| c.to_string());
+						// The talker may already have left when "stopped" arrives; remember names.
+						if let Some(name) = client.state(id).and_then(|s| s.clients.get(&c).map(|c| c.name.clone())) {
+							names.insert(c, name);
+						}
+						let name = names.get(&c).cloned().unwrap_or_else(|| format!("client {c}"));
 						eprintln!("[voice] {name} {}", if talking { "talking" } else { "stopped" });
 					}
 					Notification::OwnTalking { talking } => {
@@ -269,16 +291,51 @@ async fn connect(paths: Paths, mut opts: ConnectOpts) -> Result<()> {
 							eprintln!("[identity] could not save it: {e}");
 						}
 					}
+					// Greet once the channel list and our own client are known.
+					Notification::State { state, .. }
+						if !greeted && state.own_channel().is_some() && !state.channels.is_empty() =>
+					{
+						greeted = true;
+						eprintln!("[server] {}", state.name);
+						print_tree(&client, id);
+						if let Some(text) = opts.message.take() {
+							client.dispatch(Action::SendMessage {
+								connection: id,
+								target: MessageTarget::Channel,
+								text,
+							});
+						}
+					}
 					Notification::State { .. } | Notification::Voice(_) => {}
 				}
 			}
-			line = stdin.next_line() => {
+			line = stdin.next_line(), if stdin_open => {
 				let Some(line) = line? else {
-					client.dispatch(Action::Disconnect { connection: id, message: None });
+					stdin_open = false;
+					// Without --duration, closing stdin ends the session.
+					if deadline.is_none() {
+						client.dispatch(Action::Disconnect { connection: id, message: None });
+					}
 					continue;
 				};
 				handle_line(&client, id, line.trim());
 			}
+		}
+	}
+	if let Some(audio) = headless {
+		let s = audio.stats();
+		if opts.tone.is_some() {
+			eprintln!("[audio] sent {} voice packets", s.sent_packets);
+		}
+		if opts.listen {
+			eprintln!(
+				"[audio] received {} frames with audio ({:.1} s), average {:.1} dBFS, peak {:.1} dBFS, pitch about {:.0} Hz",
+				s.voiced_frames,
+				s.voiced_frames as f32 * 0.02,
+				s.average_db(),
+				s.peak_db,
+				s.estimated_hz()
+			);
 		}
 	}
 	Ok(())
