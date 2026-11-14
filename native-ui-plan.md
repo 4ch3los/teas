@@ -69,7 +69,7 @@ Not in phase 1, by plan: link previews (phase 4) and every UI screen for these f
 | Phones | All of the above in the compact layout, without tray and hotkeys; first-run setup and settings checked in the iOS simulator |
 | Voice, checked | 14 November 2026, against the test server with two CLI clients (one sending a 440 Hz tone, one listening). **Mac, real devices:** the app played the tone (talking ring on the sender) and its microphone reached the listener. **iOS simulator:** the same in both directions, after the iOS audio session above. Devices open on a background thread: on iOS the microphone prompt needs the main thread, and blocking it had frozen the app |
 | Fixed after the check | Our own row shows the talking ring (the server does not report it, the client does); on phones fields are no longer focused from code, since iOS only opens the keyboard for a tap; the phone status bar shortens its text so the buttons stay on screen |
-| Open for the exit | Daily use by a person on a Mac; a run on a real iOS device (signing, open decision 1). Both need people |
+| Open for the exit | Daily use by a person on a Mac; a run on a real iOS device. Bundle id chosen: `me.kaifink.teas` (open decision 1). `scripts/ios-device-app.sh --run` builds for the iPhone, gets a profile through a placeholder app with automatic signing (Personal Team works; installs last 7 days), signs and installs; it waits for an Apple Development certificate on this Mac. Both need people |
 | Moved to phase 4 | Context menus, command palette, poke dialog, whisper UI, with the rest of section 5 |
 
 ### Next steps
