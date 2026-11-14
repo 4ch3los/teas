@@ -23,9 +23,11 @@ teas-client = { path = "crates/teas-client" }
 teas-store = { path = "crates/teas-store" }
 
 # TeamSpeak protocol (MIT OR Apache-2.0, used under Apache-2.0).
-# Pinned to a git revision because the crates.io release is years behind master.
-tsclientlib = { git = "https://github.com/ReSpeak/tsclientlib", rev = "ee3bc6f45a7137db7793ba5593a321df400d53e5", default-features = false, features = ["audio", "default-tls"] }
-tsproto-packets = { git = "https://github.com/ReSpeak/tsclientlib", rev = "ee3bc6f45a7137db7793ba5593a321df400d53e5" }
+# Pinned to a git revision because the crates.io release is years behind master. The fork is
+# upstream ee3bc6f plus one commit that keeps the kick and ban reason message
+# (docs/upstream/tsclientlib-reason-message.patch); switch back once upstream has it.
+tsclientlib = { git = "https://github.com/4ch3los/tsclientlib", rev = "cd44dda6a662161b173385474433524e015258cc", default-features = false, features = ["audio", "default-tls"] }
+tsproto-packets = { git = "https://github.com/4ch3los/tsclientlib", rev = "cd44dda6a662161b173385474433524e015258cc" }
 
 anyhow = "1"
 audiopus = "0.3.0-rc.0"

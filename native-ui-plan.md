@@ -60,7 +60,7 @@ Not in phase 1, by plan: link previews (phase 4) and every UI screen for these f
 **Known issues:**
 
 - Advisory RUSTSEC-2026-0387 in `crypto-bigint` 0.5, which comes in through `tsclientlib` (`p256` 0.13) and needs an upstream update; documented exception in `deny.toml`.
-- The free-text message of a kick or ban does not reach the user: `tsclientlib`'s removal event carries the reason code and invoker, not the message. Needs an upstream change.
+- `tsclientlib` comes from a fork, [4ch3los/tsclientlib](https://github.com/4ch3los/tsclientlib) at `cd44dda`: upstream `ee3bc6f` plus one commit so kick and ban messages reach the user (`docs/upstream/tsclientlib-reason-message.patch`). No upstream pull request yet; switch back once upstream has the change.
 - Icons are placeholders.
 
 ## 1. Goal
@@ -413,7 +413,7 @@ What a clean machine needs:
 | iOS and macOS | Xcode, `rustup` Apple targets, an Apple developer account for device builds |
 | Testing | Docker for the local TeamSpeak 3 server (`scripts/test-server.sh`; the first start requires accepting TeamSpeak's server licence) |
 
-Pin the Rust toolchain in `rust-toolchain.toml` and the `tsclientlib` git revision in `Cargo.toml`. Done: Rust 1.100.0, `tsclientlib` rev `ee3bc6f`. `.cargo/config.toml` sets one deployment target for Rust and C code (iOS 17, macOS 12), otherwise iOS builds fail to link.
+Pin the Rust toolchain in `rust-toolchain.toml` and the `tsclientlib` git revision in `Cargo.toml`. Done: Rust 1.100.0, `tsclientlib` rev `ee3bc6f`, since 14 November a fork at `cd44dda` (`ee3bc6f` plus the kick message, see "Current state"). `.cargo/config.toml` sets one deployment target for Rust and C code (iOS 17, macOS 12), otherwise iOS builds fail to link.
 
 ## 10. Testing
 

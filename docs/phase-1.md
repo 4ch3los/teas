@@ -40,8 +40,8 @@ fixed (it comes from the handshake), so the server uid differs from the real one
 | Recording | Checks |
 |---|---|
 | `chat.tsrec` (Alice and Bob) | Status Connecting → Connected → Disconnected; channel tree order, sub-channel, password flag, topic, centred spacer; Bob joining, his away message, leaving; Bob dropping out of view when he moves to a channel Alice is not subscribed to and coming back when she follows; Alice's own away applied immediately; channel, private and own messages routed to the right chats with BBCode intact; unread counts and private chat title; poke; wrong channel password reported as `switch channel: ChannelInvalidPassword`; history stored per chat and found by full-text search |
-| `kicked.tsrec` (Carol) | Kick by serveradmin ends in `Failed` with "kicked from the server by serveradmin" |
-| `banned.tsrec` (Dave) | Ban ends in `Failed` with "banned from the server by serveradmin" |
+| `kicked.tsrec` (Carol) | Kick by serveradmin ends in `Failed` with "kicked from the server by serveradmin: Testing kicks" |
+| `banned.tsrec` (Dave) | Ban ends in `Failed` with "banned from the server by serveradmin: Testing bans" |
 | `shutdown.tsrec` (Erin) | Server shutdown → `Reconnecting` ("the server shut down") → `Connected` in a new session → `Disconnected` |
 | `admin.tsrec` (Hank) | Channel created, renamed with a new topic (same id), sub-channel created and deleted, server group added and removed, moved by the admin, channel deleted |
 
@@ -55,9 +55,14 @@ Tests look up clients and channels by name, so re-recording does not break them.
   shutdown recording only completes once the client has reconnected by itself.
 - **Fixed:** the status said "removed from the server" for kicks and bans alike; it now
   says which.
-- **Open, upstream:** the free-text message of a kick or ban ("Testing kicks", "Testing
-  bans" in the recordings) does not reach the user. `tsclientlib`'s removal event carries
-  the reason code and invoker but not `reasonmsg`; it needs a field in its `ExtraInfo`.
+- **Fixed through a fork (14 November):** the free-text message of a kick or ban
+  ("Testing kicks", "Testing bans" in the recordings) did not reach the user, because
+  `tsclientlib`'s removal event dropped `reasonmsg`. Teas now uses
+  [4ch3los/tsclientlib](https://github.com/4ch3los/tsclientlib) at `cd44dda` (branch
+  `reason-message`): upstream `ee3bc6f` plus one commit that adds `message` to `ExtraInfo`
+  ([docs/upstream/tsclientlib-reason-message.patch](upstream/tsclientlib-reason-message.patch)).
+  The status now reads "kicked from the server by serveradmin: Testing kicks"; checked on
+  the replays and live. No upstream pull request yet; switch back once upstream has it.
 - ServerQuery through Docker's port forwarding comes from the gateway address, not from the
   allow-listed `127.0.0.1`, so the server bans it for flooding after a handful of logins
   (about ten minutes). The recording script runs ServerQuery inside the container instead

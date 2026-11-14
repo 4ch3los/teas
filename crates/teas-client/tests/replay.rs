@@ -274,7 +274,7 @@ async fn kicked_session_fails() {
 		[
 			ConnectionStatus::Connecting,
 			ConnectionStatus::Connected,
-			ConnectionStatus::Failed { reason: "kicked from the server by serveradmin".into() },
+			ConnectionStatus::Failed { reason: "kicked from the server by serveradmin: Testing kicks".into() },
 		]
 	);
 	let s = r.client.state(r.id).unwrap();
@@ -286,7 +286,7 @@ async fn banned_session_fails() {
 	let r = replay(BANNED);
 	assert_eq!(
 		r.statuses().last(),
-		Some(&ConnectionStatus::Failed { reason: "banned from the server by serveradmin".into() })
+		Some(&ConnectionStatus::Failed { reason: "banned from the server by serveradmin: Testing bans".into() })
 	);
 }
 

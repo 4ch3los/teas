@@ -9,7 +9,7 @@ section 8.
 |---|---|
 | Workspace, licence files, `cargo deny` | Done. Apache-2.0, `NOTICE`, DCO in `CONTRIBUTING.md`, allow-list in `deny.toml` (`cargo deny check` passes) |
 | CI | `.github/workflows/ci.yml`: macOS fmt/clippy/test/build, `cargo deny`, iOS device + simulator builds, compile-only Windows, Linux and Android (headless crates). First run on GitHub: macOS and `cargo deny` pass; iOS, Linux, Windows and Android failed on an unused import (iOS), a macOS-only tray call (Linux, Windows) and an empty NDK path (Android). Fixed in `f9bdc84`; since then all seven jobs pass ([run on `5068407`](https://github.com/4ch3los/teas/actions/runs/43615831659), 14 November) |
-| Toolchain pins | `rust-toolchain.toml` (1.100.0), `tsclientlib` pinned to git rev `ee3bc6f` |
+| Toolchain pins | `rust-toolchain.toml` (1.100.0), `tsclientlib` pinned to git rev `ee3bc6f` (since 14 November the fork 4ch3los/tsclientlib at `cd44dda`, see `docs/phase-1.md`) |
 | Protocol prototype | `teas-cli connect`: connects, joins a channel, sends a message, plays received audio and sends the microphone, stdin chat with `/join`, `/pm`, `/poke`, `/mute`, `/away`. Built on `teas-client`, not on `tsclientlib` directly |
 | UI prototype | `teas` binary: 10 000 messages, 500-row channel tree, desktop three-pane and mobile single-pane layouts |
 | Opus, SQLite, cpal build for macOS and iOS | Yes: `aarch64-apple-ios` and `aarch64-apple-ios-sim` link the whole app |

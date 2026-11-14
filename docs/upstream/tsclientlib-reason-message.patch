@@ -1,0 +1,230 @@
+diff --git a/utils/ts-bookkeeping/build/MessagesToBook.tt b/utils/ts-bookkeeping/build/MessagesToBook.tt
+index 359c749..87dbc40 100644
+--- a/utils/ts-bookkeeping/build/MessagesToBook.tt
++++ b/utils/ts-bookkeeping/build/MessagesToBook.tt
+@@ -26,6 +26,7 @@ fn diff(_fmt: &mut std::fmt::Formatter, new: &str, event: &Event, p: &Property,
+ 							invoker: invoker.clone(),
+ 							extra: ExtraInfo {
+ 								reason,
++								message: message.clone(),
+ 							},
+ 						});
+ 					}
+@@ -38,6 +39,7 @@ fn diff(_fmt: &mut std::fmt::Formatter, new: &str, event: &Event, p: &Property,
+ 							invoker: invoker.clone(),
+ 							extra: ExtraInfo {
+ 								reason,
++								message: message.clone(),
+ 							},
+ 						});
+ 					}
+@@ -54,7 +56,7 @@ fn create_event(_fmt: &mut std::fmt::Formatter, event: &Event, change: &str, old
+ 					old: PropertyValue::<#= event.book_struct.name #>(old),
+ 	<# } #>
+ 					invoker: invoker.clone(),
+-					extra: ExtraInfo { reason },
++					extra: ExtraInfo { reason, message: message.clone() },
+ 				});
+ 	<#
+ 	Ok(())
+@@ -145,6 +147,12 @@ for (msg_name, group) in groups {
+ 				<# } else { #>
+ 				let reason: Option<Reason> = None;
+ 				<# } #>
++				#[allow(unused_variables)]
++				<# if event.msg.attributes.iter().any(|a| a == "reasonmsg?") { #>
++				let message = m.reason_message.clone();
++				<# } else { #>
++				let message: Option<String> = None;
++				<# } #>
+ <#
+ 	for event in group {
+ 		let book_name = &event.book_struct.name;
+@@ -191,7 +199,7 @@ for (msg_name, group) in groups {
+ 					id: <#= event.get_property_id(to, from, "m") #>,
+ 					old: <#= get_property(to, "old") #>,
+ 					invoker: invoker.clone(),
+-					extra: ExtraInfo { reason },
++					extra: ExtraInfo { reason, message: message.clone() },
+ 				});
+ 									<# } else if from_opt {
+ 										let mut prefix = "";
+@@ -216,7 +224,7 @@ for (msg_name, group) in groups {
+ 						id: <#= event.get_property_id(to, from, "m") #>,
+ 						old: <#= get_property(to, "old") #>,
+ 						invoker: invoker.clone(),
+-						extra: ExtraInfo { reason },
++						extra: ExtraInfo { reason, message: message.clone() },
+ 					});
+ 				<# } #>
+ 				}
+@@ -228,7 +236,7 @@ for (msg_name, group) in groups {
+ 					id: <#= event.get_property_id(to, from, "m") #>,
+ 					old: <#= get_property(to, "old") #>,
+ 					invoker: invoker.clone(),
+-					extra: ExtraInfo { reason },
++					extra: ExtraInfo { reason, message: message.clone() },
+ 				});
+ 								<# }
+ 								}
+@@ -242,7 +250,7 @@ for (msg_name, group) in groups {
+ 				events.push(Event::PropertyAdded {
+ 					id: <#= event.get_property_id(to, from, "m") #>,
+ 					invoker: invoker.clone(),
+-					extra: ExtraInfo { reason },
++					extra: ExtraInfo { reason, message: message.clone() },
+ 				});
+ 								<# }
+ 								RuleOp::Remove => {
+@@ -258,7 +266,7 @@ for (msg_name, group) in groups {
+ 						id: <#= event.get_property_id(to, from, "m") #>,
+ 						old: <#= get_property(to, "old") #>,
+ 						invoker: invoker.clone(),
+-						extra: ExtraInfo { reason },
++						extra: ExtraInfo { reason, message: message.clone() },
+ 					});
+ 				}
+ 								<# }
+diff --git a/utils/ts-bookkeeping/src/data.rs b/utils/ts-bookkeeping/src/data.rs
+index 3a5f3c2..74e658b 100644
+--- a/utils/ts-bookkeeping/src/data.rs
++++ b/utils/ts-bookkeeping/src/data.rs
+@@ -158,7 +158,7 @@ impl Connection {
+ 						id: PropertyId::ClientName(client.id),
+ 						old: PropertyValue::String(old),
+ 						invoker: None,
+-						extra: ExtraInfo { reason: None },
++						extra: ExtraInfo { reason: None, message: None },
+ 					});
+ 				}
+ 			}
+@@ -356,7 +356,7 @@ impl Connection {
+ 				id: PropertyId::ChannelMaxClients(channel_id),
+ 				old: PropertyValue::OptionMaxClients(channel.max_clients.take()),
+ 				invoker: msg.get_invoker(),
+-				extra: ExtraInfo { reason: Some(msg.reason) },
++				extra: ExtraInfo { reason: Some(msg.reason), message: None },
+ 			});
+ 			channel.max_clients = Some(ch);
+ 		}
+@@ -376,7 +376,7 @@ impl Connection {
+ 				id: PropertyId::ChannelMaxFamilyClients(channel_id),
+ 				old: PropertyValue::OptionMaxClients(channel.max_family_clients.take()),
+ 				invoker: msg.get_invoker(),
+-				extra: ExtraInfo { reason: Some(msg.reason) },
++				extra: ExtraInfo { reason: Some(msg.reason), message: None },
+ 			});
+ 			channel.max_family_clients = Some(ch_fam);
+ 		}
+@@ -429,7 +429,7 @@ impl Connection {
+ 			id: PropertyId::ChannelChannelType(channel_id),
+ 			old: PropertyValue::ChannelType(channel.channel_type),
+ 			invoker: msg.get_invoker(),
+-			extra: ExtraInfo { reason: Some(msg.reason) },
++			extra: ExtraInfo { reason: Some(msg.reason), message: None },
+ 		});
+ 		channel.channel_type = typ;
+ 		Ok(())
+@@ -485,7 +485,7 @@ impl Connection {
+ 					id: PropertyId::ClientAwayMessage(client_id),
+ 					old: PropertyValue::OptionString(client.away_message.take()),
+ 					invoker: msg.get_invoker(),
+-					extra: ExtraInfo { reason: None },
++					extra: ExtraInfo { reason: None, message: None },
+ 				});
+ 				client.away_message = away;
+ 			}
+@@ -496,7 +496,7 @@ impl Connection {
+ 						id: PropertyId::ClientAwayMessage(client_id),
+ 						old: PropertyValue::OptionString(client.away_message.take()),
+ 						invoker: msg.get_invoker(),
+-						extra: ExtraInfo { reason: None },
++						extra: ExtraInfo { reason: None, message: None },
+ 					});
+ 					client.away_message = Some(away_message.clone());
+ 				}
+@@ -536,7 +536,7 @@ impl Connection {
+ 				id: PropertyId::ClientTalkPowerRequest(client_id),
+ 				old: PropertyValue::OptionTalkPowerRequest(client.talk_power_request.take()),
+ 				invoker: msg.get_invoker(),
+-				extra: ExtraInfo { reason: None },
++				extra: ExtraInfo { reason: None, message: None },
+ 			});
+ 			client.talk_power_request = talk_request;
+ 		}
+@@ -565,7 +565,7 @@ impl Connection {
+ 			id: PropertyId::ChannelSubscribed(channel_id),
+ 			old: PropertyValue::Bool(channel.subscribed),
+ 			invoker: None,
+-			extra: ExtraInfo { reason: None },
++			extra: ExtraInfo { reason: None, message: None },
+ 		});
+ 		channel.subscribed = true;
+ 		Ok(())
+@@ -580,7 +580,7 @@ impl Connection {
+ 			id: PropertyId::ChannelSubscribed(channel_id),
+ 			old: PropertyValue::Bool(channel.subscribed),
+ 			invoker: None,
+-			extra: ExtraInfo { reason: None },
++			extra: ExtraInfo { reason: None, message: None },
+ 		});
+ 		channel.subscribed = false;
+ 
+@@ -595,7 +595,7 @@ impl Connection {
+ 				id: PropertyId::Client(id),
+ 				old: PropertyValue::Client(self.clients.remove(&id).unwrap()),
+ 				invoker: None,
+-				extra: ExtraInfo { reason: None },
++				extra: ExtraInfo { reason: None, message: None },
+ 			});
+ 		}
+ 		Ok(())
+@@ -613,7 +613,7 @@ impl Connection {
+ 					id: PropertyId::ChannelOrder(c.id),
+ 					old: PropertyValue::ChannelId(c.order),
+ 					invoker: None,
+-					extra: ExtraInfo { reason: None },
++					extra: ExtraInfo { reason: None, message: None },
+ 				});
+ 				c.order = channel_order;
+ 				true
+@@ -638,7 +638,7 @@ impl Connection {
+ 					id: PropertyId::ChannelOrder(c.id),
+ 					old: PropertyValue::ChannelId(c.order),
+ 					invoker: None,
+-					extra: ExtraInfo { reason: None },
++					extra: ExtraInfo { reason: None, message: None },
+ 				});
+ 				c.order = channel_id;
+ 				true
+@@ -683,7 +683,7 @@ impl Connection {
+ 						id: PropertyId::ChannelOrder(channel.id),
+ 						old: PropertyValue::ChannelId(channel.order),
+ 						invoker: None,
+-						extra: ExtraInfo { reason: None },
++						extra: ExtraInfo { reason: None, message: None },
+ 					});
+ 					channel.order = order;
+ 				}
+@@ -708,7 +708,7 @@ impl Connection {
+ 				id: PropertyId::ChannelSubscribed(msg.target_channel_id),
+ 				old: PropertyValue::Bool(channel.subscribed),
+ 				invoker: None,
+-				extra: ExtraInfo { reason: None },
++				extra: ExtraInfo { reason: None, message: None },
+ 			});
+ 			channel.subscribed = true;
+ 		}
+diff --git a/utils/ts-bookkeeping/src/events.rs b/utils/ts-bookkeeping/src/events.rs
+index cc2b703..6e6ea43 100644
+--- a/utils/ts-bookkeeping/src/events.rs
++++ b/utils/ts-bookkeeping/src/events.rs
+@@ -16,6 +16,8 @@ pub struct ExtraInfo {
+ 	/// Set for e.g. new clients to distinguish if they joined or are made available because we
+ 	/// subscribed to a channel.
+ 	pub reason: Option<Reason>,
++	/// The free-text reason that came with the event, e.g. the message of a kick or ban.
++	pub message: Option<String>,
+ }
+ 
+ /// An event gets fired when something in the data structure of a connection

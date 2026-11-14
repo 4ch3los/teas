@@ -560,8 +560,11 @@ pub(crate) fn apply_book_events(
 				extra,
 				..
 			} if *c == book.own_client => {
-				removed =
-					Some(Removal::new(invoker.as_ref().map(|i| i.name.as_str()), extra.reason));
+				removed = Some(Removal::new(
+					invoker.as_ref().map(|i| i.name.as_str()),
+					extra.reason,
+					extra.message.as_deref(),
+				));
 			}
 			_ => {}
 		}
@@ -579,9 +582,12 @@ pub(crate) struct Removal {
 }
 
 impl Removal {
-	/// `by` is the invoker's name. The server's free-text message is not part of
-	/// `tsclientlib`'s event, only the reason code.
-	pub fn new(by: Option<&str>, reason: Option<tsclientlib::Reason>) -> Self {
+	/// `by` is the invoker's name, `message` the free-text reason given with a kick or ban.
+	pub fn new(
+		by: Option<&str>,
+		reason: Option<tsclientlib::Reason>,
+		message: Option<&str>,
+	) -> Self {
 		use tsclientlib::Reason as R;
 		let by = |what: &str| match by {
 			Some(name) => format!("{what} by {name}"),
@@ -595,6 +601,10 @@ impl Removal {
 			}
 			Some(R::LostConnection) => ("the server lost the connection".to_owned(), false),
 			_ => (by("removed from the server"), true),
+		};
+		let reason = match message.map(str::trim).filter(|m| !m.is_empty()) {
+			Some(m) if fatal => format!("{reason}: {m}"),
+			_ => reason,
 		};
 		Self { reason, fatal }
 	}
@@ -717,7 +727,7 @@ mod tests {
 	fn removal_reasons() {
 		use tsclientlib::Reason as R;
 		let r = |by, reason| {
-			let r = Removal::new(by, reason);
+			let r = Removal::new(by, reason, None);
 			(r.reason, r.fatal)
 		};
 		assert_eq!(
@@ -734,6 +744,11 @@ mod tests {
 			("the server shut down".into(), false)
 		);
 		assert_eq!(r(None, None), ("removed from the server".into(), true));
+		let with = |reason, message| Removal::new(Some("op"), Some(reason), message).reason;
+		assert_eq!(with(R::KickServer, Some("spam")), "kicked from the server by op: spam");
+		assert_eq!(with(R::KickServer, Some("  ")), "kicked from the server by op");
+		// The server's own shutdown text adds nothing to the reconnect state.
+		assert_eq!(with(R::Serverstop, Some("Server shutdown")), "the server shut down");
 	}
 
 	#[test]
