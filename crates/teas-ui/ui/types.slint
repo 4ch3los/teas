@@ -141,3 +141,26 @@ export struct ChatTab {
     // Private chat whose partner has left: messages cannot be sent.
     offline: bool,
 }
+
+// Everything the settings and first-run views edit. Rust loads it from the settings file
+// and saves it back on every change. Percentages are 0..200.
+export struct SettingsData {
+    nickname: string,
+    // 0 follow the system, 1 light, 2 dark.
+    theme: int,
+    input-device: string,
+    output-device: string,
+    // 0 voice activation, 1 push to talk, 2 always on.
+    activation: int,
+    vad-threshold: float,
+    noise-suppression: bool,
+    input-gain: float,
+    master-volume: float,
+    ptt-key: string,
+    mute-key: string,
+    speakers-key: string,
+    notify-pokes: bool,
+    notify-private: bool,
+    notify-mentions: bool,
+    store-history: bool,
+}

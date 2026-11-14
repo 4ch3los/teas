@@ -1,0 +1,696 @@
+import { ComboBox, Slider, Switch, ScrollView } from "std-widgets.slint";
+import { SettingsData } from "types.slint";
+import { Theme, Icons } from "theme.slint";
+import { Field, PushButton, Icon } from "widgets.slint";
+
+// Live microphone level with the voice activation threshold, -70 dB (left) to 0 dB.
+export component LevelMeter inherits Rectangle {
+    in property <float> level-db: -100;
+    in property <float> threshold-db: -45;
+    in property <bool> show-threshold: true;
+    in property <bool> transmitting;
+    property <float> lo: -70;
+    function pos(db: float) -> float { return clamp((db - root.lo) / (0 - root.lo), 0, 1); }
+
+    height: 28px;
+    accessible-role: progress-indicator;
+    accessible-label: "Microphone level";
+    accessible-value: Math.round(root.level-db) + " dB";
+    Rectangle {
+        y: 8px;
+        height: 12px;
+        border-radius: 6px;
+        background: Theme.border;
+        clip: true;
+        Rectangle {
+            x: 0;
+            width: parent.width * root.pos(root.level-db);
+            background: root.transmitting ? Theme.talking : Theme.dim-text;
+            animate width { duration: 60ms; }
+        }
+    }
+    if root.show-threshold: Rectangle {
+        x: parent.width * root.pos(root.threshold-db) - 1px;
+        width: 2px;
+        background: Theme.text;
+    }
+}
+
+// A keyboard shortcut. Click, then press the keys; Backspace clears, Escape cancels.
+export component KeyField inherits Rectangle {
+    in property <string> keys;
+    in property <bool> touch;
+    // Turns a key press into text like "Alt+Space"; empty if the key cannot be used.
+    pure callback describe(string, bool, bool, bool, bool) -> string;
+    callback changed(string);
+    property <bool> recording: fs.has-focus;
+
+    height: root.touch ? Theme.touch : 32px;
+    min-width: 160px;
+    border-radius: 8px;
+    background: Theme.raised;
+    border-width: recording ? 1.5px : 1px;
+    border-color: recording ? Theme.accent : Theme.border-strong;
+    accessible-role: button;
+    accessible-label: root.keys == "" ? "Not set" : root.keys;
+    accessible-description: "Click, then press the shortcut. Backspace clears it.";
+    accessible-action-default => { fs.focus(); }
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) { self.clear-focus(); return accept; }
+            if (e.text == Key.Backspace || e.text == Key.Delete) {
+                root.changed("");
+                self.clear-focus();
+                return accept;
+            }
+            let k = root.describe(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift, e.modifiers.meta);
+            if (k != "") {
+                root.changed(k);
+                self.clear-focus();
+            }
+            return accept;
+        }
+    }
+    TouchArea { clicked => { fs.focus(); } }
+    Text {
+        text: root.recording ? "Press the keys…" : root.keys == "" ? "Not set" : root.keys;
+        color: root.recording ? Theme.accent : root.keys == "" ? Theme.dim-text : Theme.text;
+        font-weight: root.keys == "" || root.recording ? 400 : 600;
+    }
+}
+
+// One labelled row in a settings group.
+component Row inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> hint;
+    in property <bool> last;
+    padding-left: 16px;
+    padding-right: 16px;
+    padding-top: 11px;
+    padding-bottom: 11px;
+    spacing: 16px;
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        spacing: 2px;
+        Text { text: root.label; font-weight: 500; wrap: word-wrap; }
+        if root.hint != "": Text { text: root.hint; font-size: 12px; color: Theme.muted-text; wrap: word-wrap; }
+    }
+    @children
+}
+
+component Group inherits VerticalLayout {
+    in property <string> title;
+    spacing: 8px;
+    if root.title != "": Text {
+        text: root.title;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.6px;
+        color: Theme.muted-text;
+    }
+    Rectangle {
+        border-radius: 12px;
+        background: Theme.raised;
+        border-width: 1px;
+        border-color: Theme.border;
+        VerticalLayout { @children }
+    }
+}
+
+component Line inherits Rectangle {
+    height: 1px;
+    background: Theme.border;
+}
+
+// The parts of the audio settings that first-run setup shows too.
+export component MicTest inherits VerticalLayout {
+    in-out property <SettingsData> data;
+    in property <[string]> input-devices;
+    in property <float> level-db;
+    in property <bool> transmitting;
+    in property <string> error;
+    in property <bool> touch;
+    callback changed();
+
+    spacing: 12px;
+    Text { text: "Microphone"; font-weight: 600; }
+    ComboBox {
+        model: root.input-devices;
+        current-value: root.data.input-device;
+        selected(v) => {
+            root.data.input-device = v;
+            root.changed();
+        }
+    }
+    if root.error != "": Rectangle {
+        border-radius: 8px;
+        background: Theme.danger-soft;
+        HorizontalLayout {
+            padding: 10px;
+            Text { text: root.error; color: Theme.danger; wrap: word-wrap; }
+        }
+    }
+    Rectangle {
+        border-radius: 12px;
+        background: Theme.sidebar;
+        border-width: 1px;
+        border-color: Theme.border;
+        VerticalLayout {
+            padding: 16px;
+            spacing: 6px;
+            HorizontalLayout {
+                Text {
+                    text: root.error != "" ? "No microphone" : root.transmitting ? "Sending your voice" : root.level-db > -60 ? "Hearing you" : "Say something";
+                    font-weight: 600;
+                    color: root.transmitting ? Theme.talking-text : Theme.muted-text;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: Math.round(root.level-db) + " dB";
+                    color: Theme.muted-text;
+                    font-size: 12px;
+                }
+            }
+            LevelMeter {
+                level-db: root.level-db;
+                threshold-db: root.data.vad-threshold;
+                show-threshold: root.data.activation == 0;
+                transmitting: root.transmitting;
+            }
+            if root.data.activation == 0: HorizontalLayout {
+                spacing: 10px;
+                Text { text: "Threshold"; color: Theme.muted-text; vertical-alignment: center; }
+                Slider {
+                    horizontal-stretch: 1;
+                    minimum: -70;
+                    maximum: 0;
+                    value: root.data.vad-threshold;
+                    accessible-label: "Voice activation threshold";
+                    changed(v) => {
+                        root.data.vad-threshold = Math.round(v);
+                        root.changed();
+                    }
+                }
+                Text { text: Math.round(root.data.vad-threshold) + " dB"; color: Theme.muted-text; vertical-alignment: center; min-width: 48px; horizontal-alignment: right; }
+            }
+        }
+    }
+    Text { text: "How you talk"; font-weight: 600; }
+    HorizontalLayout {
+        spacing: 6px;
+        for label[i] in ["Voice activation", "Push to talk", "Always on"]: PushButton {
+            horizontal-stretch: 1;
+            text: label;
+            primary: root.data.activation == i;
+            touch: root.touch;
+            clicked => {
+                root.data.activation = i;
+                root.changed();
+            }
+        }
+    }
+    Text {
+        text: root.data.activation == 0 ? "Your voice is sent while it is louder than the threshold marker."
+            : root.data.activation == 1 ? "Your voice is sent while you hold the push-to-talk key (set it under Hotkeys) or the Hold to talk button."
+            : "Your voice is always sent while the microphone is not muted.";
+        color: Theme.muted-text;
+        font-size: 12px;
+        wrap: word-wrap;
+    }
+}
+
+// Settings: general, audio, hotkeys, notifications. Changes apply and save right away.
+export component SettingsView inherits Rectangle {
+    in-out property <SettingsData> data;
+    in property <[string]> input-devices;
+    in property <[string]> output-devices;
+    in property <float> level-db;
+    in property <bool> transmitting;
+    in property <string> audio-error;
+    // Global shortcuts exist only on desktop.
+    in property <bool> hotkeys-available: true;
+    in property <bool> touch;
+    in-out property <int> page: 1;
+    pure callback describe-key(string, bool, bool, bool, bool) -> string;
+    callback changed();
+    callback close();
+
+    background: Theme.pane;
+    accessible-role: groupbox;
+    accessible-label: "Settings";
+
+    property <[string]> pages: ["General", "Audio", "Hotkeys", "Notifications"];
+
+    HorizontalLayout {
+        // Sections: a sidebar on desktop.
+        if !root.touch: Rectangle {
+            width: 210px;
+            background: Theme.sidebar;
+            VerticalLayout {
+                padding: 12px;
+                padding-top: 18px;
+                spacing: 2px;
+                Text {
+                    text: "Settings";
+                    font-size: 18px;
+                    font-weight: 700;
+                    height: 36px;
+                    vertical-alignment: top;
+                }
+                for p[i] in root.pages: Rectangle {
+                    height: 34px;
+                    border-radius: 8px;
+                    background: root.page == i ? Theme.selection : nav-ta.has-hover ? Theme.hover : transparent;
+                    accessible-role: tab;
+                    accessible-label: p;
+                    accessible-item-selected: root.page == i;
+                    accessible-action-default => { root.page = i; }
+                    nav-ta := TouchArea { clicked => { root.page = i; } }
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        Text {
+                            text: p;
+                            font-weight: root.page == i ? 600 : 500;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                Rectangle { vertical-stretch: 1; }
+                PushButton {
+                    text: "Done";
+                    primary: true;
+                    clicked => { root.close(); }
+                }
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            // Sections as chips on phones, with a Done button.
+            if root.touch: HorizontalLayout {
+                padding: 12px;
+                spacing: 6px;
+                for p[i] in root.pages: Rectangle {
+                    height: 36px;
+                    border-radius: 18px;
+                    background: root.page == i ? Theme.text : Theme.raised;
+                    accessible-role: tab;
+                    accessible-label: p;
+                    accessible-item-selected: root.page == i;
+                    accessible-action-default => { root.page = i; }
+                    TouchArea { clicked => { root.page = i; } }
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        Text {
+                            text: p == "Notifications" ? "Alerts" : p;
+                            color: root.page == i ? Theme.pane : Theme.text;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                PushButton {
+                    touch: true;
+                    text: "Done";
+                    primary: true;
+                    clicked => { root.close(); }
+                }
+            }
+
+            sv := ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+                content-height: body.preferred-height;
+                body := VerticalLayout {
+                    width: sv.visible-width;
+                    padding: root.touch ? 16px : 28px;
+                    padding-top: root.touch ? 8px : 24px;
+                    spacing: 22px;
+
+                    if !root.touch: Text {
+                        text: root.pages[root.page];
+                        font-size: 22px;
+                        font-weight: 700;
+                    }
+
+                    // ---- General ------------------------------------------------------
+                    if root.page == 0: Group {
+                        title: "YOU";
+                        Row {
+                            label: "Nickname";
+                            hint: "Used when a bookmark does not set one.";
+                            Field {
+                                width: root.touch ? 160px : 240px;
+                                text: root.data.nickname;
+                                placeholder: "Teas user";
+                                touch: root.touch;
+                                edited => {
+                                    root.data.nickname = self.text;
+                                    root.changed();
+                                }
+                            }
+                        }
+                    }
+                    if root.page == 0: Group {
+                        title: "APPEARANCE";
+                        Row {
+                            label: "Theme";
+                            HorizontalLayout {
+                                spacing: 6px;
+                                for t[i] in ["System", "Light", "Dark"]: PushButton {
+                                    text: t;
+                                    primary: root.data.theme == i;
+                                    touch: root.touch;
+                                    clicked => {
+                                        root.data.theme = i;
+                                        root.changed();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if root.page == 0: Group {
+                        title: "PRIVACY";
+                        Row {
+                            label: "Keep message history";
+                            hint: "Stored on this device only. Applies from the next start.";
+                            Switch {
+                                checked: root.data.store-history;
+                                toggled => {
+                                    root.data.store-history = self.checked;
+                                    root.changed();
+                                }
+                            }
+                        }
+                    }
+
+                    // ---- Audio --------------------------------------------------------
+                    if root.page == 1: MicTest {
+                        data <=> root.data;
+                        input-devices: root.input-devices;
+                        level-db: root.level-db;
+                        transmitting: root.transmitting;
+                        error: root.audio-error;
+                        touch: root.touch;
+                        changed => { root.changed(); }
+                    }
+                    if root.page == 1: Group {
+                        title: "PROCESSING";
+                        Row {
+                            label: "Noise suppression";
+                            hint: "Removes steady background noise like fans and keyboards.";
+                            Switch {
+                                checked: root.data.noise-suppression;
+                                toggled => {
+                                    root.data.noise-suppression = self.checked;
+                                    root.changed();
+                                }
+                            }
+                        }
+                        Line { }
+                        Row {
+                            label: "Microphone volume";
+                            Slider {
+                                width: root.touch ? 140px : 220px;
+                                minimum: 0;
+                                maximum: 200;
+                                value: root.data.input-gain;
+                                accessible-label: "Microphone volume";
+                                changed(v) => {
+                                    root.data.input-gain = Math.round(v);
+                                    root.changed();
+                                }
+                            }
+                            Text { text: Math.round(root.data.input-gain) + " %"; color: Theme.muted-text; vertical-alignment: center; min-width: 44px; }
+                        }
+                    }
+                    if root.page == 1: Group {
+                        title: "OUTPUT";
+                        Row {
+                            label: "Speakers";
+                            ComboBox {
+                                width: root.touch ? 170px : 260px;
+                                model: root.output-devices;
+                                current-value: root.data.output-device;
+                                selected(v) => {
+                                    root.data.output-device = v;
+                                    root.changed();
+                                }
+                            }
+                        }
+                        Line { }
+                        Row {
+                            label: "Voice volume";
+                            Slider {
+                                width: root.touch ? 140px : 220px;
+                                minimum: 0;
+                                maximum: 200;
+                                value: root.data.master-volume;
+                                accessible-label: "Voice volume";
+                                changed(v) => {
+                                    root.data.master-volume = Math.round(v);
+                                    root.changed();
+                                }
+                            }
+                            Text { text: Math.round(root.data.master-volume) + " %"; color: Theme.muted-text; vertical-alignment: center; min-width: 44px; }
+                        }
+                    }
+
+                    // ---- Hotkeys ------------------------------------------------------
+                    if root.page == 2 && !root.hotkeys-available: Text {
+                        text: "Global shortcuts are not available on this device. Use the Hold to talk button.";
+                        color: Theme.muted-text;
+                        wrap: word-wrap;
+                    }
+                    if root.page == 2 && root.hotkeys-available: Group {
+                        title: "WORK IN EVERY APP";
+                        Row {
+                            label: "Push to talk";
+                            hint: "Hold to send your voice when How you talk is Push to talk.";
+                            KeyField {
+                                keys: root.data.ptt-key;
+                                describe(t, c, a, s, m) => { return root.describe-key(t, c, a, s, m); }
+                                changed(k) => {
+                                    root.data.ptt-key = k;
+                                    root.changed();
+                                }
+                            }
+                        }
+                        Line { }
+                        Row {
+                            label: "Mute microphone";
+                            KeyField {
+                                keys: root.data.mute-key;
+                                describe(t, c, a, s, m) => { return root.describe-key(t, c, a, s, m); }
+                                changed(k) => {
+                                    root.data.mute-key = k;
+                                    root.changed();
+                                }
+                            }
+                        }
+                        Line { }
+                        Row {
+                            label: "Mute speakers";
+                            KeyField {
+                                keys: root.data.speakers-key;
+                                describe(t, c, a, s, m) => { return root.describe-key(t, c, a, s, m); }
+                                changed(k) => {
+                                    root.data.speakers-key = k;
+                                    root.changed();
+                                }
+                            }
+                        }
+                    }
+                    if root.page == 2 && root.hotkeys-available: Text {
+                        text: "Inside Teas: ⌘⇧M mutes the microphone, ⌘⇧D the speakers, ⌘⇧A sets away, ⌘T opens a new connection and ⌘W closes it.";
+                        color: Theme.muted-text;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+
+                    // ---- Notifications ------------------------------------------------
+                    if root.page == 3: Group {
+                        title: "SHOW A NOTIFICATION FOR";
+                        Row {
+                            label: "Pokes";
+                            Switch {
+                                checked: root.data.notify-pokes;
+                                toggled => {
+                                    root.data.notify-pokes = self.checked;
+                                    root.changed();
+                                }
+                            }
+                        }
+                        Line { }
+                        Row {
+                            label: "Private messages";
+                            hint: "Unless the chat is open in front of you.";
+                            Switch {
+                                checked: root.data.notify-private;
+                                toggled => {
+                                    root.data.notify-private = self.checked;
+                                    root.changed();
+                                }
+                            }
+                        }
+                        Line { }
+                        Row {
+                            label: "Mentions";
+                            hint: "Channel and server messages that contain your nickname.";
+                            Switch {
+                                checked: root.data.notify-mentions;
+                                toggled => {
+                                    root.data.notify-mentions = self.checked;
+                                    root.changed();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// First-run setup: nickname, microphone and how to talk, in under a minute.
+export component FirstRun inherits Rectangle {
+    in-out property <SettingsData> data;
+    in property <[string]> input-devices;
+    in property <float> level-db;
+    in property <bool> transmitting;
+    in property <string> audio-error;
+    in property <bool> touch;
+    in-out property <int> step: 0;
+    callback changed();
+    callback finish();
+
+    property <[string]> titles: ["Your name", "Microphone", "Ready"];
+
+    background: Theme.pane;
+    accessible-role: groupbox;
+    accessible-label: "Welcome to Teas";
+
+    VerticalLayout {
+        padding: root.touch ? 20px : 40px;
+        spacing: 22px;
+        // Progress
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            for t[i] in root.titles: HorizontalLayout {
+                spacing: 8px;
+                Rectangle {
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 12px;
+                    background: i < root.step ? Theme.talking-soft : i == root.step ? Theme.accent-fill : transparent;
+                    border-width: i > root.step ? 1.5px : 0px;
+                    border-color: Theme.border-strong;
+                    Text {
+                        text: i < root.step ? "✓" : i + 1;
+                        color: i < root.step ? Theme.talking-text : i == root.step ? white : Theme.muted-text;
+                        font-size: 12px;
+                        font-weight: 700;
+                    }
+                }
+                if !root.touch || i == root.step: Text {
+                    text: t;
+                    color: i == root.step ? Theme.text : Theme.muted-text;
+                    font-weight: i == root.step ? 600 : 500;
+                    vertical-alignment: center;
+                }
+                if i < root.titles.length - 1: Rectangle {
+                    width: root.touch ? 12px : 28px;
+                    Rectangle { height: 1px; background: Theme.border-strong; }
+                }
+            }
+        }
+
+        if root.step == 0: VerticalLayout {
+            spacing: 14px;
+            vertical-stretch: 1;
+            Text { text: "Welcome to Teas"; font-size: 26px; font-weight: 700; }
+            Text {
+                text: "Voice and text chat for TeamSpeak 3 servers. Three quick steps, then you can connect.";
+                color: Theme.muted-text;
+                wrap: word-wrap;
+            }
+            Field {
+                label: "What should people call you?";
+                placeholder: "Nickname";
+                touch: root.touch;
+                text: root.data.nickname;
+                init => { self.focus(); }
+                edited => {
+                    root.data.nickname = self.text;
+                    root.changed();
+                }
+                accepted => { if (root.data.nickname != "") { root.step = 1; } }
+            }
+            Rectangle { vertical-stretch: 1; }
+        }
+        if root.step == 1: VerticalLayout {
+            spacing: 14px;
+            vertical-stretch: 1;
+            Text { text: "Test your microphone"; font-size: 26px; font-weight: 700; }
+            Text {
+                text: "Say a few words at your normal volume. The first time, your system may ask whether Teas may use the microphone.";
+                color: Theme.muted-text;
+                wrap: word-wrap;
+            }
+            MicTest {
+                data <=> root.data;
+                input-devices: root.input-devices;
+                level-db: root.level-db;
+                transmitting: root.transmitting;
+                error: root.audio-error;
+                touch: root.touch;
+                changed => { root.changed(); }
+            }
+            Rectangle { vertical-stretch: 1; }
+        }
+        if root.step == 2: VerticalLayout {
+            spacing: 14px;
+            vertical-stretch: 1;
+            Text { text: "You are set"; font-size: 26px; font-weight: 700; }
+            Text {
+                text: "Connect to a server by its address, or add it as a bookmark for next time. You can change everything later in Settings (⌘,).";
+                color: Theme.muted-text;
+                wrap: word-wrap;
+            }
+            Rectangle { vertical-stretch: 1; }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "Step " + (root.step + 1) + " of " + root.titles.length;
+                color: Theme.dim-text;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            if root.step > 0: PushButton {
+                text: "Back";
+                touch: root.touch;
+                clicked => { root.step -= 1; }
+            }
+            PushButton {
+                text: root.step == root.titles.length - 1 ? "Start" : "Continue";
+                primary: true;
+                touch: root.touch;
+                enabled: root.step != 0 || root.data.nickname != "";
+                clicked => {
+                    if (root.step == root.titles.length - 1) {
+                        root.finish();
+                    } else {
+                        root.step += 1;
+                    }
+                }
+            }
+        }
+    }
+}

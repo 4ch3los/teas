@@ -224,6 +224,19 @@ fn open_markup(tag: &str, arg: Option<&str>) -> Option<(String, String)> {
 }
 
 /// Convert a TeamSpeak message into segments.
+/// BBCode as plain text, for notifications and screen readers.
+pub fn plain(input: &str) -> String {
+	parse(input)
+		.into_iter()
+		.map(|p| match p {
+			Part::Text(md) => plain_from_markdown(&md),
+			Part::Code { code, .. } => code,
+			Part::Image { url } => url,
+		})
+		.collect::<Vec<_>>()
+		.join("\n")
+}
+
 pub fn parse(input: &str) -> Vec<Part> {
 	let tokens = tokenize(input);
 	let mut c =

@@ -141,6 +141,8 @@ export component Field inherits VerticalLayout {
     callback edited();
     forward-focus: input;
 
+    // A field never grows taller than its label and box.
+    vertical-stretch: 0;
     spacing: 6px;
     if root.label != "": Text {
         text: root.label;

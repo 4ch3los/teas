@@ -3,38 +3,62 @@
 //! `tray-icon` needs the platform event loop that Slint already runs on the main thread, so
 //! the icon is created from a Slint timer after start-up and its menu events are polled.
 
+use std::cell::RefCell;
+
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayCommand {
 	ToggleMute,
+	ToggleSpeakers,
 	SetAway(bool),
 	Show,
+	Settings,
 	Quit,
+}
+
+/// What the menu shows; only changes are pushed to the native menu.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TrayState {
+	/// For example "Lagerfeuer › Lobby" or "Not connected".
+	pub status: String,
+	pub mic_muted: bool,
+	pub speakers_muted: bool,
+	pub away: bool,
 }
 
 pub struct Tray {
 	_icon: TrayIcon,
+	status: MenuItem,
 	mute: CheckMenuItem,
+	speakers: CheckMenuItem,
 	away: CheckMenuItem,
 	show_id: tray_icon::menu::MenuId,
+	settings_id: tray_icon::menu::MenuId,
 	quit_id: tray_icon::menu::MenuId,
+	shown: RefCell<TrayState>,
 }
 
 impl Tray {
 	pub fn install() -> anyhow::Result<Self> {
-		let show = MenuItem::new("Show Teas", true, None);
+		let status = MenuItem::new("Not connected", false, None);
+		let show = MenuItem::new("Open Teas", true, None);
 		let mute = CheckMenuItem::new("Mute microphone", true, false, None);
+		let speakers = CheckMenuItem::new("Mute speakers", true, false, None);
 		let away = CheckMenuItem::new("Away", true, false, None);
+		let settings = MenuItem::new("Settings…", true, None);
 		let quit = MenuItem::new("Quit Teas", true, None);
 		let menu = Menu::new();
 		menu.append_items(&[
-			&show,
+			&status,
 			&PredefinedMenuItem::separator(),
 			&mute,
+			&speakers,
 			&away,
 			&PredefinedMenuItem::separator(),
+			&show,
+			&settings,
 			&quit,
 		])?;
 
@@ -45,7 +69,17 @@ impl Tray {
 		#[cfg(not(target_os = "macos"))]
 		let builder = builder.with_icon(icon()?);
 		let icon = builder.build()?;
-		Ok(Self { _icon: icon, show_id: show.id().clone(), quit_id: quit.id().clone(), mute, away })
+		Ok(Self {
+			_icon: icon,
+			status,
+			mute,
+			speakers,
+			away,
+			show_id: show.id().clone(),
+			settings_id: settings.id().clone(),
+			quit_id: quit.id().clone(),
+			shown: RefCell::new(TrayState { status: "Not connected".into(), ..Default::default() }),
+		})
 	}
 
 	/// Drain pending menu clicks.
@@ -55,6 +89,10 @@ impl Tray {
 			let id = ev.id();
 			if id == self.mute.id() {
 				out.push(TrayCommand::ToggleMute);
+			} else if id == self.speakers.id() {
+				out.push(TrayCommand::ToggleSpeakers);
+			} else if id == &self.settings_id {
+				out.push(TrayCommand::Settings);
 			} else if id == self.away.id() {
 				out.push(TrayCommand::SetAway(self.away.is_checked()));
 			} else if id == &self.show_id {
@@ -66,8 +104,17 @@ impl Tray {
 		out
 	}
 
-	pub fn set_muted(&self, muted: bool) {
-		self.mute.set_checked(muted);
+	/// Bring the menu in line with the app.
+	pub fn sync(&self, state: TrayState) {
+		let mut shown = self.shown.borrow_mut();
+		if *shown == state {
+			return;
+		}
+		self.status.set_text(&state.status);
+		self.mute.set_checked(state.mic_muted);
+		self.speakers.set_checked(state.speakers_muted);
+		self.away.set_checked(state.away);
+		*shown = state;
 	}
 }
 

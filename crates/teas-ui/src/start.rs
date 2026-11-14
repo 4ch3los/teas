@@ -243,6 +243,23 @@ impl Store {
 	fn settings(&self) -> Option<Settings> {
 		Settings::load(self.settings_file.as_ref()?).ok()
 	}
+
+	/// The settings file, or defaults if there is none (or it cannot be read).
+	pub fn load_settings(&self) -> Settings {
+		let Some(path) = &self.settings_file else { return Settings::default() };
+		Settings::load(path).unwrap_or_else(|e| {
+			tracing::warn!(%e, "cannot read the settings, using defaults");
+			Settings::default()
+		})
+	}
+
+	pub fn save_settings(&self, settings: &Settings) {
+		if let Some(path) = &self.settings_file
+			&& let Err(e) = settings.save(path)
+		{
+			tracing::warn!(%e, "cannot save the settings");
+		}
+	}
 }
 
 fn display_name(b: &Bookmark) -> String {

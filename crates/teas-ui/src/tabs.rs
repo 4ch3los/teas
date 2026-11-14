@@ -14,6 +14,7 @@ use teas_client::{Action, ChatKey, ConnectParams, ConnectionId, MessageTarget, S
 use teas_store::IdentityId;
 
 use crate::chat_model::{self, RawMessage};
+use crate::settings_ui::Notify;
 use crate::tree::TreeViewState;
 use crate::{
 	Backend, ChatTab, ChatTabKind, HistoryView, LinkState, Screen, ServerTab, StatusInfo, Ui,
@@ -492,7 +493,24 @@ impl Ui {
 		if let ChatKey::Private { uid } = &chat {
 			self.chats.borrow_mut().closed.remove(uid);
 		}
-		if chat == self.chats.borrow().active {
+		let shown = chat == self.chats.borrow().active;
+		if !message.own && !shown {
+			let nickname = self.window().map(|w| w.get_status().nickname).unwrap_or_default();
+			match &chat {
+				ChatKey::Private { .. } => self.notify(
+					Notify::Private,
+					format!("{} (private)", message.sender_name),
+					message.body.clone(),
+				),
+				_ if self.mentions_me(&message.body, &nickname) => self.notify(
+					Notify::Mention,
+					format!("{} mentioned you", message.sender_name),
+					message.body.clone(),
+				),
+				_ => {}
+			}
+		}
+		if shown {
 			let id = match message.history_id {
 				// Already shown by the page loaded when the chat was opened.
 				Some(row) if row <= self.history.borrow().newest => return,
@@ -531,6 +549,7 @@ impl Ui {
 	pub(crate) fn on_parked(&self, id: ConnectionId, n: teas_client::Notification) {
 		use teas_client::{ConnectionStatus, Notification};
 		let mut close = false;
+		let mut notify = None;
 		{
 			let mut parked = self.parked.borrow_mut();
 			let Some(p) = parked.get_mut(&id) else { return };
@@ -558,11 +577,29 @@ impl Ui {
 					}
 					return;
 				}
-				Notification::Message { chat: ChatKey::Private { uid }, .. } => {
-					p.chats.closed.remove(&uid);
+				Notification::Message { chat, message, .. } => {
+					if let ChatKey::Private { uid } = &chat {
+						p.chats.closed.remove(uid);
+					}
+					if !message.own {
+						notify = match &chat {
+							ChatKey::Private { .. } => Some((
+								Notify::Private,
+								format!("{} (private)", message.sender_name),
+								message.body,
+							)),
+							_ if self.mentions_me(&message.body, &p.status.nickname) => Some((
+								Notify::Mention,
+								format!("{} mentioned you", message.sender_name),
+								message.body,
+							)),
+							_ => None,
+						};
+					}
 				}
 				Notification::Poke { from_name, text, .. } => {
 					p.notes.push(("Poke".into(), format!("[b]{from_name}[/b] poked you: {text}")));
+					notify = Some((Notify::Poke, format!("{from_name} poked you"), text));
 				}
 				Notification::CommandFailed { what, error, .. } => {
 					p.notes.push((
@@ -572,6 +609,9 @@ impl Ui {
 				}
 				_ => {}
 			}
+		}
+		if let Some((kind, title, body)) = notify {
+			self.notify(kind, title, body);
 		}
 		if close {
 			self.close_tab(id, false);

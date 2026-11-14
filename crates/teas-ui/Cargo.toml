@@ -19,7 +19,7 @@ path = "src/main.rs"
 [features]
 default = ["desktop"]
 # Tray icon and other pieces that only exist on desktop platforms.
-desktop = ["dep:tray-icon"]
+desktop = ["dep:tray-icon", "dep:global-hotkey", "dep:notify-rust"]
 
 [dependencies]
 anyhow.workspace = true
@@ -35,6 +35,8 @@ tracing-subscriber.workspace = true
 
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
 tray-icon = { version = "0.26", optional = true }
+global-hotkey = { version = "0.10", optional = true }
+notify-rust = { version = "4", optional = true }
 
 [build-dependencies]
 slint-build.workspace = true

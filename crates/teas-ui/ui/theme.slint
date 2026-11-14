@@ -3,7 +3,13 @@ import { Palette } from "std-widgets.slint";
 // Design tokens, following the system's light or dark appearance. The values match the
 // phase 3 mockups; text colours keep at least 4.5:1 contrast on the surfaces they sit on.
 export global Theme {
-    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    // The user's choice: 0 follow the system, 1 light, 2 dark. The app sets the palette to
+    // match; `system-dark` is the system's look at start-up, for going back to "System"
+    // after an explicit choice (the palette cannot return to following the system).
+    in-out property <int> choice: 0;
+    in-out property <bool> system-dark;
+    out property <bool> dark: choice == 1 ? false : choice == 2 ? true
+        : Palette.color-scheme == ColorScheme.unknown ? system-dark : Palette.color-scheme == ColorScheme.dark;
 
     // Surfaces, from the window chrome inwards.
     // Toolbar and status bar.
@@ -77,4 +83,5 @@ export global Icons {
     out property <image> speaker: @image-url("icons/speaker.svg");
     out property <image> x: @image-url("icons/x.svg");
     out property <image> plus: @image-url("icons/plus.svg");
+    out property <image> settings: @image-url("icons/settings.svg");
 }

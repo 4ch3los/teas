@@ -88,6 +88,7 @@ export component StartScreen inherits Rectangle {
     callback edit-bookmark(int);
     callback new-bookmark(string);
     callback connect-recent(string);
+    callback open-settings();
 
     property <bool> with-password;
     property <length> gap: 14px;
@@ -130,7 +131,14 @@ export component StartScreen inherits Rectangle {
                 // ---- Quick connect --------------------------------------------------
                 VerticalLayout {
                     spacing: 10px;
-                    SectionLabel { text: "QUICK CONNECT"; }
+                    HorizontalLayout {
+                        SectionLabel { text: "QUICK CONNECT"; vertical-alignment: center; horizontal-stretch: 1; }
+                        PushButton {
+                            text: "Settings";
+                            touch: root.touch;
+                            clicked => { root.open-settings(); }
+                        }
+                    }
                     if !root.touch: HorizontalLayout {
                         spacing: 10px;
                         Field {

@@ -1,13 +1,14 @@
-import { Button, AboutSlint, Slider } from "std-widgets.slint";
-import { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind } from "types.slint";
+import { Button, AboutSlint, Slider, Palette } from "std-widgets.slint";
+import { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData } from "types.slint";
 import { Theme, Icons } from "theme.slint";
 import { Avatar, Icon, ToolButton, Field, PushButton, Sheet } from "widgets.slint";
 import { StartScreen, BookmarkEditor } from "start.slint";
+import { SettingsView, FirstRun } from "settings.slint";
 import { ChannelTree } from "tree.slint";
 import { ChatView } from "chat.slint";
 import { StatusBar } from "status.slint";
 
-export { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind }
+export { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData }
 
 // Details of the selected channel or user.
 component Details inherits Rectangle {
@@ -412,6 +413,34 @@ export component AppWindow inherits Window {
     callback close-chat(int);
     callback message-client(int);
 
+    // Settings and first-run setup.
+    in-out property <SettingsData> settings;
+    in property <[string]> input-devices;
+    in property <[string]> output-devices;
+    in property <float> input-level: -100;
+    in property <bool> input-transmitting;
+    in property <string> audio-error;
+    in property <bool> hotkeys-available;
+    in-out property <bool> showing-settings;
+    in-out property <bool> first-run;
+    callback settings-changed();
+    callback open-settings();
+    callback first-run-done();
+    pure callback describe-key(string, bool, bool, bool, bool) -> string;
+
+    function apply-theme() {
+        if (root.settings.theme == 1) {
+            Palette.color-scheme = ColorScheme.light;
+        } else if (root.settings.theme == 2) {
+            Palette.color-scheme = ColorScheme.dark;
+        } else if (Theme.choice != 0) {
+            Palette.color-scheme = ColorScheme.unknown;
+        }
+        Theme.choice = root.settings.theme;
+    }
+    init => { Theme.system-dark = Palette.color-scheme == ColorScheme.dark; }
+    changed settings => { root.apply-theme(); }
+
     // Channel password prompt.
     in-out property <bool> asking-password;
     in property <int> password-channel-id;
@@ -428,6 +457,7 @@ export component AppWindow inherits Window {
                 if (e.text == "a" || e.text == "A") { root.toggle-away(); return accept; }
             }
             if (e.modifiers.control || e.modifiers.meta) && !e.modifiers.shift {
+                if (e.text == ",") { root.open-settings(); return accept; }
                 if (e.text == "t") { root.new-tab(); return accept; }
                 if (e.text == "w" && root.screen == Screen.server) { root.close-active-tab(); return accept; }
             }
@@ -465,6 +495,7 @@ export component AppWindow inherits Window {
                 edit-bookmark(id) => { root.edit-bookmark(id); }
                 new-bookmark(a) => { root.new-bookmark(a); }
                 connect-recent(a) => { root.connect-recent(a); }
+                open-settings => { root.open-settings(); }
             }
 
             // ---- Desktop: toolbar, tree and details above the chat ------------------
@@ -524,6 +555,12 @@ export component AppWindow inherits Window {
                         }
                     }
                     Rectangle { horizontal-stretch: 1; }
+                    ToolButton {
+                        icon: Icons.settings;
+                        label: "Settings";
+                        tooltip: "Audio, hotkeys, notifications (⌘,)";
+                        clicked => { root.open-settings(); }
+                    }
                     if root.status.nickname != "": Rectangle {
                         border-radius: self.height / 2;
                         background: Theme.raised;
@@ -785,6 +822,61 @@ export component AppWindow inherits Window {
                 primary: true;
                 touch: root.compact;
                 clicked => { root.join-with-password(root.password-channel-id, pw.text); }
+            }
+        }
+    }
+
+    if root.showing-settings: Rectangle {
+        background: root.compact ? Theme.pane : #0009;
+        TouchArea { }
+        Rectangle {
+            width: root.compact ? root.width : min(960px, root.width - 48px);
+            height: root.compact ? root.height : min(680px, root.height - 48px);
+            border-radius: root.compact ? 0px : 14px;
+            clip: true;
+            border-width: root.compact ? 0px : 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: root.compact ? 0px : 30px;
+            drop-shadow-color: #0008;
+            SettingsView {
+                y: root.compact ? root.safe-area-insets.top : 0px;
+                height: parent.height - self.y;
+                data <=> root.settings;
+                input-devices: root.input-devices;
+                output-devices: root.output-devices;
+                level-db: root.input-level;
+                transmitting: root.input-transmitting;
+                audio-error: root.audio-error;
+                hotkeys-available: root.hotkeys-available;
+                touch: root.compact;
+                describe-key(t, c, a, s, m) => { return root.describe-key(t, c, a, s, m); }
+                changed => { root.settings-changed(); }
+                close => { root.showing-settings = false; }
+            }
+        }
+    }
+
+    if root.first-run: Rectangle {
+        background: root.compact ? Theme.pane : Theme.sidebar;
+        TouchArea { }
+        Rectangle {
+            width: root.compact ? root.width : min(760px, root.width - 48px);
+            height: root.compact ? root.height : min(620px, root.height - 48px);
+            border-radius: root.compact ? 0px : 16px;
+            clip: true;
+            border-width: root.compact ? 0px : 1px;
+            border-color: Theme.border;
+            FirstRun {
+                y: root.compact ? root.safe-area-insets.top : 0px;
+                height: parent.height - self.y;
+                data <=> root.settings;
+                input-devices: root.input-devices;
+                level-db: root.input-level;
+                transmitting: root.input-transmitting;
+                audio-error: root.audio-error;
+                touch: root.compact;
+                changed => { root.settings-changed(); }
+                finish => { root.first-run-done(); }
             }
         }
     }

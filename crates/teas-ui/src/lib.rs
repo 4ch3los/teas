@@ -7,10 +7,18 @@
 //! Two modes: live (the start screen with bookmarks, then a real server) and a demo with
 //! generated data (10 000 messages, a 500-row channel tree) to judge the toolkit.
 
+mod audio;
 pub mod bbcode;
 pub mod chat_model;
+#[cfg(all(
+	feature = "desktop",
+	any(target_os = "macos", target_os = "windows", target_os = "linux")
+))]
+mod desktop;
 pub mod fake;
 pub mod highlight;
+mod prefs;
+mod settings_ui;
 mod start;
 mod tabs;
 #[cfg(all(
@@ -32,7 +40,7 @@ use slint::{
 };
 use teas_client::{
 	Action, ChannelKind, ChatKey, Client, ClientConfig, ConnectParams, ConnectionId,
-	ConnectionStatus, Notification, ServerState, TreeRow, VoiceIo,
+	ConnectionStatus, Notification, ServerState, TreeRow,
 };
 
 use teas_store::Database;
@@ -50,7 +58,7 @@ pub struct RunOptions {
 	pub demo: bool,
 	/// Connect to this server right away instead of showing the start screen.
 	pub connect: Option<ConnectParams>,
-	/// Open audio devices in live mode.
+	/// Open the microphone and speakers in live mode.
 	pub audio: bool,
 	/// Force the single-pane mobile layout on desktop, for testing.
 	pub compact: bool,
@@ -76,7 +84,6 @@ enum Backend {
 		connection: Option<ConnectionId>,
 		store: start::Store,
 		_runtime: Arc<tokio::runtime::Runtime>,
-		_audio: Option<Arc<dyn VoiceIo>>,
 	},
 }
 
@@ -111,6 +118,14 @@ struct Ui {
 	parked: RefCell<HashMap<ConnectionId, tabs::Parked>>,
 	/// The chats of the tab on screen.
 	chats: RefCell<tabs::ChatList>,
+	/// Voice (live mode); `None` in the demo.
+	audio: RefCell<Option<audio::Audio>>,
+	settings: RefCell<teas_store::Settings>,
+	#[cfg(all(
+		feature = "desktop",
+		any(target_os = "macos", target_os = "windows", target_os = "linux")
+	))]
+	hotkeys: RefCell<Option<desktop::Hotkeys>>,
 	_timers: RefCell<Vec<Timer>>,
 	#[cfg(all(
 		feature = "desktop",
@@ -142,6 +157,8 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 	window.set_tree_items(ModelRc::from(tree_model.clone()));
 
 	let mut initial_state = Arc::new(ServerState::default());
+	let mut settings = teas_store::Settings::default();
+	let mut audio = None;
 	let backend = match opts.demo {
 		true => {
 			let mut rng = Rng::new(42);
@@ -156,28 +173,15 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 		false => {
 			let runtime = Arc::new(tokio::runtime::Runtime::new()?);
 			let store = start::Store::open(opts.data_dir.as_deref());
-			let mut config = ClientConfig { store: Some(store.db.clone()), ..Default::default() };
-			let audio = if opts.audio {
-				let (tx, rx) = tokio::sync::mpsc::channel(64);
-				match teas_audio::AudioEngine::start(
-					teas_audio::EngineConfig { capture: true, ..Default::default() },
-					Box::new(teas_audio::NoopSession),
-					tx,
-				) {
-					Ok(engine) => {
-						let engine: Arc<dyn VoiceIo> = Arc::new(engine);
-						config.audio = Some(engine.clone());
-						config.audio_packets = Some(rx);
-						Some(engine)
-					}
-					Err(e) => {
-						tracing::warn!(%e, "audio unavailable, continuing without");
-						None
-					}
-				}
-			} else {
-				None
+			settings = store.load_settings();
+			let history = settings.privacy.store_history.then(|| store.db.clone());
+			let (voice, voice_io, packets) = audio::Audio::new();
+			let config = ClientConfig {
+				store: history,
+				audio: Some(voice_io),
+				audio_packets: Some(packets),
 			};
+			audio = Some(voice);
 			let client = Client::new(runtime.handle().clone(), config);
 			let mut notifications = client.subscribe();
 			runtime.spawn(async move {
@@ -193,7 +197,7 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 					}
 				}
 			});
-			Backend::Live { client, connection: None, store, _runtime: runtime, _audio: audio }
+			Backend::Live { client, connection: None, store, _runtime: runtime }
 		}
 	};
 
@@ -212,6 +216,13 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 		tabs: RefCell::new(Vec::new()),
 		parked: RefCell::new(HashMap::new()),
 		chats: RefCell::new(tabs::ChatList::default()),
+		audio: RefCell::new(audio),
+		settings: RefCell::new(settings),
+		#[cfg(all(
+			feature = "desktop",
+			any(target_os = "macos", target_os = "windows", target_os = "linux")
+		))]
+		hotkeys: RefCell::new(None),
 		_timers: RefCell::new(Vec::new()),
 		#[cfg(all(
 			feature = "desktop",
@@ -232,6 +243,9 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 			s.ping = 23;
 		}
 	});
+	if !opts.demo {
+		ui.init_settings(opts.audio, opts.connect.is_none());
+	}
 	if opts.demo {
 		let own = ui.state.borrow().own_channel();
 		if let Some(own) = own {
@@ -307,6 +321,7 @@ impl Ui {
 			f(&mut s);
 			w.set_status(s);
 		}
+		self.sync_tray();
 	}
 
 	fn refresh_tree(&self) {
@@ -522,10 +537,13 @@ impl Ui {
 				volume: percent / 100.0,
 			});
 		}));
-		w.on_push_to_talk(cb!(|ui, pressed| {
-			ui.set_status(|s| s.talking = pressed);
-			ui.dispatch(Action::SetPushToTalk(pressed));
-		}));
+		w.on_push_to_talk(cb!(|ui, pressed| ui.push_to_talk(pressed)));
+		w.on_settings_changed(cb!(|ui| ui.on_settings_changed()));
+		w.on_open_settings(cb!(|ui| ui.open_settings()));
+		w.on_first_run_done(cb!(|ui| ui.finish_first_run()));
+		w.on_describe_key(|text, ctrl, alt, shift, meta| {
+			prefs::describe_key(&text, ctrl, alt, shift, meta).into()
+		});
 		w.on_tree_context_menu(|_, _| {
 			// Context menus arrive in phase 3.
 		});
@@ -799,6 +817,32 @@ impl Ui {
 	fn start_timers(self: &Rc<Self>) {
 		let mut timers = self._timers.borrow_mut();
 
+		// Level meters in settings and first-run setup.
+		let weak = Rc::downgrade(self);
+		let t = Timer::default();
+		t.start(TimerMode::Repeated, Duration::from_millis(50), move || {
+			if let Some(ui) = weak.upgrade() {
+				ui.poll_level();
+			}
+		});
+		timers.push(t);
+
+		// Global shortcuts; push to talk needs a short delay.
+		#[cfg(all(
+			feature = "desktop",
+			any(target_os = "macos", target_os = "windows", target_os = "linux")
+		))]
+		{
+			let weak = Rc::downgrade(self);
+			let t = Timer::default();
+			t.start(TimerMode::Repeated, Duration::from_millis(15), move || {
+				if let Some(ui) = weak.upgrade() {
+					ui.poll_hotkeys();
+				}
+			});
+			timers.push(t);
+		}
+
 		// Follow the system light/dark switch for highlighted code.
 		let weak = Rc::downgrade(self);
 		let t = Timer::default();
@@ -878,15 +922,20 @@ impl Ui {
 		let Some(w) = self.window() else { return };
 		match cmd {
 			tray::TrayCommand::ToggleMute => w.invoke_toggle_mic(),
+			tray::TrayCommand::ToggleSpeakers => w.invoke_toggle_speakers(),
 			tray::TrayCommand::SetAway(away) => self.set_away(away),
 			tray::TrayCommand::Show => {
 				let _ = w.show();
 			}
+			tray::TrayCommand::Settings => {
+				let _ = w.show();
+				self.open_settings();
+			}
 			tray::TrayCommand::Quit => {
-				if let Backend::Live { client, connection: Some(connection), .. } =
-					&*self.backend.borrow()
-				{
-					client.dispatch(Action::Disconnect { connection: *connection, message: None });
+				if let Backend::Live { client, .. } = &*self.backend.borrow() {
+					for tab in self.tabs.borrow().iter() {
+						client.dispatch(Action::Disconnect { connection: tab.id, message: None });
+					}
 				}
 				let _ = slint::quit_event_loop();
 			}
@@ -899,7 +948,18 @@ impl Ui {
 			any(target_os = "macos", target_os = "windows", target_os = "linux")
 		))]
 		if let (Some(t), Some(w)) = (self.tray.borrow().as_ref(), self.window()) {
-			t.set_muted(w.get_status().input_muted);
+			let s = w.get_status();
+			let status = match (s.server.is_empty(), s.channel.is_empty()) {
+				(true, _) => s.link_text.to_string(),
+				(false, true) => format!("{} · {}", s.server, s.link_text),
+				(false, false) => format!("{} › {}", s.server, s.channel),
+			};
+			t.sync(tray::TrayState {
+				status,
+				mic_muted: s.input_muted,
+				speakers_muted: s.output_muted,
+				away: s.away,
+			});
 		}
 	}
 
@@ -980,6 +1040,7 @@ impl Ui {
 			Notification::OwnTalking { talking } => self.set_status(|s| s.talking = talking),
 			Notification::Poke { from_name, text, .. } => {
 				self.push_local("Poke", format!("[b]{from_name}[/b] poked you: {text}"));
+				self.notify(settings_ui::Notify::Poke, format!("{from_name} poked you"), text);
 			}
 			Notification::CommandFailed { what, error, .. }
 				if what == "switch channel" && self.pending_join.borrow().is_some() =>

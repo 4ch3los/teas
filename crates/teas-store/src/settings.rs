@@ -19,6 +19,28 @@ pub struct Settings {
 	pub audio: AudioSettings,
 	pub appearance: Appearance,
 	pub privacy: PrivacySettings,
+	pub hotkeys: HotkeySettings,
+	pub notifications: NotificationSettings,
+}
+
+/// Global keyboard shortcuts, working while another app is in front (desktop only).
+/// Written like `Alt+Space` or `Ctrl+Shift+M`; `None` means not set.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HotkeySettings {
+	pub push_to_talk: Option<String>,
+	pub toggle_mute: Option<String>,
+	pub toggle_speakers: Option<String>,
+}
+
+/// Which events show a system notification.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NotificationSettings {
+	pub pokes: bool,
+	pub private_messages: bool,
+	/// Channel and server messages that contain our nickname.
+	pub mentions: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -105,6 +127,8 @@ impl Default for Settings {
 			audio: AudioSettings::default(),
 			appearance: Appearance::default(),
 			privacy: PrivacySettings::default(),
+			hotkeys: HotkeySettings::default(),
+			notifications: NotificationSettings::default(),
 		}
 	}
 }
@@ -126,6 +150,12 @@ impl Default for AudioSettings {
 impl Default for Appearance {
 	fn default() -> Self {
 		Self { theme: Theme::System, tree_width: 280.0, details_width: 260.0 }
+	}
+}
+
+impl Default for NotificationSettings {
+	fn default() -> Self {
+		Self { pokes: true, private_messages: true, mentions: true }
 	}
 }
 
@@ -153,6 +183,11 @@ mod tests {
 		let s = Settings {
 			nickname: "tester".into(),
 			audio: AudioSettings { activation: ActivationMode::PushToTalk, ..Default::default() },
+			hotkeys: HotkeySettings {
+				push_to_talk: Some("Alt+Space".into()),
+				..Default::default()
+			},
+			notifications: NotificationSettings { mentions: false, ..Default::default() },
 			..Default::default()
 		};
 		s.save(&path).unwrap();

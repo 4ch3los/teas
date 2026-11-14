@@ -4,7 +4,7 @@ Status: phase 1 done for the CLI, phase 2 under way, phase 0 exit still open; up
 
 ## Current state (14 November 2026)
 
-**Summary:** the headless client is complete for "Connecting" and "Text chat" (phase 1), tested on sessions recorded from a real server. Phase 2 has whisper and a latency baseline. The owner decided on 14 November 2026 to keep Slint, so the SwiftUI fallback (section 3) is off the table. Phase 3 is under way: design mockups, the restyled main window, the start screen with the connect flow, and server and chat tabs. What is left of phase 0 still needs people: a real voice call and a run on an iOS device.
+**Summary:** the headless client is complete for "Connecting" and "Text chat" (phase 1), tested on sessions recorded from a real server. Phase 2 has whisper and a latency baseline. The owner decided on 14 November 2026 to keep Slint, so the SwiftUI fallback (section 3) is off the table. Phase 3 is built: design mockups, the restyled main window, start screen and connect flow, server and chat tabs, first-run setup, settings, voice on by default, global shortcuts, notifications and the menu bar extra. Its exit needs people: daily use with voice on a Mac, and the same flows on an iOS device. What is left of phase 0 still needs people: a real voice call and a run on an iOS device.
 
 ### Phase 0: setup and prototypes
 
@@ -50,7 +50,7 @@ Not in phase 1, by plan: link previews (phase 4) and every UI screen for these f
 - Soak test (`scripts/soak.sh`): a 10-minute tone session through the headless CLI, with 0.08 % dropout frames, pitch steady and memory flat. This covers the CLI half of the exit without devices.
 - **Open:** a real voice call between two people, latency and quality compared with the official client, the pipeline on an iOS device.
 
-### Phase 3: core UI — under way
+### Phase 3: core UI — built, exit open
 
 | Item | State |
 |---|---|
@@ -59,14 +59,21 @@ Not in phase 1, by plan: link previews (phase 4) and every UI screen for these f
 | Start screen and connect flow | Done: `teas` opens on quick connect, bookmark cards and recent servers (`--demo` for generated data). Bookmark editor (add, edit, delete, saved password), one default identity for quick connect, raised levels saved. Connecting, reconnecting and failed each show a banner with the next action; disconnect returns to the start screen. Checked live against the test server |
 | Channel password prompt | Done: locked channels ask first; a refusal from the server reopens the prompt with the reason. Checked live |
 | Server and chat tabs | Done: several servers at once as tabs, each keeping its own tree, chats and status in the background (⌘T opens the start screen, ⌘W closes the tab). Chat tabs per server: server, channel and private chats with unread counts on chat and server tabs; private chats open from the details panel or by double-clicking a user, close with ×, reopen on a new message. Each chat loads its own stored history |
-| Open | First-run setup, audio and general settings, notifications, hotkeys, menu bar extra, context menus, command palette, poke dialog; the same flows on an iOS device |
+| Voice | On by default (`--no-audio` turns it off). The engine sits behind a switch, so changing a device reopens only the devices; mute, volumes and whisper carry over. Settings apply live |
+| First-run setup | Nickname, microphone with a live level meter and threshold, how to talk (voice activation, push to talk, always on). Shown until finished; the system asks for microphone access when the devices open |
+| Settings | Sheet with General (nickname, theme, history), Audio (devices, how to talk, threshold, noise suppression, microphone and voice volume), Hotkeys and Notifications; saved on every change. ⌘, and toolbar, start screen and menu bar entries |
+| Hotkeys | Global push to talk, mute microphone and mute speakers (`global-hotkey`, desktop only), recorded by pressing the keys; in-app ⌘⇧M, ⌘⇧D, ⌘⇧A, ⌘T, ⌘W, ⌘, |
+| Notifications | System notifications (`notify-rust`, desktop) for pokes, private messages and mentions of the nickname, each switchable; not for the chat on screen |
+| Menu bar extra | Status line, mute microphone, mute speakers, away, open, settings, quit (disconnects every tab) |
+| Phones | All of the above in the compact layout, without tray and hotkeys; first-run setup and settings checked in the iOS simulator |
+| Open for the exit | Daily use with voice on a Mac (not tried with real devices from the UI yet); an iOS device run. In the iOS simulator the audio devices do not open ("Invalid property value"): the iOS audio session in `teas-audio` is still a no-op (phase 2). Text fields focused from code do not bring up the iOS keyboard until tapped |
+| Moved to phase 4 | Context menus, command palette, poke dialog, whisper UI, with the rest of section 5 |
 
 ### Next steps
 
-1. Phase 3, continued: first-run setup, audio and general settings, notifications and hotkeys.
-2. A real voice conversation between two people on the test server.
+1. Use the app daily with voice on a Mac (phase 3 exit) and a real voice conversation between two people on the test server.
+2. The iOS audio session (`AVAudioSession`) so voice works on iOS, then a run on a real device (decide the bundle id, open decision 1).
 3. The official client against the same server, for the latency and quality comparison.
-4. A run on a real iOS device (decide the bundle id, open decision 1).
 
 **Known issues:**
 

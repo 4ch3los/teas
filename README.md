@@ -34,8 +34,9 @@ cargo run -p teas-ui --bin teas
 
 That opens the start screen: quick connect, bookmarks and recent servers. Useful flags:
 `--demo` (generated data: 10 000 messages and a 500-row channel tree), `--compact` (mobile
-layout on the desktop), `--connect HOST --nickname NAME [--audio]` (connect right away),
-`--data-dir DIR` (keep everything below DIR).
+layout on the desktop), `--connect HOST --nickname NAME` (connect right away), `--no-audio`
+(do not open the microphone and speakers), `--data-dir DIR` (keep everything below DIR).
+The first start shows a short setup (nickname, microphone test, how to talk).
 
 The headless client:
 

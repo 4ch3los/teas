@@ -1,0 +1,224 @@
+//! Settings, first-run setup, voice, global shortcuts and notifications, as the window
+//! sees them.
+
+use slint::{ModelRc, SharedString, VecModel};
+use teas_client::Action;
+
+use crate::{Ui, audio, prefs};
+
+impl Ui {
+	/// Live mode start-up: show the saved settings, open voice and maybe first-run setup.
+	pub(crate) fn init_settings(&self, with_audio: bool, may_show_first_run: bool) {
+		let Some(w) = self.window() else { return };
+		let settings = self.settings.borrow().clone();
+		w.set_settings(prefs::to_data(&settings));
+		w.set_hotkeys_available(cfg!(all(
+			feature = "desktop",
+			any(target_os = "macos", target_os = "windows", target_os = "linux")
+		)));
+		self.refresh_devices();
+		if with_audio {
+			// Opening devices takes a moment (and may ask for microphone access): do it
+			// once the window is up.
+			slint::Timer::single_shot(std::time::Duration::from_millis(50), || {
+				crate::with_ui(|ui| ui.start_audio());
+			});
+		} else {
+			w.set_audio_error("Voice is off (started with --no-audio).".into());
+		}
+		self.apply_hotkeys();
+		if may_show_first_run && !settings.first_run_done {
+			w.set_first_run(true);
+		}
+	}
+
+	fn refresh_devices(&self) {
+		let Some(w) = self.window() else { return };
+		let inputs = audio::device_choices(teas_audio::input_devices());
+		let outputs = audio::device_choices(teas_audio::output_devices());
+		w.set_input_devices(ModelRc::new(VecModel::from(
+			inputs.into_iter().map(SharedString::from).collect::<Vec<_>>(),
+		)));
+		w.set_output_devices(ModelRc::new(VecModel::from(
+			outputs.into_iter().map(SharedString::from).collect::<Vec<_>>(),
+		)));
+	}
+
+	/// Open (or reopen) the devices from the settings; failures show in the views.
+	fn start_audio(&self) {
+		let Some(w) = self.window() else { return };
+		let settings = self.settings.borrow().audio.clone();
+		let mut audio = self.audio.borrow_mut();
+		let Some(audio) = audio.as_mut() else { return };
+		match audio.start(&settings) {
+			Ok(()) => w.set_audio_error(SharedString::new()),
+			Err(e) => {
+				tracing::warn!(%e, "cannot open audio devices");
+				audio.stop();
+				w.set_audio_error(
+					format!("Cannot open the microphone or speakers: {e}. Pick another device.")
+						.into(),
+				);
+			}
+		}
+	}
+
+	pub(crate) fn open_settings(&self) {
+		let Some(w) = self.window() else { return };
+		if self.audio.borrow().is_none() {
+			// The demo has no settings to edit.
+			return;
+		}
+		self.refresh_devices();
+		w.set_showing_settings(true);
+	}
+
+	/// The views changed something: apply it and save.
+	pub(crate) fn on_settings_changed(&self) {
+		let Some(w) = self.window() else { return };
+		let before = self.settings.borrow().clone();
+		let mut after = before.clone();
+		prefs::apply_data(&w.get_settings(), &mut after);
+		if after == before {
+			return;
+		}
+		*self.settings.borrow_mut() = after.clone();
+		self.with_store(|s| s.save_settings(&after));
+		if after.audio != before.audio {
+			let devices_changed = after.audio.input_device != before.audio.input_device
+				|| after.audio.output_device != before.audio.output_device;
+			if devices_changed || !self.audio.borrow().as_ref().is_some_and(|a| a.is_running()) {
+				self.start_audio();
+			} else if let Some(a) = self.audio.borrow().as_ref() {
+				a.apply(&after.audio);
+			}
+		}
+		if after.hotkeys != before.hotkeys {
+			self.apply_hotkeys();
+		}
+		if after.nickname != before.nickname && !after.nickname.is_empty() {
+			w.set_quick_nickname(after.nickname.as_str().into());
+		}
+	}
+
+	pub(crate) fn finish_first_run(&self) {
+		let Some(w) = self.window() else { return };
+		self.on_settings_changed();
+		let mut settings = self.settings.borrow().clone();
+		settings.first_run_done = true;
+		self.with_store(|s| s.save_settings(&settings));
+		if !settings.nickname.is_empty() {
+			w.set_quick_nickname(settings.nickname.as_str().into());
+		}
+		*self.settings.borrow_mut() = settings;
+		w.set_first_run(false);
+	}
+
+	/// Feed the level meters while settings or first-run setup is open.
+	pub(crate) fn poll_level(&self) {
+		let Some(w) = self.window() else { return };
+		if !w.get_showing_settings() && !w.get_first_run() {
+			return;
+		}
+		let level = self.audio.borrow().as_ref().and_then(|a| a.level());
+		match level {
+			Some(l) => {
+				w.set_input_level(l.db);
+				w.set_input_transmitting(l.transmitting);
+			}
+			None => {
+				w.set_input_level(-100.0);
+				w.set_input_transmitting(false);
+			}
+		}
+	}
+
+	pub(crate) fn push_to_talk(&self, pressed: bool) {
+		self.set_status(|s| s.talking = pressed);
+		if let Some(a) = self.audio.borrow().as_ref() {
+			a.set_push_to_talk(pressed);
+		}
+		self.dispatch(Action::SetPushToTalk(pressed));
+	}
+
+	#[cfg(all(
+		feature = "desktop",
+		any(target_os = "macos", target_os = "windows", target_os = "linux")
+	))]
+	fn apply_hotkeys(&self) {
+		let settings = self.settings.borrow().hotkeys.clone();
+		let mut hotkeys = self.hotkeys.borrow_mut();
+		if hotkeys.is_none() {
+			match crate::desktop::Hotkeys::new() {
+				Ok(h) => *hotkeys = Some(h),
+				Err(e) => {
+					tracing::warn!(%e, "global shortcuts are not available");
+					return;
+				}
+			}
+		}
+		if let Some(h) = hotkeys.as_mut() {
+			for problem in h.set(&settings) {
+				tracing::warn!(%problem, "cannot register a global shortcut");
+			}
+		}
+	}
+
+	#[cfg(not(all(
+		feature = "desktop",
+		any(target_os = "macos", target_os = "windows", target_os = "linux")
+	)))]
+	fn apply_hotkeys(&self) {}
+
+	#[cfg(all(
+		feature = "desktop",
+		any(target_os = "macos", target_os = "windows", target_os = "linux")
+	))]
+	pub(crate) fn poll_hotkeys(&self) {
+		use crate::desktop::HotkeyEvent;
+		let events = self.hotkeys.borrow().as_ref().map(|h| h.poll()).unwrap_or_default();
+		let Some(w) = self.window() else { return };
+		for ev in events {
+			match ev {
+				HotkeyEvent::PushToTalk(pressed) => self.push_to_talk(pressed),
+				HotkeyEvent::ToggleMute => w.invoke_toggle_mic(),
+				HotkeyEvent::ToggleSpeakers => w.invoke_toggle_speakers(),
+			}
+		}
+	}
+
+	/// Show a system notification if the settings allow this kind.
+	pub(crate) fn notify(&self, kind: Notify, title: String, body: String) {
+		let s = self.settings.borrow();
+		let allowed = match kind {
+			Notify::Poke => s.notifications.pokes,
+			Notify::Private => s.notifications.private_messages,
+			Notify::Mention => s.notifications.mentions,
+		};
+		if !allowed {
+			return;
+		}
+		#[cfg(all(
+			feature = "desktop",
+			any(target_os = "macos", target_os = "windows", target_os = "linux")
+		))]
+		crate::desktop::notify(title, crate::bbcode::plain(&body));
+		#[cfg(not(all(
+			feature = "desktop",
+			any(target_os = "macos", target_os = "windows", target_os = "linux")
+		)))]
+		let _ = (title, body);
+	}
+
+	/// Our nickname on the server on screen or, for parked tabs, the saved one.
+	pub(crate) fn mentions_me(&self, text: &str, nickname: &str) -> bool {
+		!nickname.is_empty() && text.to_lowercase().contains(&nickname.to_lowercase())
+	}
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Notify {
+	Poke,
+	Private,
+	Mention,
+}
