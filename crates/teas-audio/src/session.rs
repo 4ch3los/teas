@@ -37,3 +37,65 @@ impl AudioSession for NoopSession {
 	}
 	fn deactivate(&mut self) {}
 }
+
+/// The session for this platform: [`IosSession`] on iOS, [`NoopSession`] elsewhere.
+pub fn platform_session() -> Box<dyn AudioSession> {
+	#[cfg(target_os = "ios")]
+	return Box::new(IosSession);
+	#[cfg(not(target_os = "ios"))]
+	Box::new(NoopSession)
+}
+
+/// iOS: play and record in voice-chat mode, so the microphone can open, the system's
+/// echo cancellation runs and audio goes to the speaker (or a Bluetooth headset) rather
+/// than the earpiece. Without a category that allows recording, opening the input fails.
+#[cfg(target_os = "ios")]
+#[derive(Debug, Default)]
+pub struct IosSession;
+
+// The one exception to the workspace's `unsafe_code = "deny"`: AVAudioSession has no safe
+// Rust wrapper, so its setters are called through objc2's bindings. iOS only.
+#[cfg(target_os = "ios")]
+#[expect(unsafe_code, reason = "AVAudioSession is only reachable through objc2's unsafe bindings")]
+impl AudioSession for IosSession {
+	fn activate(&mut self) -> crate::Result<()> {
+		use objc2_avf_audio::{
+			AVAudioSession, AVAudioSessionCategoryOptions, AVAudioSessionCategoryPlayAndRecord,
+			AVAudioSessionModeVoiceChat,
+		};
+		let fail = |what: &str, e: &dyn std::fmt::Debug| {
+			crate::Error::Device(format!("audio session: {what}: {e:?}"))
+		};
+		// SAFETY: the shared session is a process-wide singleton; these are its documented
+		// setters, called before any stream is opened.
+		unsafe {
+			let session = AVAudioSession::sharedInstance();
+			let (Some(category), Some(mode)) =
+				(AVAudioSessionCategoryPlayAndRecord, AVAudioSessionModeVoiceChat)
+			else {
+				return Err(crate::Error::Device("audio session constants missing".into()));
+			};
+			session
+				.setCategory_mode_options_error(
+					category,
+					mode,
+					AVAudioSessionCategoryOptions::DefaultToSpeaker
+						| AVAudioSessionCategoryOptions::AllowBluetoothHFP,
+				)
+				.map_err(|e| fail("category", &e))?;
+			// Opus runs at 48 kHz; the hardware may still pick another rate.
+			if let Err(e) = session.setPreferredSampleRate_error(crate::SAMPLE_RATE as f64) {
+				tracing::warn!(?e, "cannot prefer 48 kHz");
+			}
+			session.setActive_error(true).map_err(|e| fail("activate", &e))?;
+		}
+		Ok(())
+	}
+
+	fn deactivate(&mut self) {
+		// SAFETY: as above.
+		unsafe {
+			let _ = objc2_avf_audio::AVAudioSession::sharedInstance().setActive_error(false);
+		}
+	}
+}

@@ -40,15 +40,19 @@ export component StatusBar inherits Rectangle {
                 border-color: root.link-color;
             }
         }
+        // On phones the buttons need the room: the state text shrinks and the place hides.
         Text {
             text: status.link-text;
             vertical-alignment: center;
             font-size: 12px;
             font-weight: 600;
             color: status.link == LinkState.failed ? Theme.danger : Theme.text;
+            overflow: elide;
+            horizontal-stretch: root.touch ? 1 : 0;
+            min-width: 0px;
             accessible-role: text;
         }
-        Text {
+        if !root.touch: Text {
             text: status.server == "" ? "" : status.channel == "" ? status.server : status.server + "  ›  " + status.channel;
             color: Theme.muted-text;
             vertical-alignment: center;

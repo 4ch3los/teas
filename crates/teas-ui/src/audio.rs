@@ -5,11 +5,12 @@
 //! mute and volume state carried over, so connections never notice.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use teas_audio::{
-	AudioEngine, DeviceInfo, EngineConfig, InAudioBuf, Level, NoopSession, OutPacket, TalkerId,
-	TransmitMode, WhisperTarget,
+	AudioEngine, DeviceInfo, EngineConfig, InAudioBuf, Level, OutPacket, TalkerId, TransmitMode,
+	WhisperTarget,
 };
 use teas_client::VoiceIo;
 use teas_store::{ActivationMode, AudioSettings};
@@ -102,9 +103,13 @@ impl VoiceIo for Switch {
 pub struct Audio {
 	switch: Arc<Switch>,
 	packets: mpsc::Sender<OutPacket>,
-	/// Devices the running engine opened, to skip restarts that change nothing.
-	opened: Option<(Option<String>, Option<String>)>,
+	/// Devices the running (or starting) engine opens, to skip restarts that change nothing.
+	opened: Arc<Mutex<Option<Devices>>>,
+	/// Bumped by every start; a slower, older start does not install its engine.
+	generation: Arc<AtomicU64>,
 }
+
+type Devices = (Option<String>, Option<String>);
 
 impl Audio {
 	/// The audio side of a client: what to hand to `ClientConfig`. No devices are open yet.
@@ -112,63 +117,67 @@ impl Audio {
 		let (packets, rx) = mpsc::channel(64);
 		let switch = Arc::new(Switch::default());
 		let voice: Arc<dyn VoiceIo> = switch.clone();
-		(Self { switch, packets, opened: None }, voice, rx)
+		let audio = Self { switch, packets, opened: Arc::default(), generation: Arc::default() };
+		(audio, voice, rx)
 	}
 
 	/// Open the devices in `settings` (unless already open) and apply the rest of them.
-	pub fn start(&mut self, settings: &AudioSettings) -> anyhow::Result<()> {
+	///
+	/// Opening runs on its own thread and `done` is called there with the outcome: it can
+	/// take a while, and on iOS the system's microphone prompt needs the main thread free.
+	pub fn start(
+		&self,
+		settings: &AudioSettings,
+		done: impl FnOnce(Result<(), String>) + Send + 'static,
+	) {
 		let devices = (settings.input_device.clone(), settings.output_device.clone());
-		if self.opened.as_ref() != Some(&devices) || self.switch.engine().is_none() {
+		if self.opened.lock().unwrap().as_ref() == Some(&devices) && self.switch.engine().is_some()
+		{
+			self.apply(settings);
+			done(Ok(()));
+			return;
+		}
+		let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+		*self.opened.lock().unwrap() = Some(devices.clone());
+		let (switch, packets, settings) =
+			(self.switch.clone(), self.packets.clone(), settings.clone());
+		let (opened, current) = (self.opened.clone(), self.generation.clone());
+		std::thread::spawn(move || {
 			// Close the old devices first: some cannot be opened twice.
-			*self.switch.engine.lock().unwrap() = None;
-			self.opened = None;
-			let engine = AudioEngine::start(
+			*switch.engine.lock().unwrap() = None;
+			let started = AudioEngine::start(
 				EngineConfig {
 					input_device: devices.0.clone(),
 					output_device: devices.1.clone(),
 					capture: true,
 				},
-				Box::new(NoopSession),
-				self.packets.clone(),
-			)?;
-			{
-				let carried = self.switch.carried.lock().unwrap();
-				let mut capture = engine.capture();
-				capture.set_muted(carried.capture_muted);
-				capture.set_whisper(carried.whisper.clone());
-				drop(capture);
-				let mut mixer = engine.mixer();
-				mixer.set_output_muted(carried.output_muted);
-				for (id, v) in &carried.volumes {
-					mixer.set_user_volume(*id, *v);
+				teas_audio::platform_session(),
+				packets,
+			);
+			if current.load(Ordering::SeqCst) != generation {
+				// A newer start has taken over; it will report.
+				return;
+			}
+			match started {
+				Ok(engine) => {
+					restore(&engine, &switch.carried.lock().unwrap());
+					apply(&engine, &settings);
+					*switch.engine.lock().unwrap() = Some(Arc::new(engine));
+					done(Ok(()));
 				}
-				for (id, m) in &carried.muted {
-					mixer.set_user_muted(*id, *m);
+				Err(e) => {
+					*opened.lock().unwrap() = None;
+					done(Err(e.to_string()));
 				}
 			}
-			*self.switch.engine.lock().unwrap() = Some(Arc::new(engine));
-			self.opened = Some(devices);
-		}
-		self.apply(settings);
-		Ok(())
+		});
 	}
 
 	/// Settings that apply without reopening devices.
 	pub fn apply(&self, settings: &AudioSettings) {
-		let Some(engine) = self.switch.engine() else { return };
-		{
-			let mut capture = engine.capture();
-			capture.set_mode(transmit_mode(settings));
-			capture.set_noise_suppression(settings.noise_suppression);
-			capture.set_gain(settings.input_gain);
+		if let Some(engine) = self.switch.engine() {
+			apply(&engine, settings);
 		}
-		engine.mixer().set_master_volume(settings.master_volume);
-	}
-
-	/// Close the devices (for example when audio fails or the user turns it off).
-	pub fn stop(&mut self) {
-		*self.switch.engine.lock().unwrap() = None;
-		self.opened = None;
 	}
 
 	pub fn is_running(&self) -> bool {
@@ -183,6 +192,33 @@ impl Audio {
 	pub fn set_push_to_talk(&self, pressed: bool) {
 		self.switch.set_push_to_talk(pressed);
 	}
+}
+
+/// Mute, volumes and whisper from before a device change.
+fn restore(engine: &AudioEngine, carried: &Carried) {
+	{
+		let mut capture = engine.capture();
+		capture.set_muted(carried.capture_muted);
+		capture.set_whisper(carried.whisper.clone());
+	}
+	let mut mixer = engine.mixer();
+	mixer.set_output_muted(carried.output_muted);
+	for (id, v) in &carried.volumes {
+		mixer.set_user_volume(*id, *v);
+	}
+	for (id, m) in &carried.muted {
+		mixer.set_user_muted(*id, *m);
+	}
+}
+
+fn apply(engine: &AudioEngine, settings: &AudioSettings) {
+	{
+		let mut capture = engine.capture();
+		capture.set_mode(transmit_mode(settings));
+		capture.set_noise_suppression(settings.noise_suppression);
+		capture.set_gain(settings.input_gain);
+	}
+	engine.mixer().set_master_volume(settings.master_volume);
 }
 
 pub fn transmit_mode(settings: &AudioSettings) -> TransmitMode {

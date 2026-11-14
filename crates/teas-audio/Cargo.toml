@@ -18,5 +18,9 @@ tracing.workspace = true
 tsclientlib.workspace = true
 tsproto-packets.workspace = true
 
+# The iOS audio session (category, mode, sample rate).
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2-avf-audio = { version = "0.3", features = ["AVAudioSession", "AVAudioSessionTypes"] }
+
 [lints]
 workspace = true

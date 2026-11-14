@@ -18,11 +18,8 @@ impl Ui {
 		)));
 		self.refresh_devices();
 		if with_audio {
-			// Opening devices takes a moment (and may ask for microphone access): do it
-			// once the window is up.
-			slint::Timer::single_shot(std::time::Duration::from_millis(50), || {
-				crate::with_ui(|ui| ui.start_audio());
-			});
+			// Opens on its own thread, so the window shows and stays responsive.
+			self.start_audio();
 		} else {
 			w.set_audio_error("Voice is off (started with --no-audio).".into());
 		}
@@ -46,21 +43,28 @@ impl Ui {
 
 	/// Open (or reopen) the devices from the settings; failures show in the views.
 	fn start_audio(&self) {
-		let Some(w) = self.window() else { return };
 		let settings = self.settings.borrow().audio.clone();
-		let mut audio = self.audio.borrow_mut();
-		let Some(audio) = audio.as_mut() else { return };
-		match audio.start(&settings) {
-			Ok(()) => w.set_audio_error(SharedString::new()),
-			Err(e) => {
-				tracing::warn!(%e, "cannot open audio devices");
-				audio.stop();
-				w.set_audio_error(
-					format!("Cannot open the microphone or speakers: {e}. Pick another device.")
-						.into(),
-				);
-			}
-		}
+		let audio = self.audio.borrow();
+		let Some(audio) = audio.as_ref() else { return };
+		audio.start(&settings, |result| {
+			let _ = slint::invoke_from_event_loop(move || {
+				crate::with_ui(|ui| {
+					let Some(w) = ui.window() else { return };
+					match result {
+						Ok(()) => w.set_audio_error(SharedString::new()),
+						Err(e) => {
+							tracing::warn!(%e, "cannot open audio devices");
+							w.set_audio_error(
+								format!(
+									"Cannot open the microphone or speakers: {e}. Pick another device."
+								)
+								.into(),
+							);
+						}
+					}
+				});
+			});
+		});
 	}
 
 	pub(crate) fn open_settings(&self) {
@@ -92,6 +96,7 @@ impl Ui {
 			} else if let Some(a) = self.audio.borrow().as_ref() {
 				a.apply(&after.audio);
 			}
+			// A failed device leaves the error up until a start succeeds.
 		}
 		if after.hotkeys != before.hotkeys {
 			self.apply_hotkeys();

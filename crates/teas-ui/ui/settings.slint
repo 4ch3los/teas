@@ -624,7 +624,8 @@ export component FirstRun inherits Rectangle {
                 placeholder: "Nickname";
                 touch: root.touch;
                 text: root.data.nickname;
-                init => { self.focus(); }
+                // On phones the keyboard only opens for a tap, so do not half-focus the field.
+                init => { if (!root.touch) { self.focus(); } }
                 edited => {
                     root.data.nickname = self.text;
                     root.changed();

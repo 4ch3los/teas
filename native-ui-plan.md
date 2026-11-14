@@ -4,7 +4,7 @@ Status: phase 1 done for the CLI, phase 2 under way, phase 0 exit still open; up
 
 ## Current state (14 November 2026)
 
-**Summary:** the headless client is complete for "Connecting" and "Text chat" (phase 1), tested on sessions recorded from a real server. Phase 2 has whisper and a latency baseline. The owner decided on 14 November 2026 to keep Slint, so the SwiftUI fallback (section 3) is off the table. Phase 3 is built: design mockups, the restyled main window, start screen and connect flow, server and chat tabs, first-run setup, settings, voice on by default, global shortcuts, notifications and the menu bar extra. Its exit needs people: daily use with voice on a Mac, and the same flows on an iOS device. What is left of phase 0 still needs people: a real voice call and a run on an iOS device.
+**Summary:** the headless client is complete for "Connecting" and "Text chat" (phase 1), tested on sessions recorded from a real server. Phase 2 has whisper and a latency baseline. The owner decided on 14 November 2026 to keep Slint, so the SwiftUI fallback (section 3) is off the table. Phase 3 is built: design mockups, the restyled main window, start screen and connect flow, server and chat tabs, first-run setup, settings, voice on by default, global shortcuts, notifications and the menu bar extra. Voice from the app was checked end to end against the test server on the Mac with real devices and in the iOS simulator. What is left of the phase 3 exit needs people: daily use on a Mac and a run on a real iOS device (signing, open decision 1).
 
 ### Phase 0: setup and prototypes
 
@@ -48,7 +48,8 @@ Not in phase 1, by plan: link previews (phase 4) and every UI screen for these f
 - Whisper to clients and channels in the client and CLI; `scripts/e2e-whisper.sh` checks it end to end (target hears it, the channel does not).
 - Latency baseline without audio devices (`scripts/latency.sh`): about 40–60 ms from capture to decoded playback on the local server. Longer runs keep that median but show a tail: about 9 % of bursts take 100–220 ms, in 20 ms steps, which suggests the jitter buffer (to investigate).
 - Soak test (`scripts/soak.sh`): a 10-minute tone session through the headless CLI, with 0.08 % dropout frames, pitch steady and memory flat. This covers the CLI half of the exit without devices.
-- **Open:** a real voice call between two people, latency and quality compared with the official client, the pipeline on an iOS device.
+- iOS audio session (`IosSession` in `teas-audio`): play and record, voice-chat mode, speaker by default, Bluetooth headsets, 48 kHz preferred. Before it, opening the microphone failed on iOS. It is the one place the workspace allows `unsafe` (objc2's AVAudioSession bindings), scoped to iOS.
+- **Open:** a real voice call between two people, latency and quality compared with the official client, a real iOS device.
 
 ### Phase 3: core UI — built, exit open
 
@@ -66,13 +67,15 @@ Not in phase 1, by plan: link previews (phase 4) and every UI screen for these f
 | Notifications | System notifications (`notify-rust`, desktop) for pokes, private messages and mentions of the nickname, each switchable; not for the chat on screen |
 | Menu bar extra | Status line, mute microphone, mute speakers, away, open, settings, quit (disconnects every tab) |
 | Phones | All of the above in the compact layout, without tray and hotkeys; first-run setup and settings checked in the iOS simulator |
-| Open for the exit | Daily use with voice on a Mac (not tried with real devices from the UI yet); an iOS device run. In the iOS simulator the audio devices do not open ("Invalid property value"): the iOS audio session in `teas-audio` is still a no-op (phase 2). Text fields focused from code do not bring up the iOS keyboard until tapped |
+| Voice, checked | 14 November 2026, against the test server with two CLI clients (one sending a 440 Hz tone, one listening). **Mac, real devices:** the app played the tone (talking ring on the sender) and its microphone reached the listener. **iOS simulator:** the same in both directions, after the iOS audio session above. Devices open on a background thread: on iOS the microphone prompt needs the main thread, and blocking it had frozen the app |
+| Fixed after the check | Our own row shows the talking ring (the server does not report it, the client does); on phones fields are no longer focused from code, since iOS only opens the keyboard for a tap; the phone status bar shortens its text so the buttons stay on screen |
+| Open for the exit | Daily use by a person on a Mac; a run on a real iOS device (signing, open decision 1). Both need people |
 | Moved to phase 4 | Context menus, command palette, poke dialog, whisper UI, with the rest of section 5 |
 
 ### Next steps
 
 1. Use the app daily with voice on a Mac (phase 3 exit) and a real voice conversation between two people on the test server.
-2. The iOS audio session (`AVAudioSession`) so voice works on iOS, then a run on a real device (decide the bundle id, open decision 1).
+2. A run on a real iOS device (decide the bundle id, open decision 1).
 3. The official client against the same server, for the latency and quality comparison.
 
 **Known issues:**

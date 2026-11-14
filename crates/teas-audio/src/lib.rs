@@ -20,7 +20,7 @@ pub use capture::{CaptureProcessor, Level, TransmitMode, WhisperTarget};
 pub use devices::{DeviceInfo, input_devices, output_devices};
 pub use engine::{AudioEngine, EngineConfig};
 pub use mixer::{Mixer, TalkerId};
-pub use session::{AudioSession, NoopSession, SessionEvent};
+pub use session::{AudioSession, NoopSession, SessionEvent, platform_session};
 pub use tsproto_packets::packets::{InAudioBuf, OutPacket};
 
 /// TeamSpeak uses 48 kHz Opus.

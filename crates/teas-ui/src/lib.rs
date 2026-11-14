@@ -1037,7 +1037,14 @@ impl Ui {
 					self.refresh_tree();
 				}
 			}
-			Notification::OwnTalking { talking } => self.set_status(|s| s.talking = talking),
+			Notification::OwnTalking { talking } => {
+				self.set_status(|s| s.talking = talking);
+				let changed =
+					std::mem::replace(&mut self.view.borrow_mut().own_talking, talking) != talking;
+				if changed {
+					self.refresh_tree();
+				}
+			}
 			Notification::Poke { from_name, text, .. } => {
 				self.push_local("Poke", format!("[b]{from_name}[/b] poked you: {text}"));
 				self.notify(settings_ui::Notify::Poke, format!("{from_name} poked you"), text);

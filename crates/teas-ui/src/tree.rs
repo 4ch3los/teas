@@ -14,6 +14,9 @@ pub struct TreeViewState {
 	pub talking: HashSet<u16>,
 	/// Local playback volume per client, in percent; missing means 100.
 	pub volumes: HashMap<u16, f32>,
+	/// We are sending voice. The server does not report our own talking, so the client
+	/// tells us separately.
+	pub own_talking: bool,
 }
 
 impl TreeViewState {
@@ -80,7 +83,8 @@ pub fn tree_items(state: &ServerState, view: &TreeViewState) -> (Vec<TreeItem>, 
 					id: i32::from(id),
 					depth: depth as i32,
 					name: c.name.as_str().into(),
-					talking: view.talking.contains(&id),
+					talking: view.talking.contains(&id)
+						|| (id == state.own_client && view.own_talking),
 					input_muted: c.input_muted || !c.input_hardware,
 					output_muted: c.output_muted,
 					away: c.away_message.is_some(),
@@ -107,7 +111,19 @@ fn is_rule(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-	use super::is_rule;
+	use super::*;
+
+	#[test]
+	fn own_talking_marks_our_row() {
+		let state = crate::fake::server(40, &mut crate::fake::Rng::new(1));
+		let mut view = TreeViewState::default();
+		let talking = |view: &TreeViewState| -> Vec<i32> {
+			tree_items(&state, view).0.into_iter().filter(|i| i.talking).map(|i| i.id).collect()
+		};
+		assert!(talking(&view).is_empty());
+		view.own_talking = true;
+		assert_eq!(talking(&view), [i32::from(state.own_client)]);
+	}
 
 	#[test]
 	fn rules_and_text() {
