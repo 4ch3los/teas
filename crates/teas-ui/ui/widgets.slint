@@ -1,0 +1,128 @@
+import { Theme } from "theme.slint";
+
+// A round avatar with the first letter of a name. A green ring shows that the person talks.
+export component Avatar inherits Rectangle {
+    in property <string> initial;
+    in property <color> fill;
+    in property <length> size: 20px;
+    in property <bool> talking;
+    width: size;
+    height: size;
+    accessible-role: none;
+
+    if root.talking: Rectangle {
+        x: -4px;
+        y: -4px;
+        width: root.size + 8px;
+        height: root.size + 8px;
+        border-radius: self.width / 2;
+        border-width: 2px;
+        border-color: Theme.talking;
+    }
+    Rectangle {
+        border-radius: root.size / 2;
+        background: root.fill;
+        Text {
+            text: root.initial;
+            color: white;
+            font-size: root.size * 0.46;
+            font-weight: 700;
+            accessible-role: none;
+        }
+    }
+}
+
+// A line icon in one colour.
+export component Icon inherits Image {
+    in property <length> size: 16px;
+    width: size;
+    height: size;
+    image-fit: contain;
+    accessible-role: none;
+}
+
+// A small rounded label, for groups and counts.
+export component Tag inherits Rectangle {
+    in property <string> text;
+    in property <brush> fg: Theme.muted-text;
+    in property <brush> fill: Theme.chip;
+    border-radius: 4px;
+    background: fill;
+    height: 18px;
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        Text { text: root.text; color: root.fg; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+    }
+}
+
+// Toolbar and panel button: an icon with a text label, optionally a toggle.
+export component ToolButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    // Shown to screen readers; also the hint for the shortcut.
+    in property <string> tooltip;
+    // Toggle state for screen readers; the colours below show it.
+    in property <bool> checked;
+    in property <bool> is-toggle;
+    in property <brush> fg: Theme.text;
+    in property <brush> fill: transparent;
+    in property <bool> show-label: true;
+    in property <bool> touch;
+    in property <length> icon-size: 15px;
+    callback clicked();
+
+    min-width: touch ? Theme.touch : 28px;
+    min-height: touch ? Theme.touch : 22px;
+    preferred-height: touch ? Theme.touch : 28px;
+    border-radius: 6px;
+    background: fill;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-description: tooltip;
+    accessible-checkable: is-toggle;
+    accessible-checked: checked;
+    accessible-action-default => { clicked(); }
+    forward-focus: fs;
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    // Hover and press tint over whatever fill the button has.
+    Rectangle {
+        border-radius: root.border-radius;
+        background: ta.pressed ? (Theme.dark ? #ffffff1c : #0000001a) : ta.has-hover ? (Theme.dark ? #ffffff0e : #0000000b) : transparent;
+    }
+    // Visible focus ring for keyboard users.
+    Rectangle {
+        border-radius: root.border-radius;
+        border-width: fs.has-focus ? 2px : 0px;
+        border-color: Theme.accent;
+    }
+    HorizontalLayout {
+        padding-left: root.show-label ? 10px : 6px;
+        padding-right: root.show-label ? 10px : 6px;
+        spacing: 7px;
+        alignment: center;
+        Rectangle {
+            width: root.icon-size;
+            Icon { source: root.icon; size: root.icon-size; colorize: root.fg; }
+        }
+        if root.show-label: Text {
+            text: root.label;
+            color: root.fg;
+            font-weight: 600;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        clicked => {
+            fs.focus();
+            root.clicked();
+        }
+    }
+}

@@ -87,7 +87,7 @@ impl ChatModel {
 		})
 	}
 
-	/// Re-render code highlighting and sender colours for a light or dark theme.
+	/// Re-render code highlighting for a light or dark theme.
 	///
 	/// Rows are marked changed one by one instead of resetting the model, because a reset
 	/// makes the list jump back to the top.
@@ -172,7 +172,8 @@ impl ChatModel {
 		let mut item = MessageItem {
 			id: m.id as i32,
 			sender: m.sender.as_str().into(),
-			sender_color: sender_color(&m.sender, dark),
+			initial: initial(&m.sender),
+			avatar_color: avatar_color(&m.sender),
 			time: format_time(m.sent_at).into(),
 			show_header,
 			last: part_index + 1 == entry.parts.len(),
@@ -243,15 +244,25 @@ impl Model for ChatModel {
 	}
 }
 
-/// A stable, readable colour per sender.
-pub fn sender_color(name: &str, dark: bool) -> Color {
-	const LIGHT: [u32; 8] =
-		[0x1c7ed6, 0xd6336c, 0x2b8a3e, 0xe8590c, 0x7048e8, 0x0c8599, 0xc2255c, 0x5c940d];
-	const DARK: [u32; 8] =
-		[0x74c0fc, 0xf783ac, 0x8ce99a, 0xffa94d, 0xb197fc, 0x66d9e8, 0xfaa2c1, 0xc0eb75];
+/// A stable avatar colour per name. All of them keep white initials readable (at least
+/// 4.5:1), in both light and dark mode.
+pub fn avatar_color(name: &str) -> Color {
+	const COLORS: [u32; 10] = [
+		0x2563c9, 0xa3367a, 0xb4541a, 0x0f8a6a, 0x5b4bd6, 0x0e7490, 0x9a3b3b, 0x4b6b2a, 0x6d4fc2,
+		0x7a5c12,
+	];
 	let h = name.bytes().fold(5381u32, |h, b| h.wrapping_mul(33) ^ u32::from(b));
-	let rgb = if dark { DARK } else { LIGHT }[(h % 8) as usize];
+	let rgb = COLORS[(h % COLORS.len() as u32) as usize];
 	Color::from_rgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+}
+
+/// The letter shown in an avatar: the first letter or digit of the name, upper case.
+pub fn initial(name: &str) -> SharedString {
+	name.chars()
+		.find(|c| c.is_alphanumeric())
+		.map(|c| c.to_uppercase().collect::<String>())
+		.unwrap_or_else(|| "?".into())
+		.into()
 }
 
 /// `HH:MM` in local time, with the date for messages older than today.

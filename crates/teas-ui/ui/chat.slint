@@ -1,74 +1,98 @@
-import { ListView, LineEdit, Button } from "std-widgets.slint";
+import { ListView } from "std-widgets.slint";
 import { MessageItem, SegmentKind } from "types.slint";
-import { Theme } from "theme.slint";
+import { Theme, Icons } from "theme.slint";
+import { Avatar, Icon } from "widgets.slint";
 
-component MessageRow inherits VerticalLayout {
+component MessageRow inherits HorizontalLayout {
     in property <MessageItem> msg;
+    in property <bool> touch;
     callback link-clicked(string);
 
-    padding-left: Theme.gutter;
-    padding-right: Theme.gutter;
-    padding-top: msg.show-header ? 10px : 2px;
+    property <length> avatar-size: touch ? 32px : 28px;
+
+    padding-left: touch ? 16px : 20px;
+    padding-right: touch ? 16px : 20px;
+    padding-top: msg.show-header ? 12px : 2px;
     padding-bottom: msg.last ? 2px : 0px;
-    spacing: 3px;
+    spacing: touch ? 10px : 12px;
 
     accessible-role: list-item;
     accessible-label: (msg.show-header ? msg.sender + ", " + msg.time + ": " : "") + msg.plain;
 
-    if msg.show-header: HorizontalLayout {
-        spacing: 8px;
-        Text {
-            text: msg.sender;
-            color: msg.sender-color;
-            font-weight: 700;
-        }
-        Text {
-            text: msg.time;
-            color: Theme.muted-text;
-            font-size: 11px;
-            vertical-alignment: bottom;
-            horizontal-stretch: 1;
+    // Avatar column; continuation rows keep the indent.
+    Rectangle {
+        width: root.avatar-size;
+        if msg.show-header: Avatar {
+            y: 2px;
+            size: root.avatar-size;
+            initial: msg.initial;
+            fill: msg.avatar-color;
         }
     }
 
-    if msg.kind == SegmentKind.text: StyledText {
-        text: msg.text;
-        default-color: Theme.text;
-        link-color: Theme.link;
-        link-clicked(url) => { root.link-clicked(url); }
-    }
+    VerticalLayout {
+        spacing: 3px;
+        horizontal-stretch: 1;
 
-    if msg.kind == SegmentKind.code: Rectangle {
-        background: Theme.code-bg;
-        border-radius: 6px;
-        border-width: 1px;
-        border-color: Theme.border;
-        VerticalLayout {
-            padding: 8px;
-            spacing: 4px;
-            if msg.language != "": Text {
-                text: msg.language;
-                color: Theme.muted-text;
-                font-size: 10px;
+        if msg.show-header: HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: msg.sender;
+                color: Theme.text;
+                font-weight: 600;
             }
-            StyledText {
-                text: msg.text;
-                default-color: Theme.text;
-                default-font-family: Theme.mono-font;
-                default-font-size: 12px;
+            Text {
+                text: msg.time;
+                color: Theme.dim-text;
+                font-size: 11.5px;
+                vertical-alignment: bottom;
+                horizontal-stretch: 1;
             }
         }
-    }
 
-    if msg.kind == SegmentKind.image: HorizontalLayout {
-        alignment: start;
-        Image {
-            source: msg.image;
-            max-width: 320px;
-            max-height: 240px;
-            image-fit: contain;
-            accessible-role: image;
-            accessible-label: "Image from " + root.msg.sender;
+        if msg.kind == SegmentKind.text: StyledText {
+            text: msg.text;
+            default-color: Theme.text;
+            link-color: Theme.link;
+            link-clicked(url) => { root.link-clicked(url); }
+        }
+
+        if msg.kind == SegmentKind.code: Rectangle {
+            background: Theme.code-bg;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.border;
+            VerticalLayout {
+                padding: 10px;
+                spacing: 4px;
+                if msg.language != "": Text {
+                    text: msg.language;
+                    color: Theme.dim-text;
+                    font-size: 11px;
+                }
+                StyledText {
+                    text: msg.text;
+                    default-color: Theme.text;
+                    default-font-family: Theme.mono-font;
+                    default-font-size: 12px;
+                }
+            }
+        }
+
+        if msg.kind == SegmentKind.image: HorizontalLayout {
+            alignment: start;
+            Rectangle {
+                border-radius: 8px;
+                clip: true;
+                max-width: 320px;
+                max-height: 240px;
+                Image {
+                    source: msg.image;
+                    image-fit: contain;
+                    accessible-role: image;
+                    accessible-label: "Image from " + root.msg.sender;
+                }
+            }
         }
     }
 }
@@ -148,20 +172,37 @@ export component ChatView inherits Rectangle {
     }
 
     VerticalLayout {
-        // Header
+        // Header: the chat tabs. Server and private chats join this strip later.
         if root.show-title: Rectangle {
-            height: 40px;
-            border-width: 0px;
+            height: 38px;
             HorizontalLayout {
-                padding-left: Theme.gutter;
-                padding-right: Theme.gutter;
-                Text {
-                    text: root.title;
-                    font-weight: 700;
-                    font-size: 15px;
-                    vertical-alignment: center;
-                    overflow: elide;
-                    accessible-role: text;
+                padding-left: 12px;
+                padding-right: 12px;
+                alignment: start;
+                Rectangle {
+                    accessible-role: tab;
+                    accessible-label: root.title;
+                    accessible-item-selected: true;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 7px;
+                        Rectangle {
+                            width: 14px;
+                            Icon { source: Icons.chat; size: 14px; colorize: Theme.text; }
+                        }
+                        Text {
+                            text: root.title;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    Rectangle {
+                        y: parent.height - 2px;
+                        height: 2px;
+                        background: Theme.accent;
+                    }
                 }
             }
             Rectangle {
@@ -183,17 +224,20 @@ export component ChatView inherits Rectangle {
                 }
                 for m in root.messages: MessageRow {
                     msg: m;
+                    touch: root.touch;
                     link-clicked(url) => { root.link-clicked(url); }
                 }
             }
 
             if root.loading-older: Rectangle {
                 y: 6px;
-                height: 22px;
-                width: 160px;
-                border-radius: 11px;
-                background: Theme.selection;
-                Text { text: "Loading older messages…"; font-size: 11px; color: Theme.muted-text; }
+                height: 24px;
+                width: 180px;
+                border-radius: 12px;
+                background: Theme.raised;
+                border-width: 1px;
+                border-color: Theme.border;
+                Text { text: "Loading older messages…"; font-size: 11.5px; color: Theme.muted-text; }
             }
 
             if !root.at-bottom: Rectangle {
@@ -202,49 +246,104 @@ export component ChatView inherits Rectangle {
                 width: root.touch ? Theme.touch : 32px;
                 height: self.width;
                 border-radius: self.width / 2;
-                background: Theme.accent;
-                drop-shadow-blur: 6px;
-                drop-shadow-color: #0004;
+                background: Theme.accent-fill;
+                drop-shadow-blur: 8px;
+                drop-shadow-offset-y: 2px;
+                drop-shadow-color: #0005;
                 accessible-role: button;
                 accessible-label: "Scroll to newest message";
                 accessible-action-default => { root.scroll-to-bottom(); }
-                Text { text: "↓"; color: white; font-weight: 700; }
+                Icon { source: Icons.arrow-down; size: 16px; colorize: white; }
                 TouchArea { clicked => { root.scroll-to-bottom(); } }
             }
 
             if drop.has-drag: Rectangle {
-                background: #3b82f633;
+                background: Theme.accent-soft;
+                opacity: 0.92;
                 border-width: 2px;
                 border-color: Theme.accent;
-                border-radius: 8px;
-                Text { text: "Drop files to upload to this channel"; font-weight: 600; }
+                border-radius: 10px;
+                Text { text: "Drop files to upload to this channel"; font-weight: 600; color: Theme.text; }
             }
         }
 
         // Composer
         HorizontalLayout {
-            padding: 8px;
-            spacing: 8px;
-            input := LineEdit {
-                placeholder-text: "Message " + root.title;
-                accessible-label: "Message text";
-                height: root.touch ? Theme.touch : 30px;
-                accepted(text) => {
-                    if (text != "") {
-                        root.send(text);
-                        self.text = "";
-                        root.scroll-to-bottom();
+            padding-left: root.touch ? 12px : 16px;
+            padding-right: root.touch ? 12px : 16px;
+            padding-top: 8px;
+            padding-bottom: root.touch ? 8px : 12px;
+            Rectangle {
+                height: root.touch ? Theme.touch : 40px;
+                border-radius: root.touch ? self.height / 2 : 10px;
+                background: Theme.raised;
+                border-width: input.has-focus ? 1.5px : 1px;
+                border-color: input.has-focus ? Theme.accent : Theme.border-strong;
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 5px;
+                    spacing: 6px;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        if input.text == "": Text {
+                            x: 0;
+                            width: parent.width;
+                            text: "Message " + root.title;
+                            color: Theme.dim-text;
+                            font-size: root.touch ? 15px : 13px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            accessible-role: none;
+                        }
+                        input := TextInput {
+                            single-line: true;
+                            vertical-alignment: center;
+                            color: Theme.text;
+                            font-size: root.touch ? 15px : 13px;
+                            accessible-role: text-input;
+                            accessible-label: "Message text";
+                            accepted => {
+                                if (self.text != "") {
+                                    root.send(self.text);
+                                    self.text = "";
+                                    root.scroll-to-bottom();
+                                }
+                            }
+                        }
                     }
-                }
-            }
-            Button {
-                text: "Send";
-                enabled: input.text != "";
-                height: root.touch ? Theme.touch : 30px;
-                clicked => {
-                    root.send(input.text);
-                    input.text = "";
-                    root.scroll-to-bottom();
+                    Rectangle {
+                        width: root.touch ? 36px : 30px;
+                        Rectangle {
+                            width: parent.width;
+                            height: self.width;
+                            border-radius: root.touch ? self.width / 2 : 7px;
+                            background: input.text != "" ? Theme.accent-fill : Theme.chip;
+                            accessible-role: button;
+                            accessible-label: "Send";
+                            accessible-description: "Send message (Return)";
+                            accessible-enabled: input.text != "";
+                            accessible-action-default => {
+                                if (input.text != "") {
+                                    root.send(input.text);
+                                    input.text = "";
+                                    root.scroll-to-bottom();
+                                }
+                            }
+                            Icon {
+                                source: Icons.send;
+                                size: 15px;
+                                colorize: input.text != "" ? white : Theme.dim-text;
+                            }
+                            TouchArea {
+                                enabled: input.text != "";
+                                clicked => {
+                                    root.send(input.text);
+                                    input.text = "";
+                                    root.scroll-to-bottom();
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

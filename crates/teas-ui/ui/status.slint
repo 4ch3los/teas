@@ -1,48 +1,8 @@
 import { StatusInfo, LinkState } from "types.slint";
-import { Theme } from "theme.slint";
+import { Theme, Icons } from "theme.slint";
+import { Icon, ToolButton } from "widgets.slint";
 
-component ToggleButton inherits Rectangle {
-    in property <string> icon;
-    in property <string> label;
-    in property <bool> active;
-    in property <bool> warn;
-    in property <bool> touch;
-    in property <string> tooltip;
-    callback clicked();
-
-    min-width: touch ? Theme.touch : 28px;
-    height: touch ? Theme.touch : 24px;
-    border-radius: 6px;
-    background: warn ? #d6393933 : ta.has-hover ? Theme.hover : transparent;
-    accessible-role: button;
-    accessible-label: label;
-    accessible-checked: active;
-    accessible-description: tooltip;
-    accessible-action-default => { clicked(); }
-    forward-focus: fs;
-    fs := FocusScope {
-        key-pressed(e) => {
-            if (e.text == " " || e.text == "\n") { root.clicked(); return accept; }
-            return reject;
-        }
-    }
-    // Visible focus ring for keyboard users.
-    Rectangle {
-        border-width: fs.has-focus ? 2px : 0px;
-        border-color: Theme.accent;
-        border-radius: 6px;
-    }
-    HorizontalLayout {
-        padding-left: 6px;
-        padding-right: 6px;
-        spacing: 4px;
-        Text { text: icon; vertical-alignment: center; color: warn ? Theme.danger : Theme.text; }
-        if !touch: Text { text: label; vertical-alignment: center; font-size: 11px; color: warn ? Theme.danger : Theme.muted-text; }
-    }
-    ta := TouchArea { clicked => { fs.focus(); root.clicked(); } }
-}
-
-// Our own state, always visible: server, channel, connection, microphone, speakers.
+// Our own state, always visible: connection, server and channel, ping, microphone, speakers.
 export component StatusBar inherits Rectangle {
     in property <StatusInfo> status;
     in property <bool> touch;
@@ -50,33 +10,42 @@ export component StatusBar inherits Rectangle {
     callback toggle-speakers();
     callback push-to-talk(bool);
 
-    height: touch ? 52px : 30px;
-    background: Theme.sidebar;
+    property <brush> link-color: status.link == LinkState.connected ? Theme.talking
+        : status.link == LinkState.failed ? Theme.danger
+        : status.link == LinkState.offline ? Theme.dim-text : Theme.warning;
+
+    height: touch ? 56px : 30px;
+    background: Theme.chrome;
     accessible-role: groupbox;
     accessible-label: "Status";
 
     Rectangle { y: 0; height: 1px; background: Theme.border; }
 
     HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
-        spacing: 10px;
+        padding-left: 14px;
+        padding-right: touch ? 10px : 8px;
+        padding-top: touch ? 6px : 3px;
+        padding-bottom: touch ? 6px : 3px;
+        spacing: touch ? 8px : 12px;
 
+        // Connection: a filled dot when settled, a ring while (re)connecting.
         Rectangle {
-            width: 10px;
+            width: 8px;
             Rectangle {
                 width: 8px;
                 height: 8px;
                 border-radius: 4px;
-                background: status.link == LinkState.connected ? Theme.talking
-                    : status.link == LinkState.failed ? Theme.danger
-                    : status.link == LinkState.offline ? Theme.muted-text : Theme.warning;
+                background: status.link == LinkState.connecting || status.link == LinkState.reconnecting ? transparent : root.link-color;
+                border-width: status.link == LinkState.connecting || status.link == LinkState.reconnecting ? 2px : 0px;
+                border-color: root.link-color;
             }
         }
         Text {
             text: status.link-text;
             vertical-alignment: center;
             font-size: 12px;
+            font-weight: 600;
+            color: status.link == LinkState.failed ? Theme.danger : Theme.text;
             accessible-role: text;
         }
         Text {
@@ -87,40 +56,73 @@ export component StatusBar inherits Rectangle {
             overflow: elide;
             horizontal-stretch: 1;
         }
-        if status.ping >= 0 && !touch: Text {
-            text: status.ping + " ms";
-            color: Theme.muted-text;
-            vertical-alignment: center;
-            font-size: 11px;
-        }
-        if touch: Rectangle {
-            width: 120px;
-            height: Theme.touch;
-            border-radius: 22px;
-            background: ptt.pressed ? Theme.talking : Theme.selection;
-            accessible-role: button;
-            accessible-label: "Push to talk";
-            Text { text: ptt.pressed ? "Talking…" : "Hold to talk"; }
-            ptt := TouchArea {
-                changed pressed => { root.push-to-talk(self.pressed); }
+
+        if status.ping >= 0 && !touch: HorizontalLayout {
+            spacing: 6px;
+            Rectangle {
+                width: 13px;
+                Icon {
+                    source: Icons.signal;
+                    size: 13px;
+                    colorize: status.ping < 80 ? Theme.talking : status.ping < 200 ? Theme.warning : Theme.danger;
+                }
+            }
+            Text {
+                text: status.ping + " ms";
+                color: Theme.muted-text;
+                vertical-alignment: center;
+                font-size: 12px;
             }
         }
-        ToggleButton {
+        if !touch: Rectangle {
+            width: 1px;
+            Rectangle { height: 14px; background: Theme.border; }
+        }
+
+        if touch: Rectangle {
+            width: 132px;
+            Rectangle {
+                height: Theme.touch;
+                border-radius: self.height / 2;
+                background: ptt.pressed ? Theme.talking : Theme.raised;
+                border-width: 1px;
+                border-color: ptt.pressed ? Theme.talking : Theme.border-strong;
+                accessible-role: button;
+                accessible-label: "Push to talk";
+                Text {
+                    text: ptt.pressed ? "Talking…" : "Hold to talk";
+                    font-weight: 600;
+                    color: ptt.pressed ? #0b1a10 : Theme.text;
+                }
+                ptt := TouchArea {
+                    changed pressed => { root.push-to-talk(self.pressed); }
+                }
+            }
+        }
+        ToolButton {
             touch: root.touch;
-            icon: status.input-muted ? "🚫" : "🎙";
-            label: status.input-muted ? "Mic off" : "Mic on";
-            tooltip: "Toggle microphone (⌘⇧M)";
-            active: !status.input-muted;
-            warn: status.input-muted;
+            show-label: !root.touch;
+            icon-size: root.touch ? 20px : 14px;
+            icon: status.input-muted ? Icons.mic-off : Icons.mic;
+            label: status.input-muted ? "Mic muted" : status.talking ? "Talking" : "Mic live";
+            tooltip: "Mute or unmute microphone (⌘⇧M)";
+            is-toggle: true;
+            checked: status.input-muted;
+            fg: status.input-muted ? Theme.danger : Theme.talking-text;
+            fill: root.touch ? (status.input-muted ? Theme.danger-soft : Theme.talking-soft) : transparent;
             clicked => { root.toggle-mic(); }
         }
-        ToggleButton {
+        ToolButton {
             touch: root.touch;
-            icon: status.output-muted ? "🔇" : "🔊";
-            label: status.output-muted ? "Sound off" : "Sound on";
-            tooltip: "Toggle speakers (⌘⇧D)";
-            active: !status.output-muted;
-            warn: status.output-muted;
+            show-label: !root.touch;
+            icon-size: root.touch ? 20px : 14px;
+            icon: status.output-muted ? Icons.headphones-off : Icons.speaker;
+            label: status.output-muted ? "Speakers muted" : "Speakers on";
+            tooltip: "Mute or unmute speakers (⌘⇧D)";
+            is-toggle: true;
+            checked: status.output-muted;
+            fg: status.output-muted ? Theme.danger : Theme.text;
+            fill: root.touch ? (status.output-muted ? Theme.danger-soft : Theme.raised) : transparent;
             clicked => { root.toggle-speakers(); }
         }
     }

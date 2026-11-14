@@ -23,6 +23,10 @@ export struct TreeItem {
     away: bool,
     is-self: bool,
     country: string,
+    away-message: string,
+    // Avatar: first letter of the name on a colour derived from it.
+    initial: string,
+    avatar-color: color,
 }
 
 export enum SegmentKind { text, code, image }
@@ -34,7 +38,8 @@ export enum SegmentKind { text, code, image }
 export struct MessageItem {
     id: int,
     sender: string,
-    sender-color: color,
+    initial: string,
+    avatar-color: color,
     time: string,
     show-header: bool,
     // Last row of the message: adds spacing below.
@@ -58,6 +63,27 @@ export struct StatusInfo {
     input-muted: bool,
     output-muted: bool,
     talking: bool,
+    away: bool,
+    nickname: string,
     // Round-trip time in ms; negative when unknown.
     ping: int,
+}
+
+export enum DetailsKind { none, channel, client }
+
+// What the details panel shows for the selected tree row.
+export struct DetailsInfo {
+    kind: DetailsKind,
+    id: int,
+    heading: string,
+    // One line under the heading, for example "Talking in Lobby".
+    subtitle: string,
+    initial: string,
+    avatar-color: color,
+    talking: bool,
+    away: bool,
+    is-self: bool,
+    body: styled-text,
+    // Local playback volume in percent (clients only).
+    volume: float,
 }

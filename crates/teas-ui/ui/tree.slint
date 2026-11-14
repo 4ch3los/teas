@@ -1,13 +1,12 @@
 import { ListView } from "std-widgets.slint";
 import { TreeItem, RowKind, SpacerAlign } from "types.slint";
-import { Theme } from "theme.slint";
+import { Theme, Icons } from "theme.slint";
+import { Avatar, Icon } from "widgets.slint";
 
-component Dot inherits Rectangle {
-    in property <brush> fill;
-    width: 8px;
-    height: 8px;
-    border-radius: 4px;
-    background: fill;
+// A thin rule for spacer rows.
+component Rule inherits Rectangle {
+    horizontal-stretch: 1;
+    Rectangle { height: 1px; background: Theme.border; }
 }
 
 component TreeRow inherits Rectangle {
@@ -22,18 +21,28 @@ component TreeRow inherits Rectangle {
     pure callback drag-data(int) -> data-transfer;
     callback client-dropped(data-transfer, int);
 
-    height: touch ? Theme.touch : Theme.row-height;
-    background: selected ? Theme.selection : drop.has-drag ? Theme.hover : ta.has-hover ? Theme.hover : transparent;
-    border-radius: 4px;
+    property <bool> is-channel: item.kind == RowKind.channel;
+    property <bool> is-client: item.kind == RowKind.client;
+    property <length> indent: (touch ? 16px : 10px) + item.depth * (touch ? 20px : 18px);
+
+    height: item.kind == RowKind.spacer ? (touch ? 32px : 26px) : touch ? Theme.touch : Theme.row-height;
+    background: selected ? Theme.selection : drop.has-drag ? Theme.accent-soft : ta.has-hover ? Theme.hover : transparent;
 
     accessible-role: list-item;
-    accessible-label: item.kind == RowKind.channel
+    accessible-label: is-channel
         ? (item.name + ", channel, " + item.client-count + " users" + (item.locked ? ", password protected" : "") + (item.is-current ? ", current channel" : ""))
-        : item.kind == RowKind.client
-            ? (item.name + (item.is-self ? ", you" : "") + (item.talking ? ", talking" : "") + (item.input-muted ? ", microphone muted" : "") + (item.away ? ", away" : ""))
+        : is-client
+            ? (item.name + (item.is-self ? ", you" : "") + (item.talking ? ", talking" : "") + (item.input-muted ? ", microphone muted" : "") + (item.output-muted ? ", speakers muted" : "") + (item.away ? ", away" : "") + (item.away-message != "" ? ": " + item.away-message : ""))
             : item.name;
     accessible-item-selected: selected;
     accessible-action-default => { clicked(); }
+
+    // Selection marker on the leading edge.
+    if root.selected: Rectangle {
+        x: 0;
+        width: 2px;
+        background: Theme.accent;
+    }
 
     ta := TouchArea {
         clicked => { root.clicked(); }
@@ -46,7 +55,7 @@ component TreeRow inherits Rectangle {
     }
 
     drop := DropArea {
-        enabled: item.kind == RowKind.channel;
+        enabled: root.is-channel;
         can-drop(e) => { return DragAction.move; }
         dropped(e) => {
             root.client-dropped(e.data, item.id);
@@ -54,92 +63,137 @@ component TreeRow inherits Rectangle {
         }
     }
 
-    if item.kind == RowKind.client: DragArea {
+    if root.is-client: DragArea {
         allow-move: true;
         data: root.drag-data(item.id);
     }
 
-    HorizontalLayout {
-        padding-left: 6px + item.depth * 16px;
-        padding-right: 8px;
+    // ---- Spacer: a labelled rule, aligned like the server asks ------------------------
+    if item.kind == RowKind.spacer: HorizontalLayout {
+        padding-left: root.indent + 22px;
+        padding-right: 24px;
+        spacing: 10px;
+        if item.name == "" || item.align == SpacerAlign.center || item.align == SpacerAlign.right: Rule { }
+        if item.name != "": Text {
+            text: item.name;
+            color: Theme.dim-text;
+            font-size: 11px;
+            font-weight: 600;
+            letter-spacing: 0.6px;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: item.align == SpacerAlign.repeat ? 1 : 0;
+        }
+        if item.name != "" && (item.align == SpacerAlign.center || item.align == SpacerAlign.left): Rule { }
+    }
+
+    // ---- Channel ---------------------------------------------------------------------
+    if root.is-channel: HorizontalLayout {
+        padding-left: root.indent;
+        padding-right: 16px;
         spacing: 6px;
 
-        // Spacer rows are just text, aligned like the server asks.
-        if item.kind == RowKind.spacer: Text {
-            text: item.name;
-            color: Theme.muted-text;
-            vertical-alignment: center;
-            horizontal-alignment: item.align == SpacerAlign.center ? TextHorizontalAlignment.center
-                : item.align == SpacerAlign.right ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
-            overflow: elide;
-        }
-
-        if item.kind == RowKind.channel: Rectangle {
+        Rectangle {
             width: 14px;
-            Text {
-                text: item.has-children ? (item.collapsed ? "▸" : "▾") : "";
-                color: Theme.muted-text;
-                vertical-alignment: center;
+            if item.has-children: Icon {
+                source: item.collapsed ? Icons.chevron-right : Icons.chevron-down;
+                size: 12px;
+                colorize: Theme.dim-text;
             }
             TouchArea {
                 enabled: item.has-children;
                 clicked => { root.toggle(); }
             }
         }
-
-        if item.kind == RowKind.channel: Text {
-            text: item.locked ? "🔒" : "#";
-            color: item.is-current ? Theme.accent : Theme.muted-text;
-            vertical-alignment: center;
-            width: 14px;
-            accessible-role: none;
+        Rectangle {
+            width: root.touch ? 17px : 15px;
+            Icon {
+                size: parent.width;
+                source: item.locked ? Icons.lock : item.is-current ? Icons.channel-filled : Icons.channel;
+                colorize: item.locked ? Theme.warning : item.is-current ? Theme.accent : Theme.dim-text;
+            }
         }
-
-        if item.kind == RowKind.channel: Text {
+        Text {
             text: item.name;
-            font-weight: item.is-current ? 600 : 400;
+            font-weight: item.is-current ? 700 : 500;
+            font-size: root.touch ? 15px : 13px;
             color: Theme.text;
             vertical-alignment: center;
             overflow: elide;
             horizontal-stretch: 1;
         }
-
-        if item.kind == RowKind.channel && item.client-count > 0: Text {
+        if item.client-count > 0: Text {
             text: item.client-count;
-            color: Theme.muted-text;
-            font-size: 11px;
+            color: Theme.dim-text;
+            font-size: 12px;
             vertical-alignment: center;
         }
+    }
 
-        if item.kind == RowKind.client: Rectangle {
-            width: 14px;
-            Dot {
-                fill: item.talking ? Theme.talking : item.away ? Theme.warning : item.input-muted ? Theme.danger : Theme.muted-text;
+    // ---- Client ----------------------------------------------------------------------
+    if root.is-client: HorizontalLayout {
+        padding-left: root.indent + 2px;
+        padding-right: 16px;
+        spacing: 8px;
+
+        Rectangle {
+            width: root.touch ? 26px : 20px;
+            Avatar {
+                size: parent.width;
+                initial: item.initial;
+                fill: item.avatar-color;
+                talking: item.talking;
             }
         }
-
-        if item.kind == RowKind.client: Text {
-            text: item.name + (item.is-self ? "  (you)" : "");
+        Text {
+            text: item.name;
             color: item.away ? Theme.muted-text : Theme.text;
-            font-weight: item.talking ? 600 : 400;
+            font-weight: item.talking || item.is-self ? 600 : 400;
+            font-size: root.touch ? 15px : 13px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if item.is-self: Text {
+            text: "you";
+            color: Theme.dim-text;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+        if item.talking: Rectangle {
+            width: 14px;
+            Icon { source: Icons.wave; size: 14px; colorize: Theme.talking; }
+        }
+        Text {
+            text: item.away-message;
+            color: Theme.dim-text;
+            font-size: 12px;
+            font-italic: true;
             vertical-alignment: center;
             overflow: elide;
             horizontal-stretch: 1;
         }
-
-        if item.kind == RowKind.client && (item.input-muted || item.output-muted): Text {
-            text: item.output-muted ? "sound off" : "mic off";
-            color: Theme.danger;
-            font-size: 10px;
-            vertical-alignment: center;
+        if item.away: Rectangle {
+            width: 15px;
+            Icon { source: Icons.moon; size: 15px; colorize: Theme.warning; }
+        }
+        if item.input-muted: Rectangle {
+            width: 15px;
+            Icon { source: Icons.mic-off; size: 15px; colorize: Theme.danger; }
+        }
+        if item.output-muted: Rectangle {
+            width: 15px;
+            Icon { source: Icons.headphones-off; size: 15px; colorize: Theme.danger; }
         }
     }
 }
 
-// The channel tree as one virtualised list.
+// The channel tree as one virtualised list, under a header naming the server.
 export component ChannelTree inherits Rectangle {
     in property <[TreeItem]> items;
     in property <bool> touch;
+    in property <string> server-name;
+    // Short line next to the server name, for example "14 online".
+    in property <string> server-meta;
     in-out property <int> selected-index: -1;
     callback select(int);
     callback join(int);
@@ -152,22 +206,52 @@ export component ChannelTree inherits Rectangle {
     accessible-role: list;
     accessible-label: "Channels and users";
 
-    ListView {
-        for item[i] in root.items: TreeRow {
-            item: item;
-            touch: root.touch;
-            selected: i == root.selected-index;
-            clicked => {
-                root.selected-index = i;
-                root.select(i);
+    VerticalLayout {
+        if !root.touch && root.server-name != "": HorizontalLayout {
+            height: 36px;
+            padding-left: 14px;
+            padding-right: 16px;
+            padding-top: 4px;
+            spacing: 8px;
+            Rectangle {
+                width: 16px;
+                Icon { source: Icons.server; size: 16px; colorize: Theme.accent; }
             }
-            double-clicked => {
-                if (item.kind == RowKind.channel) { root.join(item.id); }
+            Text {
+                text: root.server-name;
+                font-weight: 700;
+                font-size: 13.5px;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
             }
-            toggle => { root.toggle(item.id); }
-            menu(p) => { root.context-menu(i, p); }
-            drag-data(id) => { return root.drag-data(id); }
-            client-dropped(d, ch) => { root.client-dropped(d, ch); }
+            Text {
+                text: root.server-meta;
+                color: Theme.dim-text;
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+        }
+        ListView {
+            for item[i] in root.items: TreeRow {
+                item: item;
+                touch: root.touch;
+                selected: i == root.selected-index;
+                clicked => {
+                    // Spacers are decoration, not something to look at.
+                    if (item.kind != RowKind.spacer) {
+                        root.selected-index = i;
+                        root.select(i);
+                    }
+                }
+                double-clicked => {
+                    if (item.kind == RowKind.channel) { root.join(item.id); }
+                }
+                toggle => { root.toggle(item.id); }
+                menu(p) => { root.context-menu(i, p); }
+                drag-data(id) => { return root.drag-data(id); }
+                client-dropped(d, ch) => { root.client-dropped(d, ch); }
+            }
         }
     }
 }

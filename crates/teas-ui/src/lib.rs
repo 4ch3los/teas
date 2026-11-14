@@ -29,8 +29,8 @@ use slint::{
 	VecModel,
 };
 use teas_client::{
-	Action, ChatKey, Client, ClientConfig, ConnectParams, ConnectionId, ConnectionStatus,
-	MessageTarget, Notification, ServerState, TreeRow, VoiceIo,
+	Action, ChannelKind, ChatKey, Client, ClientConfig, ConnectParams, ConnectionId,
+	ConnectionStatus, MessageTarget, Notification, ServerState, TreeRow, VoiceIo,
 };
 
 use teas_store::{Database, Paths};
@@ -135,7 +135,7 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 			let first_page = n.min(2000);
 			let state = fake::server(opts.demo_tree_rows, &mut rng);
 			chat.replace(fake::messages(first_page as usize, n, &mut rng));
-			window.set_chat_title("# Lobby".into());
+			window.set_chat_title("Lobby".into());
 			initial_state = Arc::new(state);
 			Backend::Demo { rng, next_id: n, oldest_allowed: 0 }
 		}
@@ -220,10 +220,7 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 		}
 	});
 	ui.start_timers();
-	window.set_details_heading("Teas prototype".into());
-	window.set_details_body(StyledText::from_markdown(
-		"Select a channel or user to see details\\.\n\nDouble\\-click a channel to join, drag a user onto a channel to move them, drop files on the chat\\.",
-	).unwrap_or_default());
+	window.set_details(empty_details());
 
 	// Start at the newest message once the first layout pass has happened.
 	let weak = window.as_weak();
@@ -289,6 +286,33 @@ impl Ui {
 		let (items, rows) = tree_items(&self.state.borrow(), &self.view.borrow());
 		self.tree_model.set_vec(items);
 		*self.rows.borrow_mut() = rows;
+
+		let (online, me) = {
+			let state = self.state.borrow();
+			let me = state
+				.clients
+				.get(&state.own_client)
+				.map(|c| (c.name.clone(), c.away_message.is_some()));
+			(state.clients.len(), me)
+		};
+		if let Some(w) = self.window() {
+			w.set_server_meta(if online > 0 {
+				format!("{online} online").into()
+			} else {
+				SharedString::new()
+			});
+			if let Some((name, _)) = &me {
+				w.set_self_initial(chat_model::initial(name));
+				w.set_self_color(chat_model::avatar_color(name));
+			}
+		}
+		if let Some((name, away)) = me {
+			self.set_status(|s| {
+				s.nickname = name.into();
+				s.away = away;
+			});
+		}
+		self.refresh_details();
 	}
 
 	fn dispatch(&self, action: Action) {
@@ -361,6 +385,22 @@ impl Ui {
 			ui.set_status(|s| s.output_muted = muted);
 			ui.dispatch(Action::SetOutputMuted(muted));
 		}));
+		w.on_toggle_away(cb!(|ui| {
+			let away = !ui.window().map(|w| w.get_status().away).unwrap_or(false);
+			ui.set_away(away);
+		}));
+		w.on_disconnect(cb!(|ui| {
+			ui.dispatch(Action::Disconnect { connection: ui.connection(), message: None });
+		}));
+		w.on_user_volume(cb!(|ui, id, percent| {
+			let client = id as u16;
+			ui.view.borrow_mut().volumes.insert(client, percent);
+			ui.dispatch(Action::SetUserVolume {
+				connection: ui.connection(),
+				client,
+				volume: percent / 100.0,
+			});
+		}));
 		w.on_push_to_talk(cb!(|ui, pressed| {
 			ui.set_status(|s| s.talking = pressed);
 			ui.dispatch(Action::SetPushToTalk(pressed));
@@ -373,39 +413,48 @@ impl Ui {
 
 	fn show_details(&self, index: i32) {
 		let Some(w) = self.window() else { return };
-		let state = self.state.borrow();
 		let Some(row) = self.rows.borrow().get(index as usize).cloned() else { return };
-		let (heading, body) = match row {
-			TreeRow::Channel { id, .. } => {
-				let ch = &state.channels[&id];
-				let users = state.clients_in(id).len();
-				(
-					ch.name.clone(),
-					format!(
-						"**Users:** {users}\n\n**Password:** {}\n\n{}",
-						if ch.has_password { "yes" } else { "no" },
-						bbcode::escape(&ch.topic)
-					),
-				)
-			}
-			TreeRow::Client { id, .. } => {
-				let c = &state.clients[&id];
-				(
-					c.name.clone(),
-					format!(
-						"**Microphone:** {}\n\n**Speakers:** {}\n\n**Status:** {}",
-						if c.input_muted { "muted" } else { "on" },
-						if c.output_muted { "muted" } else { "on" },
-						c.away_message
-							.as_deref()
-							.map(bbcode::escape)
-							.unwrap_or_else(|| "online".into())
-					),
-				)
-			}
+		let state = self.state.borrow();
+		let view = self.view.borrow();
+		let details = match row {
+			TreeRow::Channel { id, .. } => channel_details(&state, id),
+			TreeRow::Client { id, .. } => client_details(&state, &view, id),
 		};
-		w.set_details_heading(heading.into());
-		w.set_details_body(StyledText::from_markdown(&body).unwrap_or_default());
+		w.set_details(details.unwrap_or_else(empty_details));
+	}
+
+	/// Keep the details panel in step with the tree (talking, away, gone).
+	fn refresh_details(&self) {
+		let Some(w) = self.window() else { return };
+		let current = w.get_details();
+		let state = self.state.borrow();
+		let fresh = match current.kind {
+			DetailsKind::None => return,
+			DetailsKind::Channel => channel_details(&state, current.id as u64),
+			DetailsKind::Client => client_details(&state, &self.view.borrow(), current.id as u16),
+		};
+		let fresh = fresh.unwrap_or_else(empty_details);
+		if fresh != current {
+			w.set_details(fresh);
+		}
+	}
+
+	fn set_away(&self, away: bool) {
+		let message = away.then(String::new);
+		if matches!(*self.backend.borrow(), Backend::Live { .. }) {
+			self.dispatch(Action::SetAway { connection: self.connection(), message });
+		} else {
+			{
+				let mut state = self.state.borrow_mut();
+				let s = Arc::make_mut(&mut state);
+				let own = s.own_client;
+				if let Some(c) = s.clients.get_mut(&own) {
+					c.away_message = message;
+				}
+			}
+			self.refresh_tree();
+		}
+		self.set_status(|s| s.away = away);
 	}
 
 	fn join(&self, channel: u64) {
@@ -454,7 +503,7 @@ impl Ui {
 			.map(|c| c.name.clone())
 			.unwrap_or_default();
 		if let Some(w) = self.window() {
-			w.set_chat_title(format!("# {name}").into());
+			w.set_chat_title(name.as_str().into());
 		}
 		let server = state.name.clone();
 		drop(state);
@@ -669,12 +718,7 @@ impl Ui {
 		let Some(w) = self.window() else { return };
 		match cmd {
 			tray::TrayCommand::ToggleMute => w.invoke_toggle_mic(),
-			tray::TrayCommand::SetAway(away) => {
-				self.dispatch(Action::SetAway {
-					connection: self.connection(),
-					message: away.then(|| "away".to_string()),
-				});
-			}
+			tray::TrayCommand::SetAway(away) => self.set_away(away),
 			tray::TrayCommand::Show => {
 				let _ = w.show();
 			}
@@ -785,6 +829,81 @@ impl Ui {
 			Notification::IdentityCreated { .. } | Notification::IdentityUpgraded { .. } => {}
 		}
 	}
+}
+
+/// The details panel with nothing selected.
+fn empty_details() -> DetailsInfo {
+	DetailsInfo {
+		kind: DetailsKind::None,
+		heading: "Nothing selected".into(),
+		body: StyledText::from_markdown(
+			"Select a channel or user to see details\\.\n\nDouble\\-click a channel to join it, drag a user onto a channel to move them, drop files on the chat\\.",
+		)
+		.unwrap_or_default(),
+		..Default::default()
+	}
+}
+
+fn channel_details(state: &ServerState, id: u64) -> Option<DetailsInfo> {
+	let ch = state.channels.get(&id)?;
+	if matches!(ch.kind, ChannelKind::Spacer { .. }) {
+		return None;
+	}
+	let users = state.clients_in(id).len();
+	let mut subtitle = match users {
+		0 => "Empty".to_string(),
+		1 => "1 person inside".to_string(),
+		n => format!("{n} people inside"),
+	};
+	if ch.has_password {
+		subtitle.push_str(" · password");
+	}
+	if state.own_channel() == Some(id) {
+		subtitle.push_str(" · you are here");
+	}
+	Some(DetailsInfo {
+		kind: DetailsKind::Channel,
+		id: id as i32,
+		heading: ch.name.as_str().into(),
+		subtitle: subtitle.into(),
+		body: StyledText::from_markdown(&bbcode::escape(&ch.topic)).unwrap_or_default(),
+		..Default::default()
+	})
+}
+
+fn client_details(state: &ServerState, view: &TreeViewState, id: u16) -> Option<DetailsInfo> {
+	let c = state.clients.get(&id)?;
+	let channel = state.channels.get(&c.channel).map(|ch| ch.name.as_str()).unwrap_or_default();
+	let talking = view.talking.contains(&id);
+	let subtitle = match (&c.away_message, talking) {
+		(_, true) => format!("Talking in {channel}"),
+		(Some(m), _) if !m.is_empty() => format!("Away: {m}"),
+		(Some(_), _) => "Away".to_string(),
+		(None, false) => format!("In {channel}"),
+	};
+	let mut facts = vec![
+		format!(
+			"**Microphone:** {}",
+			if c.input_muted || !c.input_hardware { "muted" } else { "on" }
+		),
+		format!("**Speakers:** {}", if c.output_muted { "muted" } else { "on" }),
+	];
+	if !c.country_code.is_empty() {
+		facts.push(format!("**Country:** {}", bbcode::escape(&c.country_code)));
+	}
+	Some(DetailsInfo {
+		kind: DetailsKind::Client,
+		id: i32::from(id),
+		heading: c.name.as_str().into(),
+		subtitle: subtitle.into(),
+		initial: chat_model::initial(&c.name),
+		avatar_color: chat_model::avatar_color(&c.name),
+		talking,
+		away: c.away_message.is_some(),
+		is_self: id == state.own_client,
+		body: StyledText::from_markdown(&facts.join("\n\n")).unwrap_or_default(),
+		volume: view.volumes.get(&id).copied().unwrap_or(100.0),
+	})
 }
 
 fn write_bmp(path: &str, buf: &slint::SharedPixelBuffer<slint::Rgba8Pixel>) -> std::io::Result<()> {

@@ -15,6 +15,9 @@ This product includes third-party software:
 - Slint (https://slint.dev), used under the Slint Royalty-free Desktop, Mobile,
   and Web Applications License. Attribution is given in the application's
   About screen as that licence requires.
+- Lucide icons (https://lucide.dev), ISC licence, partly derived from Feather
+  (MIT); the line icons in crates/teas-ui/ui/icons are drawn after them. The
+  notices are in crates/teas-ui/ui/icons/LICENSE.
 
 The full list of dependencies and their licences is produced by
 `cargo deny list` and checked in CI by `cargo deny check licenses`.

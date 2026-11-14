@@ -1,9 +1,10 @@
 //! `ServerState` → rows for the channel tree view.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use teas_client::{ChannelKind, ServerState, SpacerAlign as Align, TreeRow};
 
+use crate::chat_model::{avatar_color, initial};
 use crate::{RowKind, SpacerAlign, TreeItem};
 
 /// Per-tab view state of the tree.
@@ -11,6 +12,8 @@ use crate::{RowKind, SpacerAlign, TreeItem};
 pub struct TreeViewState {
 	pub collapsed: HashSet<u64>,
 	pub talking: HashSet<u16>,
+	/// Local playback volume per client, in percent; missing means 100.
+	pub volumes: HashMap<u16, f32>,
 }
 
 impl TreeViewState {
@@ -41,10 +44,16 @@ pub fn tree_items(state: &ServerState, view: &TreeViewState) -> (Vec<TreeItem>, 
 							Align::Right => SpacerAlign::Right,
 							Align::Repeat => SpacerAlign::Repeat,
 						};
-						let name = if align == SpacerAlign::Repeat && !text.is_empty() {
+						// "---" and the like become a plain rule (empty name); other repeated
+						// text is repeated to fill the row.
+						let name = if align == SpacerAlign::Repeat && is_rule(text) {
+							String::new()
+						} else if align == SpacerAlign::Repeat && !text.is_empty() {
 							text.repeat(80 / text.chars().count().max(1))
 						} else {
-							text.clone()
+							// The view draws the rules, so drop hand-made ones: "— Talk —".
+							text.trim_matches(|c: char| c.is_whitespace() || RULE_CHARS.contains(c))
+								.to_string()
 						};
 						(RowKind::Spacer, name, align)
 					}
@@ -77,10 +86,34 @@ pub fn tree_items(state: &ServerState, view: &TreeViewState) -> (Vec<TreeItem>, 
 					away: c.away_message.is_some(),
 					is_self: id == state.own_client,
 					country: c.country_code.as_str().into(),
+					away_message: c.away_message.as_deref().unwrap_or_default().into(),
+					initial: initial(&c.name),
+					avatar_color: avatar_color(&c.name),
 					..Default::default()
 				}
 			}
 		})
 		.collect();
 	(items, rows)
+}
+
+/// Characters servers use to draw lines in spacer names.
+const RULE_CHARS: &str = "-_=~.*─━═·—–";
+
+/// Spacer text that only draws a line, like `---`, `___` or `...`.
+fn is_rule(text: &str) -> bool {
+	!text.is_empty() && text.chars().all(|c| RULE_CHARS.contains(c))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::is_rule;
+
+	#[test]
+	fn rules_and_text() {
+		assert!(is_rule("---"));
+		assert!(is_rule("─"));
+		assert!(!is_rule(""));
+		assert!(!is_rule("-=Games=-"));
+	}
 }
