@@ -87,3 +87,31 @@ export struct DetailsInfo {
     // Local playback volume in percent (clients only).
     volume: float,
 }
+
+// Which top-level screen the window shows.
+export enum Screen { start, server }
+
+// One bookmark on the start screen.
+export struct BookmarkItem {
+    id: int,
+    name: string,
+    address: string,
+    nickname: string,
+    channel: string,
+    initial: string,
+    color: color,
+    has-password: bool,
+}
+
+// The bookmark editor's fields. `id` is -1 for a new bookmark.
+export struct BookmarkDraft {
+    id: int,
+    name: string,
+    address: string,
+    nickname: string,
+    channel: string,
+    // Empty keeps the saved password; see `clear-password`.
+    password: string,
+    has-password: bool,
+    clear-password: bool,
+}

@@ -49,7 +49,7 @@ export component StatusBar inherits Rectangle {
             accessible-role: text;
         }
         Text {
-            text: status.server == "" ? "" : status.server + "  ›  " + status.channel;
+            text: status.server == "" ? "" : status.channel == "" ? status.server : status.server + "  ›  " + status.channel;
             color: Theme.muted-text;
             vertical-alignment: center;
             font-size: 12px;

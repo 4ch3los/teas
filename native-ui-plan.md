@@ -4,7 +4,7 @@ Status: phase 1 done for the CLI, phase 2 under way, phase 0 exit still open; up
 
 ## Current state (14 November 2026)
 
-**Summary:** the headless client is complete for "Connecting" and "Text chat" (phase 1), tested on sessions recorded from a real server. Phase 2 has whisper and a latency baseline. What is left of phase 0 needs people: the Mac review of the UI and a real voice call. Until the Mac review, no further UI work (section 3, fallback).
+**Summary:** the headless client is complete for "Connecting" and "Text chat" (phase 1), tested on sessions recorded from a real server. Phase 2 has whisper and a latency baseline. Phase 3 has started at the owner's request, ahead of the Mac review: design mockups, the restyled main window and the start screen with the connect flow. What is left of phase 0 still needs people: the Mac review of the UI and a real voice call. The review can still send the UI to the SwiftUI fallback (section 3); the mockups apply to either.
 
 ### Phase 0: setup and prototypes
 
@@ -50,13 +50,23 @@ Not in phase 1, by plan: link previews (phase 4) and every UI screen for these f
 - Soak test (`scripts/soak.sh`): a 10-minute tone session through the headless CLI, with 0.08 % dropout frames, pitch steady and memory flat. This covers the CLI half of the exit without devices.
 - **Open:** a real voice call between two people, latency and quality compared with the official client, the pipeline on an iOS device.
 
+### Phase 3: core UI — under way
+
+| Item | State |
+|---|---|
+| Design | Mockups of every phase 3 screen (desktop dark and light, start, first run, settings, dialogs, menu bar extra, iPhone) on a design canvas. TeamSpeak's layout, modernised |
+| Main window | Done in Slint: theme tokens for light and dark, line icons (after Lucide, ISC), toolbar, tree and details above the chat, avatars with a talking ring, status bar. Away, disconnect and per-user volume wired |
+| Start screen and connect flow | Done: `teas` opens on quick connect, bookmark cards and recent servers (`--demo` for generated data). Bookmark editor (add, edit, delete, saved password), one default identity for quick connect, raised levels saved. Connecting, reconnecting and failed each show a banner with the next action; disconnect returns to the start screen. Checked live against the test server |
+| Channel password prompt | Done: locked channels ask first; a refusal from the server reopens the prompt with the reason. Checked live |
+| Open | Server and chat tabs, first-run setup, audio and general settings, notifications, hotkeys, menu bar extra, context menus, command palette; the same flows on an iOS device |
+
 ### Next steps
 
 1. Mac review of the UI prototype by a person (scrolling, text, focus, VoiceOver, drag and drop, start at the newest message). Decides between Slint and the SwiftUI fallback.
 2. A real voice conversation between two people on the test server.
 3. The official client against the same server, for the latency and quality comparison.
 4. A run on a real iOS device (decide the bundle id, open decision 1).
-5. Then phase 3: the core UI on macOS and iOS, on top of the identities, bookmarks and tabs the client now has.
+5. Phase 3, continued: server tabs and chat tabs, first-run setup, settings.
 
 **Known issues:**
 

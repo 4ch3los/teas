@@ -42,8 +42,8 @@ closed port) and `teas-ui` (BBCode, highlighting, chat model).
    after start-up and its menu (show, mute, away, quit) is polled every 150 ms.
 
 Screenshots were taken with the built-in snapshot aid:
-`TEAS_SNAPSHOT=out.bmp cargo run -p teas-ui --bin teas` (add `--compact` for the mobile
-layout).
+`TEAS_SNAPSHOT=out.bmp cargo run -p teas-ui --bin teas -- --demo` (add `--compact` for the
+mobile layout; since phase 3 the demo data needs `--demo`).
 
 ## Audio round trip against a real server (done 14 November 2026)
 

@@ -4,13 +4,14 @@
 //! [`teas_client::Action`]s. Updates from the client's background threads are posted to the
 //! UI thread with [`slint::invoke_from_event_loop`].
 //!
-//! Phase 0 ships two modes: a demo with generated data (10 000 messages, a 500-row channel
-//! tree) to judge the toolkit, and a live mode that connects to a real server.
+//! Two modes: live (the start screen with bookmarks, then a real server) and a demo with
+//! generated data (10 000 messages, a 500-row channel tree) to judge the toolkit.
 
 pub mod bbcode;
 pub mod chat_model;
 pub mod fake;
 pub mod highlight;
+mod start;
 #[cfg(all(
 	feature = "desktop",
 	any(target_os = "macos", target_os = "windows", target_os = "linux")
@@ -21,7 +22,7 @@ pub mod tree;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use slint::{
@@ -33,7 +34,7 @@ use teas_client::{
 	ConnectionStatus, MessageTarget, Notification, ServerState, TreeRow, VoiceIo,
 };
 
-use teas_store::{Database, Paths};
+use teas_store::{Database, IdentityId};
 
 use crate::chat_model::{ChatModel, RawMessage};
 use crate::fake::Rng;
@@ -44,7 +45,9 @@ slint::include_modules!();
 /// How to start the UI.
 #[derive(Clone, Debug, Default)]
 pub struct RunOptions {
-	/// Connect to this server instead of showing demo data.
+	/// Show generated data instead of the start screen.
+	pub demo: bool,
+	/// Connect to this server right away instead of showing the start screen.
 	pub connect: Option<ConnectParams>,
 	/// Open audio devices in live mode.
 	pub audio: bool,
@@ -68,8 +71,11 @@ enum Backend {
 	},
 	Live {
 		client: Client,
-		connection: ConnectionId,
-		history: Arc<Mutex<Database>>,
+		/// The open server; `None` on the start screen.
+		connection: Option<ConnectionId>,
+		/// The identity `connection` uses, to save a raised security level.
+		identity: Option<IdentityId>,
+		store: start::Store,
 		_runtime: Arc<tokio::runtime::Runtime>,
 		_audio: Option<Arc<dyn VoiceIo>>,
 	},
@@ -96,6 +102,10 @@ struct Ui {
 	backend: RefCell<Backend>,
 	live_ids: std::cell::Cell<i64>,
 	history: RefCell<HistoryView>,
+	/// Why the last connection failed, for the start screen.
+	last_failure: RefCell<Option<String>>,
+	/// A password-protected channel we asked to join, to reopen the prompt if refused.
+	pending_join: RefCell<Option<(u64, String)>>,
 	_timers: RefCell<Vec<Timer>>,
 	#[cfg(all(
 		feature = "desktop",
@@ -127,8 +137,8 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 	window.set_tree_items(ModelRc::from(tree_model.clone()));
 
 	let mut initial_state = Arc::new(ServerState::default());
-	let backend = match &opts.connect {
-		None => {
+	let backend = match opts.demo {
+		true => {
 			let mut rng = Rng::new(42);
 			let n = opts.demo_messages.max(1) as i64;
 			// Start with the newest 2000; older pages load as the user scrolls up.
@@ -139,10 +149,10 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 			initial_state = Arc::new(state);
 			Backend::Demo { rng, next_id: n, oldest_allowed: 0 }
 		}
-		Some(params) => {
+		false => {
 			let runtime = Arc::new(tokio::runtime::Runtime::new()?);
-			let history = open_history(opts.data_dir.as_deref());
-			let mut config = ClientConfig { store: Some(history.clone()), ..Default::default() };
+			let store = start::Store::open(opts.data_dir.as_deref());
+			let mut config = ClientConfig { store: Some(store.db.clone()), ..Default::default() };
 			let audio = if opts.audio {
 				let (tx, rx) = tokio::sync::mpsc::channel(64);
 				match teas_audio::AudioEngine::start(
@@ -166,7 +176,6 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 			};
 			let client = Client::new(runtime.handle().clone(), config);
 			let mut notifications = client.subscribe();
-			let connection = client.connect(params.clone());
 			runtime.spawn(async move {
 				loop {
 					match notifications.recv().await {
@@ -180,8 +189,14 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 					}
 				}
 			});
-			window.set_chat_title("Connecting…".into());
-			Backend::Live { client, connection, history, _runtime: runtime, _audio: audio }
+			Backend::Live {
+				client,
+				connection: None,
+				identity: None,
+				store,
+				_runtime: runtime,
+				_audio: audio,
+			}
 		}
 	};
 
@@ -195,6 +210,8 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 		backend: RefCell::new(backend),
 		live_ids: std::cell::Cell::new(1 << 40),
 		history: RefCell::new(HistoryView::default()),
+		last_failure: RefCell::new(None),
+		pending_join: RefCell::new(None),
 		_timers: RefCell::new(Vec::new()),
 		#[cfg(all(
 			feature = "desktop",
@@ -213,12 +230,17 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 			s.server = ui.state.borrow().name.as_str().into();
 			s.channel = "Lobby".into();
 			s.ping = 23;
-		} else {
-			s.link = LinkState::Connecting;
-			s.link_text = "Connecting".into();
-			s.ping = -1;
 		}
 	});
+	if !opts.demo {
+		match opts.connect.clone() {
+			Some(params) => {
+				let label = params.address.clone();
+				ui.open_connection(params, None, label);
+			}
+			None => ui.show_start(None),
+		}
+	}
 	ui.start_timers();
 	window.set_details(empty_details());
 
@@ -323,7 +345,8 @@ impl Ui {
 
 	fn connection(&self) -> ConnectionId {
 		match &*self.backend.borrow() {
-			Backend::Live { connection, .. } => *connection,
+			// Actions for a connection that does not exist are ignored by the client.
+			Backend::Live { connection, .. } => connection.unwrap_or(ConnectionId(u64::MAX)),
 			Backend::Demo { .. } => ConnectionId(0),
 		}
 	}
@@ -389,8 +412,94 @@ impl Ui {
 			let away = !ui.window().map(|w| w.get_status().away).unwrap_or(false);
 			ui.set_away(away);
 		}));
-		w.on_disconnect(cb!(|ui| {
-			ui.dispatch(Action::Disconnect { connection: ui.connection(), message: None });
+		w.on_disconnect(cb!(|ui| ui.leave_server()));
+		w.on_back_to_start(cb!(|ui| ui.leave_server()));
+		w.on_reconnect(cb!(|ui| {
+			ui.dispatch(Action::Reconnect { connection: ui.connection() });
+		}));
+		w.on_quick_connect(cb!(|ui, address, nickname, password| {
+			match ui.with_store(|s| s.quick_params(&address, &nickname, &password)) {
+				Some(Ok((params, identity))) => {
+					ui.open_connection(params, Some(identity), address.to_string());
+				}
+				Some(Err(e)) => ui.show_start(Some(format!("Cannot connect: {e:#}"))),
+				None => {}
+			}
+		}));
+		w.on_connect_recent(cb!(|ui, address| {
+			let nickname = ui.window().map(|w| w.get_quick_nickname()).unwrap_or_default();
+			match ui.with_store(|s| s.quick_params(&address, &nickname, "")) {
+				Some(Ok((params, identity))) => {
+					ui.open_connection(params, Some(identity), address.to_string());
+				}
+				Some(Err(e)) => ui.show_start(Some(format!("Cannot connect: {e:#}"))),
+				None => {}
+			}
+		}));
+		w.on_connect_bookmark(cb!(|ui, id| {
+			match ui.with_store(|s| s.bookmark_params(i64::from(id))) {
+				Some(Ok((params, identity, name))) => {
+					ui.open_connection(params, Some(identity), name)
+				}
+				Some(Err(e)) => ui.show_start(Some(format!("Cannot connect: {e:#}"))),
+				None => {}
+			}
+		}));
+		w.on_new_bookmark(cb!(|ui, address| {
+			if let (Some(draft), Some(w)) =
+				(ui.with_store(|s| s.draft(None, &address)), ui.window())
+			{
+				w.set_draft(draft);
+				w.set_editing(true);
+			}
+		}));
+		w.on_edit_bookmark(cb!(|ui, id| {
+			let draft = ui.with_store(|s| s.draft(Some(i64::from(id)), ""));
+			if let (Some(draft), Some(w)) = (draft, ui.window()) {
+				w.set_draft(draft);
+				w.set_editing(true);
+			}
+		}));
+		w.on_save_bookmark(cb!(|ui, draft| {
+			match ui.with_store(|s| s.save(&draft)) {
+				Some(Ok(())) => {
+					if let Some(w) = ui.window() {
+						w.set_editing(false);
+					}
+					ui.refresh_start();
+				}
+				Some(Err(e)) => {
+					tracing::warn!(%e, "cannot save the bookmark");
+					if let Some(w) = ui.window() {
+						w.set_editing(false);
+						w.set_start_notice(format!("Cannot save the bookmark: {e:#}").into());
+					}
+				}
+				None => {}
+			}
+		}));
+		w.on_delete_bookmark(cb!(|ui, id| {
+			if let Some(Err(e)) = ui.with_store(|s| s.delete(i64::from(id))) {
+				tracing::warn!(%e, "cannot delete the bookmark");
+			}
+			if let Some(w) = ui.window() {
+				w.set_editing(false);
+			}
+			ui.refresh_start();
+		}));
+		w.on_join_with_password(cb!(|ui, channel, password| {
+			if password.is_empty() {
+				if let Some(w) = ui.window() {
+					w.set_password_error("Enter the password, or cancel.".into());
+				}
+				return;
+			}
+			if let Some(w) = ui.window() {
+				w.set_asking_password(false);
+				*ui.pending_join.borrow_mut() =
+					Some((channel as u64, w.get_password_channel().into()));
+			}
+			ui.switch_channel(channel as u64, Some(password.to_string()));
 		}));
 		w.on_user_volume(cb!(|ui, id, percent| {
 			let client = id as u16;
@@ -457,9 +566,30 @@ impl Ui {
 		self.set_status(|s| s.away = away);
 	}
 
+	/// Join a channel, asking for its password first if it has one.
 	fn join(&self, channel: u64) {
+		let (locked, name, here) = {
+			let state = self.state.borrow();
+			let Some(ch) = state.channels.get(&channel) else { return };
+			(ch.has_password, ch.name.clone(), state.own_channel() == Some(channel))
+		};
+		if here {
+			return;
+		}
+		if locked {
+			if let Some(w) = self.window() {
+				w.set_password_channel_id(channel as i32);
+				w.set_password_channel(name.into());
+				w.set_password_error(SharedString::new());
+				w.set_asking_password(true);
+			}
+			return;
+		}
+		self.switch_channel(channel, None);
+	}
+
+	fn switch_channel(&self, channel: u64, password: Option<String>) {
 		if matches!(*self.backend.borrow(), Backend::Live { .. }) {
-			let password = None; // Password prompt arrives in phase 3.
 			self.dispatch(Action::SwitchChannel {
 				connection: self.connection(),
 				channel,
@@ -469,6 +599,126 @@ impl Ui {
 		}
 		let own = self.state.borrow().own_client;
 		self.move_local(own, channel);
+	}
+
+	/// Back to the start screen, with `notice` explaining why (for example a failure).
+	fn show_start(&self, notice: Option<String>) {
+		let Some(w) = self.window() else { return };
+		let (items, recent, nickname) = match &mut *self.backend.borrow_mut() {
+			Backend::Live { store, connection, identity, .. } => {
+				*connection = None;
+				*identity = None;
+				(store.items(), store.recent(), store.nickname())
+			}
+			Backend::Demo { .. } => return,
+		};
+		w.set_bookmarks(ModelRc::new(VecModel::from(items)));
+		w.set_recent_servers(ModelRc::new(VecModel::from(recent)));
+		if w.get_quick_nickname().is_empty() {
+			w.set_quick_nickname(nickname.into());
+		}
+		w.set_start_notice(notice.unwrap_or_default().into());
+		w.set_asking_password(false);
+		w.set_screen(Screen::Start);
+		*self.state.borrow_mut() = Arc::new(ServerState::default());
+		self.view.borrow_mut().talking.clear();
+		self.refresh_tree();
+		self.chat.replace(Vec::new());
+		*self.history.borrow_mut() = HistoryView::default();
+		w.set_details(empty_details());
+		w.set_selected_tree_index(-1);
+		self.set_status(|s| {
+			*s = StatusInfo {
+				link: LinkState::Offline,
+				link_text: "Not connected".into(),
+				ping: -1,
+				..Default::default()
+			};
+		});
+	}
+
+	/// Open a server (replacing the open one) and switch to the server screen.
+	fn open_connection(
+		&self,
+		mut params: ConnectParams,
+		identity: Option<IdentityId>,
+		label: String,
+	) {
+		let Some(w) = self.window() else { return };
+		{
+			let mut backend = self.backend.borrow_mut();
+			let Backend::Live { client, connection, identity: used, store, .. } = &mut *backend
+			else {
+				return;
+			};
+			let mut identity = identity;
+			if params.nickname.is_empty() {
+				params.nickname = store.nickname();
+			}
+			if params.identity.is_none() {
+				match store.default_identity() {
+					Ok((key, id)) => {
+						params.identity = Some(key);
+						identity = Some(id);
+					}
+					Err(e) => tracing::warn!(%e, "no saved identity, the server gets a new one"),
+				}
+			}
+			if let Some(old) = connection.take() {
+				client.dispatch(Action::Disconnect { connection: old, message: None });
+			}
+			*used = identity;
+			*connection = Some(client.connect(params.clone()));
+		}
+		*self.last_failure.borrow_mut() = None;
+		*self.state.borrow_mut() = Arc::new(ServerState::default());
+		self.view.borrow_mut().talking.clear();
+		self.refresh_tree();
+		self.chat.replace(Vec::new());
+		*self.history.borrow_mut() = HistoryView::default();
+		w.set_details(empty_details());
+		w.set_selected_tree_index(-1);
+		// The tab names the server until we know our channel.
+		w.set_chat_title(label.as_str().into());
+		w.set_self_initial(chat_model::initial(&params.nickname));
+		w.set_self_color(chat_model::avatar_color(&params.nickname));
+		w.set_page(0);
+		w.set_screen(Screen::Server);
+		self.set_status(|s| {
+			*s = StatusInfo {
+				link: LinkState::Connecting,
+				link_text: "Connecting".into(),
+				server: label.into(),
+				nickname: params.nickname.into(),
+				ping: -1,
+				..Default::default()
+			};
+		});
+	}
+
+	/// Close the open server and return to the start screen.
+	fn leave_server(&self) {
+		if let Backend::Live { client, connection: Some(c), .. } = &*self.backend.borrow() {
+			client.dispatch(Action::Disconnect { connection: *c, message: None });
+		}
+		let notice = self.last_failure.borrow_mut().take();
+		self.show_start(notice);
+	}
+
+	fn with_store<R>(&self, f: impl FnOnce(&start::Store) -> R) -> Option<R> {
+		match &*self.backend.borrow() {
+			Backend::Live { store, .. } => Some(f(store)),
+			Backend::Demo { .. } => None,
+		}
+	}
+
+	/// Refresh the start screen's lists after a bookmark change.
+	fn refresh_start(&self) {
+		let Some(w) = self.window() else { return };
+		if let Some((items, recent)) = self.with_store(|s| (s.items(), s.recent())) {
+			w.set_bookmarks(ModelRc::new(VecModel::from(items)));
+			w.set_recent_servers(ModelRc::new(VecModel::from(recent)));
+		}
 	}
 
 	fn move_client(&self, client: u16, channel: u64) {
@@ -515,11 +765,13 @@ impl Ui {
 
 	fn send(&self, text: String) {
 		if let Backend::Live { client, connection, .. } = &*self.backend.borrow() {
-			client.dispatch(Action::SendMessage {
-				connection: *connection,
-				target: MessageTarget::Channel,
-				text,
-			});
+			if let Some(connection) = connection {
+				client.dispatch(Action::SendMessage {
+					connection: *connection,
+					target: MessageTarget::Channel,
+					text,
+				});
+			}
 			return;
 		}
 		{
@@ -622,7 +874,7 @@ impl Ui {
 	/// Up to [`HISTORY_PAGE`] stored messages of the shown channel older than `before`,
 	/// oldest first. Marks the history exhausted when fewer come back.
 	fn history_page(&self, before: Option<i64>) -> Vec<RawMessage> {
-		let Backend::Live { history, .. } = &*self.backend.borrow() else { return Vec::new() };
+		let Backend::Live { store, .. } = &*self.backend.borrow() else { return Vec::new() };
 		let mut view = self.history.borrow_mut();
 		let Some(channel) = view.channel else { return Vec::new() };
 		if view.exhausted {
@@ -630,8 +882,13 @@ impl Ui {
 		}
 		let state = self.state.borrow();
 		let own_uid = state.clients.get(&state.own_client).map(|c| c.uid.clone());
-		let (page, exhausted) =
-			history_page(&history.lock().unwrap(), &state.uid, channel, before, own_uid.as_deref());
+		let (page, exhausted) = history_page(
+			&store.db.lock().unwrap(),
+			&state.uid,
+			channel,
+			before,
+			own_uid.as_deref(),
+		);
 		view.exhausted = exhausted;
 		page
 	}
@@ -723,7 +980,9 @@ impl Ui {
 				let _ = w.show();
 			}
 			tray::TrayCommand::Quit => {
-				if let Backend::Live { client, connection, .. } = &*self.backend.borrow() {
+				if let Backend::Live { client, connection: Some(connection), .. } =
+					&*self.backend.borrow()
+				{
 					client.dispatch(Action::Disconnect { connection: *connection, message: None });
 				}
 				let _ = slint::quit_event_loop();
@@ -742,6 +1001,13 @@ impl Ui {
 	}
 
 	fn on_notification(&self, n: Notification) {
+		// Only the open connection; a closed one may still report its last words.
+		if let Some(c) = n.connection()
+			&& let Backend::Live { connection, .. } = &*self.backend.borrow()
+			&& *connection != Some(c)
+		{
+			return;
+		}
 		match n {
 			Notification::Status { status, .. } => {
 				let (link, text) = match &status {
@@ -753,10 +1019,12 @@ impl Ui {
 						(LinkState::Reconnecting, format!("Reconnecting (try {attempt})"))
 					}
 					ConnectionStatus::Failed { reason } => {
-						(LinkState::Failed, format!("Failed: {reason}"))
+						*self.last_failure.borrow_mut() = Some(reason.clone());
+						(LinkState::Failed, format!("Could not connect: {reason}"))
 					}
 					ConnectionStatus::Disconnected => {
-						(LinkState::Offline, "Disconnected".to_string())
+						self.show_start(None);
+						return;
 					}
 				};
 				self.set_status(|s| {
@@ -766,6 +1034,11 @@ impl Ui {
 			}
 			Notification::State { state, .. } => {
 				let channel = state.own_channel();
+				let joined =
+					matches!(&*self.pending_join.borrow(), Some((c, _)) if Some(*c) == channel);
+				if joined {
+					*self.pending_join.borrow_mut() = None;
+				}
 				*self.state.borrow_mut() = state;
 				self.refresh_tree();
 				self.update_channel_title();
@@ -818,6 +1091,23 @@ impl Ui {
 			Notification::Poke { from_name, text, .. } => {
 				self.push_local("Poke", format!("[b]{from_name}[/b] poked you: {text}"));
 			}
+			Notification::CommandFailed { what, error, .. }
+				if what == "switch channel" && self.pending_join.borrow().is_some() =>
+			{
+				// Most likely the wrong password: ask again, with the server's answer.
+				let (channel, name) = self.pending_join.borrow_mut().take().unwrap_or_default();
+				if let Some(w) = self.window() {
+					w.set_password_channel_id(channel as i32);
+					w.set_password_channel(name.into());
+					let text = if error.contains("InvalidPassword") {
+						"Wrong password. Try again, or ask the channel admin.".to_string()
+					} else {
+						format!("The server refused: {error}")
+					};
+					w.set_password_error(text.into());
+					w.set_asking_password(true);
+				}
+			}
 			Notification::CommandFailed { what, error, .. } => {
 				self.push_local("Teas", format!("[color=#d63939]{what} failed: {error}[/color]"));
 			}
@@ -825,8 +1115,24 @@ impl Ui {
 				s.input_muted = v.input_muted;
 				s.output_muted = v.output_muted;
 			}),
-			// Identity management in the UI comes with phase 3.
-			Notification::IdentityCreated { .. } | Notification::IdentityUpgraded { .. } => {}
+			Notification::IdentityCreated { export, .. } => {
+				// Only when connecting without an identity (not done from the UI): keep it.
+				if let Backend::Live { store, identity, .. } = &mut *self.backend.borrow_mut()
+					&& identity.is_none()
+				{
+					match store.identities.import("Default", &export) {
+						Ok(info) => *identity = Some(info.id),
+						Err(e) => tracing::warn!(%e, "cannot save the new identity"),
+					}
+				}
+			}
+			Notification::IdentityUpgraded { export, .. } => {
+				if let Backend::Live { store, identity: Some(id), .. } = &*self.backend.borrow()
+					&& let Err(e) = store.identities.update_from_connection(*id, &export)
+				{
+					tracing::warn!(%e, "cannot save the raised security level");
+				}
+			}
 		}
 	}
 }
@@ -988,22 +1294,6 @@ fn history_page(
 /// The message history for live mode, in the per-user data directory (on iOS the app's
 /// `Library/Application Support/Teas`). Falls back to an in-memory database, so history
 /// lasts only for this run, if that cannot be opened.
-fn open_history(data_dir: Option<&std::path::Path>) -> Arc<Mutex<Database>> {
-	let opened = match data_dir {
-		Some(d) => Ok(Paths::under(d)),
-		None => Paths::desktop(),
-	}
-	.and_then(|paths| {
-		paths.create_all()?;
-		Database::open(&paths.database_file())
-	});
-	let db = opened.unwrap_or_else(|e| {
-		tracing::warn!(%e, "no message history on disk, keeping it in memory");
-		Database::open_in_memory().expect("in-memory database")
-	});
-	Arc::new(Mutex::new(db))
-}
-
 #[cfg(test)]
 mod tests {
 	use teas_store::{ChatKind, NewMessage};

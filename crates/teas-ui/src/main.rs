@@ -1,7 +1,8 @@
 //! The `teas` binary.
 //!
 //! ```text
-//! teas                          demo data (phase 0 UI prototype)
+//! teas                          start screen: bookmarks, recent servers, quick connect
+//! teas --demo                   generated data (phase 0 UI prototype)
 //! teas --connect HOST [--nickname NAME] [--channel PATH] [--audio]
 //! teas --compact                force the mobile layout
 //! teas --data-dir DIR           keep the database below DIR
@@ -19,7 +20,7 @@ fn main() -> anyhow::Result<()> {
 
 	let mut opts =
 		teas_ui::RunOptions { demo_messages: 10_000, demo_tree_rows: 500, ..Default::default() };
-	let mut params = ConnectParams { nickname: "Teas user".into(), ..Default::default() };
+	let mut params = ConnectParams::default();
 	let mut args = std::env::args().skip(1);
 	while let Some(arg) = args.next() {
 		let mut value =
@@ -29,6 +30,7 @@ fn main() -> anyhow::Result<()> {
 			"--nickname" => params.nickname = value("--nickname")?,
 			"--channel" => params.default_channel = Some(value("--channel")?),
 			"--password" => params.server_password = Some(value("--password")?),
+			"--demo" => opts.demo = true,
 			"--audio" => opts.audio = true,
 			"--compact" => opts.compact = true,
 			"--data-dir" => opts.data_dir = Some(value("--data-dir")?.into()),
@@ -36,7 +38,7 @@ fn main() -> anyhow::Result<()> {
 			"--tree-rows" => opts.demo_tree_rows = value("--tree-rows")?.parse()?,
 			"-h" | "--help" => {
 				println!(
-					"usage: teas [--connect HOST [--nickname NAME] [--channel PATH] [--password PW] [--audio]] [--compact] [--data-dir DIR]"
+					"usage: teas [--demo | --connect HOST [--nickname NAME] [--channel PATH] [--password PW]] [--audio] [--compact] [--data-dir DIR]"
 				);
 				return Ok(());
 			}

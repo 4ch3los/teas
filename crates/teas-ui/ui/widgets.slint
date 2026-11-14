@@ -126,3 +126,153 @@ export component ToolButton inherits Rectangle {
         }
     }
 }
+
+// A single-line text field with a placeholder and an optional label above it.
+export component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> placeholder;
+    in property <bool> password;
+    in property <bool> touch;
+    // Red border and message below when not empty.
+    in property <string> error;
+    in-out property <string> text <=> input.text;
+    out property <bool> has-focus: input.has-focus;
+    callback accepted();
+    callback edited();
+    forward-focus: input;
+
+    spacing: 6px;
+    if root.label != "": Text {
+        text: root.label;
+        font-weight: 600;
+        accessible-role: none;
+    }
+    Rectangle {
+        height: root.touch ? Theme.touch : 36px;
+        border-radius: 8px;
+        background: Theme.raised;
+        border-width: input.has-focus || root.error != "" ? 1.5px : 1px;
+        border-color: root.error != "" ? Theme.danger : input.has-focus ? Theme.accent : Theme.border-strong;
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            Rectangle {
+                if input.text == "": Text {
+                    x: 0;
+                    width: parent.width;
+                    text: root.placeholder;
+                    color: Theme.dim-text;
+                    font-size: root.touch ? 15px : 13px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+                input := TextInput {
+                    single-line: true;
+                    vertical-alignment: center;
+                    color: Theme.text;
+                    font-size: root.touch ? 15px : 13px;
+                    input-type: root.password ? InputType.password : InputType.text;
+                    accessible-role: text-input;
+                    accessible-label: root.label != "" ? root.label : root.placeholder;
+                    accessible-description: root.error;
+                    accepted => { root.accepted(); }
+                    edited => { root.edited(); }
+                }
+            }
+        }
+    }
+    if root.error != "": Text {
+        text: root.error;
+        color: Theme.danger;
+        font-size: 12px;
+        wrap: word-wrap;
+    }
+}
+
+// A text button. `primary` fills it with the accent, `danger` makes the text red.
+export component PushButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    in property <bool> touch;
+    callback clicked();
+
+    min-width: touch ? Theme.touch : 64px;
+    height: touch ? Theme.touch : 34px;
+    border-radius: 8px;
+    background: primary ? (enabled ? Theme.accent-fill : Theme.chip) : Theme.raised;
+    border-width: primary ? 0px : 1px;
+    border-color: Theme.border-strong;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    forward-focus: fs;
+
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    Rectangle {
+        border-radius: root.border-radius;
+        background: !root.enabled ? transparent : ta.pressed ? (Theme.dark ? #ffffff1c : #0000001a) : ta.has-hover ? (Theme.dark ? #ffffff0e : #0000000b) : transparent;
+    }
+    Rectangle {
+        border-radius: root.border-radius;
+        border-width: fs.has-focus ? 2px : 0px;
+        border-color: Theme.accent;
+    }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        Text {
+            text: root.text;
+            font-weight: 600;
+            font-size: root.touch ? 15px : 13px;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            color: !root.enabled ? Theme.dim-text : root.primary ? white : root.danger ? Theme.danger : Theme.text;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            fs.focus();
+            root.clicked();
+        }
+    }
+}
+
+// A modal panel over a dimmed window. Clicking outside cancels.
+export component Sheet inherits Rectangle {
+    in property <length> panel-width: 440px;
+    in property <string> title;
+    callback cancel();
+    background: #0009;
+    TouchArea { clicked => { root.cancel(); } }
+    Rectangle {
+        width: min(root.panel-width, root.width - 32px);
+        height: min(layout.preferred-height, root.height - 32px);
+        border-radius: 14px;
+        background: Theme.pane;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 30px;
+        drop-shadow-color: #0008;
+        accessible-role: groupbox;
+        accessible-label: root.title;
+        // Swallow clicks so they do not reach the scrim.
+        TouchArea { }
+        layout := VerticalLayout {
+            padding: 22px;
+            spacing: 16px;
+            @children
+        }
+    }
+}

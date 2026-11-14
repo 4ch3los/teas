@@ -1,0 +1,407 @@
+import { ScrollView, CheckBox } from "std-widgets.slint";
+import { BookmarkItem } from "types.slint";
+import { Theme, Icons } from "theme.slint";
+import { Icon, Field, PushButton } from "widgets.slint";
+
+component SectionLabel inherits Text {
+    color: Theme.muted-text;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.6px;
+    accessible-role: none;
+}
+
+component BookmarkCard inherits Rectangle {
+    in property <BookmarkItem> item;
+    in property <bool> touch;
+    callback connect();
+    callback edit();
+
+    border-radius: 12px;
+    background: Theme.pane;
+    border-width: 1px;
+    border-color: Theme.border;
+    accessible-role: groupbox;
+    accessible-label: item.name;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 14px;
+        HorizontalLayout {
+            spacing: 12px;
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: 10px;
+                background: item.color;
+                Text { text: item.initial; color: white; font-weight: 700; font-size: 16px; accessible-role: none; }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 3px;
+                Text { text: item.name; font-weight: 600; font-size: 14.5px; overflow: elide; }
+                Text { text: item.address; font-family: Theme.mono-font; font-size: 11.5px; color: Theme.muted-text; overflow: elide; }
+            }
+        }
+        GridLayout {
+            spacing-horizontal: 12px;
+            spacing-vertical: 5px;
+            Row {
+                Text { text: "Nickname"; color: Theme.dim-text; font-size: 12.5px; width: 76px; }
+                Text { text: item.nickname == "" ? "Default" : item.nickname; font-size: 12.5px; overflow: elide; horizontal-stretch: 1; }
+            }
+            Row {
+                Text { text: "Channel"; color: Theme.dim-text; font-size: 12.5px; width: 76px; }
+                Text { text: (item.channel == "" ? "Server default" : item.channel) + (item.has-password ? " · password saved" : ""); font-size: 12.5px; overflow: elide; horizontal-stretch: 1; }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            PushButton {
+                horizontal-stretch: 1;
+                text: "Connect";
+                primary: true;
+                touch: root.touch;
+                clicked => { root.connect(); }
+            }
+            PushButton {
+                text: "Edit";
+                touch: root.touch;
+                clicked => { root.edit(); }
+            }
+        }
+    }
+}
+
+// The start screen: quick connect, bookmarks and recent servers (plan, section 7:
+// "Bookmarks first").
+export component StartScreen inherits Rectangle {
+    in property <[BookmarkItem]> bookmarks;
+    in property <[string]> recent;
+    in property <bool> touch;
+    // Why the last connection ended, shown under quick connect.
+    in property <string> notice;
+    in-out property <string> address;
+    in-out property <string> nickname;
+    callback quick-connect(string, string, string);
+    callback connect-bookmark(int);
+    callback edit-bookmark(int);
+    callback new-bookmark(string);
+    callback connect-recent(string);
+
+    property <bool> with-password;
+    property <length> gap: 14px;
+    property <length> column-width: min(1120px, sv.visible-width - (root.touch ? 32px : 96px));
+    property <int> columns: root.touch ? 1 : Math.max(1, Math.floor((root.column-width + root.gap) / (300px + root.gap)));
+    property <length> card-width: (root.column-width - (root.columns - 1) * root.gap) / root.columns;
+    property <length> card-height: 176px;
+    property <int> rows: Math.ceil(root.bookmarks.length / root.columns);
+
+    function submit() {
+        if (root.address != "") {
+            root.quick-connect(root.address, root.nickname, root.with-password ? pw.text : "");
+        }
+    }
+
+    background: Theme.sidebar;
+    accessible-role: groupbox;
+    accessible-label: "Start";
+
+    sv := ScrollView {
+        content-width: self.visible-width;
+        content-height: content.preferred-height;
+
+        content := HorizontalLayout {
+            width: sv.visible-width;
+            alignment: center;
+            VerticalLayout {
+                width: root.column-width;
+                padding-top: root.touch ? 20px : 44px;
+                padding-bottom: 32px;
+                spacing: root.touch ? 24px : 34px;
+
+                if root.touch: Text {
+                    text: "Servers";
+                    font-size: 30px;
+                    font-weight: 700;
+                    accessible-role: none;
+                }
+
+                // ---- Quick connect --------------------------------------------------
+                VerticalLayout {
+                    spacing: 10px;
+                    SectionLabel { text: "QUICK CONNECT"; }
+                    if !root.touch: HorizontalLayout {
+                        spacing: 10px;
+                        Field {
+                            horizontal-stretch: 1;
+                            placeholder: "Server address, like ts.example.net or 203.0.113.4:9987";
+                            text <=> root.address;
+                            accepted => { root.submit(); }
+                        }
+                        Field {
+                            width: 200px;
+                            placeholder: "Nickname";
+                            text <=> root.nickname;
+                            accepted => { root.submit(); }
+                        }
+                        PushButton {
+                            y: 1px;
+                            height: 36px;
+                            text: "Connect";
+                            primary: true;
+                            enabled: root.address != "";
+                            clicked => { root.submit(); }
+                        }
+                    }
+                    if root.touch: VerticalLayout {
+                        spacing: 10px;
+                        Field {
+                            touch: true;
+                            placeholder: "Server address";
+                            text <=> root.address;
+                            accepted => { root.submit(); }
+                        }
+                        Field {
+                            touch: true;
+                            placeholder: "Nickname";
+                            text <=> root.nickname;
+                            accepted => { root.submit(); }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        CheckBox {
+                            text: "Server password";
+                            checked <=> root.with-password;
+                        }
+                        Rectangle { }
+                    }
+                    pw := Field {
+                        visible: root.with-password;
+                        height: root.with-password ? self.preferred-height : 0px;
+                        touch: root.touch;
+                        password: true;
+                        placeholder: "Server password";
+                        accepted => { root.submit(); }
+                    }
+                    if root.touch: PushButton {
+                        touch: true;
+                        text: "Connect";
+                        primary: true;
+                        enabled: root.address != "";
+                        clicked => { root.submit(); }
+                    }
+                    if root.notice != "": Rectangle {
+                        border-radius: 8px;
+                        background: Theme.danger-soft;
+                        HorizontalLayout {
+                            padding: 10px;
+                            spacing: 8px;
+                            Text {
+                                text: root.notice;
+                                color: Theme.danger;
+                                wrap: word-wrap;
+                                horizontal-stretch: 1;
+                            }
+                        }
+                    }
+                }
+
+                // ---- Bookmarks ------------------------------------------------------
+                VerticalLayout {
+                    spacing: 14px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: "Bookmarks";
+                            font-size: 20px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        PushButton {
+                            text: "New bookmark";
+                            touch: root.touch;
+                            clicked => { root.new-bookmark(""); }
+                        }
+                    }
+                    if root.bookmarks.length == 0: Rectangle {
+                        height: 96px;
+                        border-radius: 12px;
+                        border-width: 1.5px;
+                        border-color: Theme.border-strong;
+                        Text {
+                            width: parent.width - 40px;
+                            text: "No bookmarks yet. Connect to a server, then save it from the recent list, or add one with New bookmark.";
+                            color: Theme.muted-text;
+                            wrap: word-wrap;
+                            horizontal-alignment: center;
+                        }
+                    }
+                    if root.bookmarks.length > 0: Rectangle {
+                        height: root.rows * root.card-height + Math.max(0, root.rows - 1) * root.gap;
+                        for b[i] in root.bookmarks: BookmarkCard {
+                            x: Math.mod(i, root.columns) * (root.card-width + root.gap);
+                            y: Math.floor(i / root.columns) * (root.card-height + root.gap);
+                            width: root.card-width;
+                            height: root.card-height;
+                            item: b;
+                            touch: root.touch;
+                            connect => { root.connect-bookmark(b.id); }
+                            edit => { root.edit-bookmark(b.id); }
+                        }
+                    }
+                }
+
+                // ---- Recent ---------------------------------------------------------
+                if root.recent.length > 0: VerticalLayout {
+                    spacing: 10px;
+                    SectionLabel { text: "RECENT"; }
+                    Rectangle {
+                        border-radius: 12px;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        background: Theme.pane;
+                        clip: true;
+                        VerticalLayout {
+                            for address[i] in root.recent: Rectangle {
+                                height: root.touch ? 52px : 46px;
+                                accessible-role: list-item;
+                                accessible-label: address;
+                                if i > 0: Rectangle { y: 0; height: 1px; background: Theme.border; }
+                                HorizontalLayout {
+                                    padding-left: 16px;
+                                    padding-right: 8px;
+                                    spacing: 10px;
+                                    Rectangle {
+                                        width: 15px;
+                                        Icon { source: Icons.server; size: 15px; colorize: Theme.dim-text; }
+                                    }
+                                    Text {
+                                        text: address;
+                                        font-family: Theme.mono-font;
+                                        font-size: 12.5px;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        horizontal-stretch: 1;
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        PushButton {
+                                            height: root.touch ? 40px : 30px;
+                                            text: root.touch ? "Save" : "Save as bookmark";
+                                            clicked => { root.new-bookmark(address); }
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        PushButton {
+                                            height: root.touch ? 40px : 30px;
+                                            text: "Connect";
+                                            clicked => { root.connect-recent(address); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Add or edit a bookmark.
+export component BookmarkEditor inherits VerticalLayout {
+    in property <bool> is-new;
+    in property <bool> has-password;
+    in property <bool> touch;
+    in-out property <string> name;
+    in-out property <string> address;
+    in-out property <string> nickname;
+    in-out property <string> channel;
+    in-out property <string> password;
+    in-out property <bool> clear-password;
+    property <bool> tried;
+    callback save();
+    callback cancel();
+    callback delete();
+
+    function try-save() {
+        root.tried = true;
+        if (root.address != "") { root.save(); }
+    }
+
+    spacing: 14px;
+    Text {
+        text: root.is-new ? "New bookmark" : "Edit bookmark";
+        font-size: 17px;
+        font-weight: 700;
+    }
+    Field {
+        label: "Address";
+        placeholder: "ts.example.net";
+        touch: root.touch;
+        text <=> root.address;
+        error: root.tried && root.address == "" ? "The address is needed to connect." : "";
+        accepted => { root.try-save(); }
+    }
+    Field {
+        label: "Name";
+        placeholder: root.address == "" ? "Shown on the start screen" : root.address;
+        touch: root.touch;
+        text <=> root.name;
+        accepted => { root.try-save(); }
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        Field {
+            label: "Nickname";
+            placeholder: "Your name there";
+            touch: root.touch;
+            text <=> root.nickname;
+            accepted => { root.try-save(); }
+        }
+        Field {
+            label: "Default channel";
+            placeholder: "Like Lobby/Sub";
+            touch: root.touch;
+            text <=> root.channel;
+            accepted => { root.try-save(); }
+        }
+    }
+    Field {
+        label: "Server password";
+        placeholder: root.has-password && !root.clear-password ? "Saved; type to replace" : "None";
+        password: true;
+        touch: root.touch;
+        text <=> root.password;
+        accepted => { root.try-save(); }
+    }
+    if root.has-password: CheckBox {
+        text: "Forget the saved password";
+        checked <=> root.clear-password;
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        if !root.is-new: PushButton {
+            text: "Delete";
+            danger: true;
+            touch: root.touch;
+            clicked => { root.delete(); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        PushButton {
+            text: "Cancel";
+            touch: root.touch;
+            clicked => { root.cancel(); }
+        }
+        PushButton {
+            text: "Save";
+            primary: true;
+            touch: root.touch;
+            clicked => { root.try-save(); }
+        }
+    }
+}

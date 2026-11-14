@@ -32,9 +32,10 @@ built from source and linked statically (see `.cargo/config.toml`).
 cargo run -p teas-ui --bin teas
 ```
 
-That opens the UI prototype with generated data: 10 000 messages and a 500-row channel tree.
-Useful flags: `--compact` (mobile layout on the desktop), `--connect HOST --nickname NAME
-[--audio]` (live server).
+That opens the start screen: quick connect, bookmarks and recent servers. Useful flags:
+`--demo` (generated data: 10 000 messages and a 500-row channel tree), `--compact` (mobile
+layout on the desktop), `--connect HOST --nickname NAME [--audio]` (connect right away),
+`--data-dir DIR` (keep everything below DIR).
 
 The headless client:
 
