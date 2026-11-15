@@ -220,7 +220,11 @@ pub fn server(rows: usize, rng: &mut Rng) -> ServerState {
 					_ => vec![7],
 				},
 				// Every other client has a picture (drawn by `demo_avatar`).
-				avatar_hash: if id.is_multiple_of(2) { format!("demo-{id}") } else { String::new() },
+				avatar_hash: if id.is_multiple_of(2) {
+					format!("demo-{id}")
+				} else {
+					String::new()
+				},
 				database_id: u64::from(id) + 40,
 				channel_group: if id.is_multiple_of(6) { 5 } else { 8 },
 				description: match id % 5 {

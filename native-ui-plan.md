@@ -83,7 +83,10 @@ Started 15 November 2026; inventory and details in `docs/phase-4.md`.
 | Context menus | Right-click on users (message, poke, whisper, mute for me, kick, ban) and channels (join, whisper, expand); the same as buttons in the details panel for phones |
 | Poke, kick and ban dialog | One sheet with message or reason, kick target, ban duration |
 | Whisper UI | Whisper list of users and channels, ear markers in the tree, "Whispering to …" in the status bar to stop it |
-| Open | Group and channel icons, avatars, link previews, channel editing, own description and avatar, files and transfers, identities in settings, privacy and spoken notifications, command palette |
+| Details sidebar | Server card with banner, user and channel facts, groups, descriptions, avatar pictures |
+| Channel administration | Create, edit and delete channels from the tree menu, the tree header and the details panel; own description and avatar; `scripts/e2e-admin.sh` passes |
+| Identities and account | Identity manager in settings, import from the official client, myTeamSpeak sign-in and sync |
+| Open | Group and channel icons, avatars in the tree, link previews, files and transfers, privacy and spoken notifications, command palette, default channel picker |
 
 ### Next steps
 

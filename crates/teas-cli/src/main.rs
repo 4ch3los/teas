@@ -27,9 +27,9 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use teas_audio::{AudioEngine, EngineConfig, NoopSession, TransmitMode};
 use teas_client::{
-	Account, Action, Bookmarks, ChatKey, Client, ClientConfig, ConnectParams, ConnectionId,
-	ConnectionStatus, Identities, IdentityInfo, MessageTarget, Notification, PasswordChange,
-	TreeRow, VoiceIo,
+	Account, Action, Bookmarks, ChannelLifetime, ChannelProperties, ChatKey, Client, ClientConfig,
+	ConnectParams, ConnectionId, ConnectionStatus, Identities, IdentityInfo, MessageTarget,
+	Notification, PasswordChange, TreeRow, VoiceIo,
 };
 use teas_store::{Database, IdentityId, Paths, Settings};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -830,6 +830,10 @@ async fn connect(paths: Paths, resolver: Resolver, opts: ConnectOpts) -> Result<
 	eprintln!(
 		"  /whisper <client id>… #<channel id>… | off  /tabs /tab <n> /connect <bookmark or address>"
 	);
+	eprintln!(
+		"  /mkch <parent id, 0 for top> <name> /editch <channel id> <setting>=<value> /rmch <channel id> [force]"
+	);
+	eprintln!("  /desc <text> /avatar <image file> | none");
 
 	let mut stdin = BufReader::new(tokio::io::stdin()).lines();
 	let mut stdin_open = true;
@@ -1070,6 +1074,47 @@ fn handle_line(client: &Client, id: ConnectionId, line: &str) {
 				reason: words.next().map(str::to_string),
 			}
 		}
+		"/mkch" => {
+			let Some((Ok(parent), name)) =
+				rest.split_once(' ').map(|(p, n)| (p.parse::<u64>(), n.trim()))
+			else {
+				return eprintln!("usage: /mkch <parent id, 0 for top> <name>");
+			};
+			Action::CreateChannel {
+				connection: id,
+				parent,
+				after: None,
+				properties: ChannelProperties { name: Some(name.into()), ..Default::default() },
+			}
+		}
+		"/editch" => {
+			let usage = "usage: /editch <channel id> <setting>=<value>, settings: name topic \
+				description password lifetime=permanent|semi|temporary max=<n>|unlimited \
+				quality=0..10 talkpower=<n> default";
+			let Some((Ok(channel), setting)) =
+				rest.split_once(' ').map(|(c, s)| (c.parse::<u64>(), s))
+			else {
+				return eprintln!("{usage}");
+			};
+			match channel_setting(setting) {
+				Ok(properties) => Action::EditChannel { connection: id, channel, properties },
+				Err(e) => return eprintln!("{e}\n{usage}"),
+			}
+		}
+		"/rmch" => {
+			let (channel, force) = rest.split_once(' ').unwrap_or((rest, ""));
+			let Ok(channel) = channel.parse() else {
+				return eprintln!("usage: /rmch <channel id> [force]");
+			};
+			Action::DeleteChannel { connection: id, channel, force: force == "force" }
+		}
+		"/desc" => Action::SetDescription { connection: id, description: rest.into() },
+		"/avatar" if rest == "none" => Action::SetAvatar { connection: id, image: None },
+		"/avatar" if !rest.is_empty() => match std::fs::read(rest) {
+			Ok(data) => Action::SetAvatar { connection: id, image: Some(data.into()) },
+			Err(e) => return eprintln!("cannot read {rest}: {e}"),
+		},
+		"/avatar" => return eprintln!("usage: /avatar <image file> | none"),
 		"/server" if !rest.is_empty() => {
 			Action::SendMessage { connection: id, target: MessageTarget::Server, text: rest.into() }
 		}
@@ -1093,6 +1138,35 @@ fn handle_line(client: &Client, id: ConnectionId, line: &str) {
 		},
 	};
 	client.dispatch(action);
+}
+
+/// One `setting=value` of `/editch`.
+fn channel_setting(setting: &str) -> Result<ChannelProperties, String> {
+	let (key, value) = setting.split_once('=').unwrap_or((setting, ""));
+	let value = value.trim().to_string();
+	let number = |v: &str| v.parse::<i64>().map_err(|_| format!("{key} needs a number"));
+	let mut p = ChannelProperties::default();
+	match key {
+		"name" => p.name = Some(value),
+		"topic" => p.topic = Some(value),
+		"description" => p.description = Some(value),
+		"password" => p.password = Some(value),
+		"lifetime" => {
+			p.lifetime = Some(match value.as_str() {
+				"permanent" => ChannelLifetime::Permanent,
+				"semi" => ChannelLifetime::SemiPermanent,
+				"temporary" => ChannelLifetime::Temporary,
+				_ => return Err("lifetime is permanent, semi or temporary".into()),
+			})
+		}
+		"max" if value == "unlimited" => p.max_clients = Some(None),
+		"max" => p.max_clients = Some(Some(number(&value)?.max(0) as u32)),
+		"quality" => p.codec_quality = Some(number(&value)?.clamp(0, 10) as u8),
+		"talkpower" => p.needed_talk_power = Some(number(&value)? as i32),
+		"default" => p.is_default = Some(true),
+		_ => return Err(format!("unknown setting {key}")),
+	}
+	Ok(p)
 }
 
 /// `/whisper 12 15 #3`: clients 12 and 15 and channel 3; `/whisper off` or no targets stops.

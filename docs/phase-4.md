@@ -14,11 +14,11 @@ Every v1 item of section 5 that phases 1–3 did not finish, checked against the
 | Server view | Context menus for user and channel actions: poke, kick, ban, move, mute | **Done** (below); move stays drag and drop |
 | Voice | Whisper to selected users and channels, in the UI | **Done** (below) |
 | Text chat | Poke send | **Done** (below) |
-| Server view | Channel and server group icons; server group names and badges; avatar images (initials so far) | Open |
+| Server view | Channel and server group icons; server group names and badges; avatar images | Partly: group names as badges and avatar pictures in the details panel (commit `ba75685`); the tree still shows initials, no icons |
 | Text chat | Link preview cards and inline images from links, with a privacy toggle | Open |
-| Details and administration | Richer info views (server, channel, user: groups, versions, connection) | Open |
-| Details and administration | Create, edit and delete channels | Open |
-| Details and administration | Edit own description and avatar | Open |
+| Details and administration | Richer info views (server, channel, user: groups, versions, connection) | **Done** (commit `ba75685`: server card, user and channel facts, groups, descriptions) |
+| Details and administration | Create, edit and delete channels | **Done** (below) |
+| Details and administration | Edit own description and avatar | **Done** (below); choosing an avatar on phones open (no file picker there yet) |
 | Files | Channel file browser: list, upload, download, rename, delete, create folder | Open |
 | Files | Transfer list with progress, pause and resume; drag and drop upload (the drop is wired, upload is not) | Open |
 | Connecting / Application | Identities in settings (create, import, export, rename, delete, raise level); bookmark identity and default channel pickers | **Done** for identities and the bookmark identity picker (below); default channel picker open |
@@ -202,3 +202,65 @@ phone layout; `cargo check` for `aarch64-apple-ios`. **Not yet checked:** signin
 account and decrypting its items with Teas (the derivation and ciphers match the captured
 values in `docs/myteamspeak-api`, but only the owner's account can confirm it end to end),
 and the start-up sync in the running app.
+
+## Channel administration and own profile (15 November 2026)
+
+**Client.** `Action::CreateChannel { parent, after, properties }`,
+`Action::EditChannel { channel, properties }`, `Action::DeleteChannel { channel, force }`,
+`Action::SetDescription` and `Action::SetAvatar(Option<image>)`.
+[`ChannelProperties`](../crates/teas-client/src/action.rs) holds name, topic, description,
+password, lifetime, default flag, user limit, voice quality and needed talk power, each
+optional; `changes_from` keeps only what differs from the channel as it is, since servers
+refuse an edit that "renames" a channel to its own name. [`admin.rs`](../crates/teas-client/src/admin.rs)
+turns them into `channelcreate` and `channeledit`: channel passwords go as base64 of their
+SHA-1 (as the official client sends them; ServerQuery takes plain text), the lifetime as the
+two permanent and semi-permanent flags, an unlimited user limit as its own flag. Things the
+server does on its own: a channel created without a lifetime is temporary, and creating one
+moves the creator into it. The server takes no talk power in `channelcreate`, so the editor
+offers it only when changing a channel.
+
+The description is `clientedit` on our own client. An avatar is uploaded as `/avatar` to
+channel 0 (the server stores it under the uid-derived name), then `clientupdate
+client_flag_avatar=<MD5 of the file, hex>` tells others. Removing it clears the hash only:
+the server refuses `ftdeletefile` outside channels ("convert error", for ServerQuery as well),
+and the next upload replaces the file.
+
+**CLI.** `/mkch <parent id> <name>`, `/editch <channel id> <setting>=<value>` (name, topic,
+description, password, `lifetime=permanent|semi|temporary`, `max=<n>|unlimited`,
+`quality=0..10`, `talkpower=<n>`, `default`), `/rmch <channel id> [force]`, `/desc <text>`,
+`/avatar <file>|none`.
+
+**End to end.** [`scripts/e2e-admin.sh`](../scripts/e2e-admin.sh): Mod (made Server Admin)
+creates "e2e room" (temporary, as the server decides), makes it permanent and sets topic,
+BBCode description, password and a limit of 3, all checked through ServerQuery; Vic is
+refused with a wrong password and gets in with the right one; deleting without force fails
+with "ChannelNotEmpty" while Vic is inside, with force Vic lands in the default channel;
+Mod's description arrives; the avatar's file and MD5 are on the server; removing it clears
+the hash. PASS.
+
+**UI.** The tree's context menu gains Create Sub-channel…, Create Channel…, Edit Channel…
+and Delete Channel… (also on spacers, which were left without a menu before), and on our own
+row Edit Description…, Choose Avatar… (desktop) and Remove Avatar. The tree header has a +
+for a top-level channel. The details panel offers the same as buttons (Edit, Sub-channel,
+Delete for channels; description and avatar for ourselves; New channel with nothing selected
+on phones). The channel editor ([`channel.slint`](../crates/teas-ui/ui/channel.slint)) has
+name, topic, a multi-line description (fetched from the server when not known yet; the field
+waits with "Loading…"), lifetime with a line on what it means, password (with Remove the
+password when there is one), user limit, talk power, voice quality and the default flag
+(which can be moved to a channel, not taken away). New channels default to Temporary, which
+most users may create, at quality 6, sorted after the last sibling. Deleting asks first and
+names how many users are moved and how many sub-channels go with it; it forces only then.
+Avatars are chosen with the native dialog (PNG or JPEG); images over 300×300 or 200 KB are
+scaled to fit 300×300 (JPEG, or PNG with transparency) on a worker thread. The prompt sheet
+builds its text field and choice only when asked for, so a plain question has no gap.
+Failures show in the chat like the moderation ones ("Could not create the channel: you do not
+have the permission on this server.").
+
+**Checked.** Unit tests: password and avatar hashes against `openssl`/`md5`, only changes
+sent, the flags of create and edit parts, editor fields to properties, avatar scaling. The
+end-to-end script above. Pictures of the demo (`TEAS_SNAPSHOT_SELECT=channel|self` with
+`TEAS_SNAPSHOT_ACTIONS=edit|subchannel|delete|description`; the new
+`TEAS_SNAPSHOT_SIZE=390x844` pictures phone sizes on the Mac): the editor on desktop and
+phone, the delete question, the description prompt, the own-profile buttons. The iOS target
+type-checks without warnings. **Not yet checked by hand:** the editor, menus and avatar
+dialog in the running app against the test server.

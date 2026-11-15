@@ -11,6 +11,7 @@ mod account_ui;
 mod actions;
 mod audio;
 pub mod bbcode;
+mod channel_ui;
 pub mod chat_model;
 #[cfg(all(
 	feature = "desktop",
@@ -140,6 +141,8 @@ struct Ui {
 	account_view: RefCell<account_ui::AccountView>,
 	/// What the import sheet offers, and its rows (with the selection).
 	import: RefCell<(Vec<teas_client::ImportCandidate>, Rc<VecModel<ImportItem>>)>,
+	/// The channel open in the channel editor; 0 for none or a new one.
+	channel_editing: std::cell::Cell<u64>,
 	/// The channel or user in the details panel; `none` for the server overview.
 	details_selection: std::cell::Cell<(DetailsKind, i32)>,
 	details_shown: RefCell<Option<details::Shown>>,
@@ -250,6 +253,7 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 		preparing: std::cell::Cell::new(false),
 		account_view: RefCell::default(),
 		import: RefCell::new((Vec::new(), Rc::new(VecModel::default()))),
+		channel_editing: std::cell::Cell::new(0),
 		details_selection: std::cell::Cell::new((DetailsKind::None, 0)),
 		details_shown: RefCell::default(),
 		media: RefCell::default(),
@@ -334,13 +338,21 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 	// Development aid: TEAS_SNAPSHOT=path.bmp saves a picture of the window and quits.
 	if let Ok(path) = std::env::var("TEAS_SNAPSHOT") {
 		let weak = window.as_weak();
+		// TEAS_SNAPSHOT_SIZE=390x844 pictures the window at that size, such as a phone's.
+		if let Some((w, h)) = std::env::var("TEAS_SNAPSHOT_SIZE").ok().and_then(|s| {
+			let (w, h) = s.split_once('x')?;
+			Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
+		}) {
+			window.window().set_size(slint::LogicalSize::new(w, h));
+		}
 		let delay = std::env::var("TEAS_SNAPSHOT_DELAY_MS")
 			.ok()
 			.and_then(|v| v.parse().ok())
 			.unwrap_or(2000);
-		// TEAS_SNAPSHOT_SELECT=client (or channel) selects the first other user (or channel)
-		// first; TEAS_SNAPSHOT_ACTIONS=whisper,mute then applies those actions to it, to
-		// picture the details panel and the markers.
+		// TEAS_SNAPSHOT_SELECT=client (or self, channel) selects the first other user (or
+		// ourselves, the first channel) first; TEAS_SNAPSHOT_ACTIONS=whisper,mute then applies
+		// those actions to it, to picture the details panel, the markers and the sheets
+		// (edit, delete, subchannel for channels; description for ourselves).
 		if let Ok(select) = std::env::var("TEAS_SNAPSHOT_SELECT") {
 			let actions = std::env::var("TEAS_SNAPSHOT_ACTIONS").unwrap_or_default();
 			Timer::single_shot(Duration::from_millis(delay / 2), move || {
@@ -349,7 +361,8 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 						let state = ui.state.borrow();
 						ui.rows.borrow().iter().enumerate().find_map(|(i, row)| match *row {
 							TreeRow::Client { id, .. }
-								if select == "client" && id != state.own_client =>
+								if (select == "client" && id != state.own_client)
+									|| (select == "self" && id == state.own_client) =>
 							{
 								Some((i, i32::from(id)))
 							}
@@ -371,6 +384,10 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 							("mute", _) => UserAction::MuteLocal,
 							("poke", _) => UserAction::Poke,
 							("ban", _) => UserAction::Ban,
+							("edit", true) => UserAction::EditChannel,
+							("delete", true) => UserAction::DeleteChannel,
+							("subchannel", true) => UserAction::CreateChannel,
+							("description", false) => UserAction::EditDescription,
 							_ => continue,
 						};
 						ui.user_action(action, id);
@@ -464,6 +481,7 @@ impl Ui {
 			});
 		}
 		self.refresh_details();
+		self.refresh_channel_editor();
 	}
 
 	fn dispatch(&self, action: Action) {
@@ -655,6 +673,7 @@ impl Ui {
 			prefs::describe_key(&text, ctrl, alt, shift, meta).into()
 		});
 		w.on_user_action(cb!(|ui, action, id| ui.user_action(action, id)));
+		w.on_save_channel(cb!(|ui, draft| ui.save_channel(draft)));
 		w.on_prompt_confirmed(cb!(|ui, action, id, text, choice| {
 			ui.prompt_confirmed(action, id, &text, choice)
 		}));

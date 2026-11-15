@@ -62,6 +62,12 @@ impl Ui {
 				self.view.borrow_mut().toggle(channel);
 				self.refresh_tree();
 			}
+			UserAction::CreateChannel => self.new_channel(channel),
+			UserAction::EditChannel => self.edit_channel(channel),
+			UserAction::DeleteChannel => self.confirm_delete_channel(channel),
+			UserAction::EditDescription => self.open_description_prompt(),
+			UserAction::ChooseAvatar => self.choose_avatar(),
+			UserAction::RemoveAvatar => self.remove_avatar(),
 		}
 	}
 
@@ -70,7 +76,7 @@ impl Ui {
 		if self.is_live() { self.active_tab() } else { Some(self.connection()) }
 	}
 
-	fn is_live(&self) -> bool {
+	pub(crate) fn is_live(&self) -> bool {
 		matches!(*self.backend.borrow(), Backend::Live { .. })
 	}
 
@@ -126,6 +132,11 @@ impl Ui {
 	pub(crate) fn prompt_confirmed(&self, action: UserAction, id: i32, text: &str, choice: i32) {
 		if let Some(w) = self.window() {
 			w.set_prompting(false);
+		}
+		match action {
+			UserAction::DeleteChannel => return self.delete_channel(id as u64),
+			UserAction::EditDescription => return self.set_description(text),
+			_ => {}
 		}
 		let client = id as u16;
 		let connection = self.connection();

@@ -49,6 +49,14 @@ export enum UserAction {
     stop-whisper,
     join,
     toggle,
+    // Channel administration; the id is the channel (0 for a top-level channel).
+    create-channel,
+    edit-channel,
+    delete-channel,
+    // Our own profile.
+    edit-description,
+    choose-avatar,
+    remove-avatar,
 }
 
 // The dialog asking for the text of a poke, kick or ban. Rust fills it.
@@ -57,8 +65,12 @@ export struct PromptInfo {
     id: int,
     title: string,
     message: string,
+    // Only a question to confirm, without a text field.
+    no-field: bool,
     field-label: string,
     placeholder: string,
+    // What the field starts with.
+    text: string,
     confirm: string,
     danger: bool,
     // A choice under the field, for example the ban duration; empty for none.
@@ -229,6 +241,34 @@ export struct AccountState {
     // Signing in, or syncing.
     busy: bool,
     sync-on-start: bool,
+}
+
+// The channel editor's fields. `id` is 0 for a new channel, made inside `parent`
+// (0 for the top level).
+export struct ChannelDraft {
+    id: int,
+    parent: int,
+    // "Inside Lobby"; empty for a top-level channel or when editing.
+    place: string,
+    name: string,
+    topic: string,
+    description: string,
+    // Still being fetched from the server; the field waits for it.
+    description-loading: bool,
+    // Empty keeps the password; see `clear-password`.
+    password: string,
+    has-password: bool,
+    clear-password: bool,
+    // 0 temporary, 1 semi-permanent, 2 permanent.
+    lifetime: int,
+    is-default: bool,
+    // Already the default channel: the flag cannot be taken away, only moved.
+    was-default: bool,
+    // Empty for unlimited.
+    max-clients: string,
+    talk-power: string,
+    // Opus quality 0..10.
+    quality: int,
 }
 
 // The bookmark editor's fields. `id` is -1 for a new bookmark.

@@ -1,6 +1,8 @@
 //! Everything a front end can ask the client to do.
 
-use crate::state::ConnectionId;
+use std::sync::Arc;
+
+use crate::state::{ChannelInfo, ChannelLifetime, ConnectionId};
 
 /// Parameters for opening a server tab.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -25,6 +27,61 @@ pub enum MessageTarget {
 	/// Our current channel. TeamSpeak only allows writing to the channel one is in.
 	Channel,
 	Client(u16),
+}
+
+/// Settings of a channel to create or change. `None` leaves a setting as it is (or at the
+/// server's default when creating).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChannelProperties {
+	pub name: Option<String>,
+	pub topic: Option<String>,
+	/// BBCode.
+	pub description: Option<String>,
+	/// A new password; `Some("")` removes it.
+	pub password: Option<String>,
+	pub lifetime: Option<ChannelLifetime>,
+	/// Make this the channel new users join. Only `true` means something: a server always
+	/// has one default channel, so the flag moves rather than being cleared.
+	pub is_default: Option<bool>,
+	/// `Some(None)` is unlimited.
+	pub max_clients: Option<Option<u32>>,
+	/// Opus quality, 0..=10.
+	pub codec_quality: Option<u8>,
+	pub needed_talk_power: Option<i32>,
+}
+
+impl ChannelProperties {
+	/// Nothing to change.
+	pub fn is_empty(&self) -> bool {
+		*self == Self::default()
+	}
+
+	/// Only what differs from the channel as it is. Servers refuse an edit that "changes"
+	/// the name to the name it already has, so unchanged settings must not be sent.
+	pub fn changes_from(&self, current: &ChannelInfo) -> Self {
+		fn keep<T: PartialEq + Clone>(new: &Option<T>, old: &T) -> Option<T> {
+			new.as_ref().filter(|n| *n != old).cloned()
+		}
+		Self {
+			name: keep(&self.name, &current.name),
+			topic: keep(&self.topic, &current.topic),
+			// Unknown until asked for: an edited description is always sent.
+			description: match &current.description {
+				Some(old) => keep(&self.description, old),
+				None => self.description.clone(),
+			},
+			password: match self.password.as_deref() {
+				// Removing a password the channel does not have changes nothing.
+				Some("") if !current.has_password => None,
+				_ => self.password.clone(),
+			},
+			lifetime: keep(&self.lifetime, &current.lifetime),
+			is_default: self.is_default.filter(|&d| d && !current.is_default),
+			max_clients: keep(&self.max_clients, &current.max_clients),
+			codec_quality: self.codec_quality.filter(|q| Some(*q) != current.codec_quality),
+			needed_talk_power: keep(&self.needed_talk_power, &current.needed_talk_power),
+		}
+	}
 }
 
 /// Platform lifecycle events. iOS delivers all of them; desktop mostly none.
@@ -92,6 +149,38 @@ pub enum Action {
 	SetAway {
 		connection: ConnectionId,
 		message: Option<String>,
+	},
+	/// Create a channel under `parent` (0 for the top level), sorted after the sibling
+	/// `after` (`None` puts it last). Needs `properties.name`.
+	CreateChannel {
+		connection: ConnectionId,
+		parent: u64,
+		after: Option<u64>,
+		properties: ChannelProperties,
+	},
+	/// Change a channel. Send only what changed ([`ChannelProperties::changes_from`]).
+	EditChannel {
+		connection: ConnectionId,
+		channel: u64,
+		properties: ChannelProperties,
+	},
+	/// Delete a channel. Without `force` the server refuses while users or sub-channels are
+	/// in it; with it, users go to the default channel and sub-channels are deleted too.
+	DeleteChannel {
+		connection: ConnectionId,
+		channel: u64,
+		force: bool,
+	},
+	/// Set our own description (BBCode); empty removes it.
+	SetDescription {
+		connection: ConnectionId,
+		description: String,
+	},
+	/// Upload a new avatar (PNG, JPEG or GIF, as the server's size limit allows), or remove it
+	/// with `None`. Others see it once the upload is done.
+	SetAvatar {
+		connection: ConnectionId,
+		image: Option<Arc<[u8]>>,
 	},
 	SetPushToTalk(bool),
 	/// Ask the server for a client's version, platform and connection history; they arrive

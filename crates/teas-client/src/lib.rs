@@ -5,6 +5,7 @@
 
 mod account;
 mod action;
+mod admin;
 mod bookmark;
 mod chat;
 mod client;
@@ -19,7 +20,7 @@ pub mod teamspeak;
 mod voice;
 
 pub use account::{Account, AccountError, SyncReport};
-pub use action::{Action, ConnectParams, LifecycleEvent, MessageTarget};
+pub use action::{Action, ChannelProperties, ConnectParams, LifecycleEvent, MessageTarget};
 pub use bookmark::{BookmarkError, Bookmarks, PasswordChange};
 pub use chat::{ChatBuffers, ChatKey, ChatMessage};
 pub use client::{Client, ClientConfig};

@@ -21,7 +21,8 @@ use tsclientlib::{
 };
 use tsproto_packets::packets::AudioData;
 
-use crate::action::{ConnectParams, MessageTarget};
+use crate::action::{ChannelProperties, ConnectParams, MessageTarget};
+use crate::admin;
 use crate::chat::{ChatBuffers, ChatKey, ChatMessage};
 use crate::client::Inner;
 use crate::notify::Notification;
@@ -66,6 +67,21 @@ pub(crate) enum Command {
 		reason: Option<String>,
 	},
 	SetAway(Option<String>),
+	CreateChannel {
+		parent: u64,
+		after: Option<u64>,
+		properties: ChannelProperties,
+	},
+	EditChannel {
+		channel: u64,
+		properties: ChannelProperties,
+	},
+	DeleteChannel {
+		channel: u64,
+		force: bool,
+	},
+	SetDescription(String),
+	SetAvatar(Option<Arc<[u8]>>),
 	SetMuted {
 		input: bool,
 		output: bool,
@@ -218,6 +234,11 @@ fn command_name(c: &Command) -> &'static str {
 		Command::Kick { from_server: true, .. } => "kick from server",
 		Command::Ban { .. } => "ban",
 		Command::SetAway(_) => "set away",
+		Command::CreateChannel { .. } => "create the channel",
+		Command::EditChannel { .. } => "change the channel",
+		Command::DeleteChannel { .. } => "delete the channel",
+		Command::SetDescription(_) => "change your description",
+		Command::SetAvatar(_) => "change your avatar",
 		Command::SetMuted { .. } => "set mute",
 		Command::ClientDetails(_) => "get user details",
 		Command::ChannelDescription(_) => "get channel description",
@@ -339,12 +360,16 @@ async fn session(
 	// Avatar downloads in flight: the client's uid and avatar hash.
 	let mut avatars: HashMap<FiletransferHandle, (String, String)> = HashMap::new();
 	let mut removed_by_server: Option<Removal> = None;
+	// Our avatar on its way to the server, and the uploads that finished.
+	let mut avatar_upload: Option<(FiletransferHandle, Arc<[u8]>)> = None;
+	let (uploaded_tx, mut uploaded_rx) = mpsc::unbounded_channel::<Result<String, String>>();
 
 	loop {
 		enum Step {
 			Cmd(Option<Command>),
 			Event(Option<Result<StreamItem, tsclientlib::Error>>),
 			Tick,
+			AvatarUploaded(Result<String, String>),
 		}
 		let step = {
 			let mut events = con.events();
@@ -352,6 +377,7 @@ async fn session(
 				cmd = rx.recv() => Step::Cmd(cmd),
 				ev = events.next() => Step::Event(ev),
 				_ = talk_tick.tick() => Step::Tick,
+				Some(done) = uploaded_rx.recv() => Step::AvatarUploaded(done),
 			}
 		};
 
@@ -391,6 +417,41 @@ async fn session(
 					Err(e) => debug!(%e, "cannot request avatar"),
 				}
 			}
+			Step::Cmd(Some(Command::SetAvatar(Some(image)))) => {
+				match con.upload_file(
+					ChannelId(0),
+					"/avatar",
+					None,
+					image.len() as u64,
+					true,
+					false,
+				) {
+					Ok(handle) => avatar_upload = Some((handle, image)),
+					Err(e) => ctx.publish(Notification::CommandFailed {
+						connection: id,
+						what: "change your avatar".into(),
+						error: e.to_string(),
+					}),
+				}
+			}
+			Step::AvatarUploaded(Ok(hash)) => {
+				let part = avatar_update(&hash);
+				match part.to_packet().send_with_result(&mut con) {
+					Ok(handle) => {
+						pending.insert(handle, "change your avatar");
+					}
+					Err(e) => ctx.publish(Notification::CommandFailed {
+						connection: id,
+						what: "change your avatar".into(),
+						error: e.to_string(),
+					}),
+				}
+			}
+			Step::AvatarUploaded(Err(error)) => ctx.publish(Notification::CommandFailed {
+				connection: id,
+				what: "change your avatar".into(),
+				error,
+			}),
 			Step::Cmd(Some(cmd)) => {
 				let name = command_name(&cmd);
 				match apply_command(&mut con, cmd) {
@@ -494,9 +555,28 @@ async fn session(
 						});
 					}
 				}
+				StreamItem::FileUpload(handle, upload) => {
+					if let Some((_, image)) = avatar_upload.take_if(|(h, _)| *h == handle) {
+						let done = uploaded_tx.clone();
+						tokio::spawn(async move {
+							let result = write_upload(upload, &image)
+								.await
+								.map(|()| admin::avatar_hash(&image))
+								.map_err(|e| e.to_string());
+							let _ = done.send(result);
+						});
+					}
+				}
 				StreamItem::FiletransferFailed(handle, e) => {
 					if avatars.remove(&handle).is_some() {
 						debug!(%e, "server refused the avatar download");
+					}
+					if avatar_upload.take_if(|(h, _)| *h == handle).is_some() {
+						ctx.publish(Notification::CommandFailed {
+							connection: id,
+							what: "change your avatar".into(),
+							error: e.to_string(),
+						});
 					}
 				}
 				StreamItem::MessageResult(handle, result) => {
@@ -570,6 +650,39 @@ async fn read_download(download: tsclientlib::FileDownloadResult) -> std::io::Re
 	.map_err(|_| std::io::Error::other("timed out"))?;
 	read?;
 	Ok(data)
+}
+
+/// The `clientupdate` that tells others about a new avatar; empty removes it.
+fn avatar_update(hash: &str) -> c2s::OutClientUpdatePart<'_> {
+	c2s::OutClientUpdatePart {
+		name: None,
+		input_muted: None,
+		output_muted: None,
+		is_away: None,
+		away_message: None,
+		input_hardware_enabled: None,
+		output_hardware_enabled: None,
+		is_channel_commander: None,
+		avatar_hash: Some(hash.into()),
+		phonetic_name: None,
+		talk_power_request: None,
+		talk_power_request_message: None,
+		is_recording: None,
+		badges: None,
+	}
+}
+
+async fn write_upload(upload: tsclientlib::FileUploadResult, data: &[u8]) -> std::io::Result<()> {
+	use tokio::io::AsyncWriteExt;
+	let mut stream = upload.stream;
+	let rest = data.get(upload.seek_position as usize..).unwrap_or_default();
+	tokio::time::timeout(Duration::from_secs(60), async {
+		stream.write_all(rest).await?;
+		stream.flush().await?;
+		stream.shutdown().await
+	})
+	.await
+	.map_err(|_| std::io::Error::other("timed out"))?
 }
 
 async fn drain(con: &mut tsclientlib::Connection) {
@@ -657,6 +770,34 @@ fn apply_command(
 			msg.send(con)?;
 			Ok(None)
 		}
+		Command::CreateChannel { parent, after, properties } => {
+			let part = admin::create_part(parent, after, &properties);
+			Ok(Some(part.to_packet().send_with_result(con)?))
+		}
+		Command::EditChannel { channel, properties } => {
+			if properties.is_empty() {
+				return Ok(None);
+			}
+			let part = admin::edit_part(channel, &properties);
+			Ok(Some(part.to_packet().send_with_result(con)?))
+		}
+		Command::DeleteChannel { channel, force } => {
+			let part = c2s::OutChannelDeletePart { channel_id: ChannelId(channel), force };
+			Ok(Some(part.to_packet().send_with_result(con)?))
+		}
+		Command::SetDescription(description) => {
+			let own = con.get_state()?.own_client;
+			let part = c2s::OutClientEditPart {
+				client_id: own,
+				description: Some(description.into()),
+				talk_power_granted: None,
+			};
+			Ok(Some(part.to_packet().send_with_result(con)?))
+		}
+		// Removing only clears the hash, which is what others look at. The file stays: the
+		// server refuses deleting files outside channels ("convert error", even through
+		// ServerQuery), and the next upload replaces it.
+		Command::SetAvatar(None) => Ok(Some(avatar_update("").to_packet().send_with_result(con)?)),
 		Command::SetMuted { input, output } => {
 			let msg =
 				con.get_state()?.client_update().set_input_muted(input).set_output_muted(output);
@@ -679,6 +820,7 @@ fn apply_command(
 		| Command::Reconnect
 		| Command::ForceReconnect
 		| Command::FetchAvatar(_)
+		| Command::SetAvatar(Some(_))
 		| Command::Audio(_) => Ok(None),
 	}
 }

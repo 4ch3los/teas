@@ -199,6 +199,21 @@ impl Client {
 			Action::SetAway { connection, message } => {
 				inner.send(connection, Command::SetAway(message));
 			}
+			Action::CreateChannel { connection, parent, after, properties } => {
+				inner.send(connection, Command::CreateChannel { parent, after, properties });
+			}
+			Action::EditChannel { connection, channel, properties } => {
+				inner.send(connection, Command::EditChannel { channel, properties });
+			}
+			Action::DeleteChannel { connection, channel, force } => {
+				inner.send(connection, Command::DeleteChannel { channel, force });
+			}
+			Action::SetDescription { connection, description } => {
+				inner.send(connection, Command::SetDescription(description));
+			}
+			Action::SetAvatar { connection, image } => {
+				inner.send(connection, Command::SetAvatar(image));
+			}
 			Action::SetInputMuted(m) => {
 				inner.update_voice(|v| v.input_muted = m);
 				let v = inner.voice();

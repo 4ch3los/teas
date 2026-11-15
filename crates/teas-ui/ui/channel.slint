@@ -1,0 +1,174 @@
+// The channel editor: create a channel or change one.
+import { CheckBox, ComboBox, Slider, TextEdit } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Field, PushButton } from "widgets.slint";
+
+export component ChannelEditor inherits VerticalLayout {
+    in property <bool> is-new;
+    in property <string> place;
+    in property <bool> has-password;
+    in property <bool> was-default;
+    in property <bool> description-loading;
+    in property <bool> touch;
+    in-out property <string> name;
+    in-out property <string> topic;
+    in-out property <string> description;
+    in-out property <string> password;
+    in-out property <bool> clear-password;
+    in-out property <int> lifetime;
+    in-out property <bool> is-default;
+    in-out property <string> max-clients;
+    in-out property <string> talk-power;
+    in-out property <int> quality;
+    property <bool> tried;
+    property <bool> numbers-ok: root.is-number(root.max-clients) && root.is-number(root.talk-power);
+    callback save();
+    callback cancel();
+    callback delete();
+
+    pure function is-number(text: string) -> bool {
+        return text == "" || (text.is-float() && text.to-float() >= 0 && text.to-float() == Math.round(text.to-float()));
+    }
+    function try-save() {
+        root.tried = true;
+        if (root.name != "" && root.numbers-ok) { root.save(); }
+    }
+
+    spacing: 14px;
+    VerticalLayout {
+        spacing: 4px;
+        Text {
+            text: root.is-new ? "New channel" : "Edit channel";
+            font-size: 17px;
+            font-weight: 700;
+        }
+        if root.place != "": Text {
+            text: root.place;
+            color: Theme.muted-text;
+            font-size: 12.5px;
+        }
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        Field {
+            label: "Name";
+            placeholder: "Like Gaming";
+            touch: root.touch;
+            text <=> root.name;
+            error: root.tried && root.name == "" ? "A channel needs a name." : "";
+            accepted => { root.try-save(); }
+        }
+        Field {
+            label: "Topic";
+            placeholder: "One line, shown under the name";
+            touch: root.touch;
+            text <=> root.topic;
+            accepted => { root.try-save(); }
+        }
+    }
+    VerticalLayout {
+        spacing: 6px;
+        Text { text: "Description"; font-weight: 600; }
+        TextEdit {
+            height: root.touch ? 84px : 96px;
+            text <=> root.description;
+            placeholder-text: root.description-loading ? "Loading…" : "Shown in the details panel. BBCode works, like [b]bold[/b] and [url]links[/url].";
+            enabled: !root.description-loading;
+            wrap: word-wrap;
+            accessible-label: "Description";
+        }
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 6px;
+            Text { text: "Lifetime"; font-weight: 600; }
+            ComboBox {
+                model: ["Temporary", "Semi-permanent", "Permanent"];
+                current-index <=> root.lifetime;
+                accessible-label: "Lifetime";
+            }
+        }
+        Field {
+            horizontal-stretch: 1;
+            label: "Password";
+            placeholder: root.has-password && !root.clear-password ? "Set; type to replace" : "None";
+            password: true;
+            touch: root.touch;
+            text <=> root.password;
+            accepted => { root.try-save(); }
+        }
+    }
+    Text {
+        text: root.lifetime == 0 ? "Deleted when the last user leaves. You join it when it is made." : root.lifetime == 1 ? "Stays until the server restarts." : "Stays until it is deleted.";
+        color: Theme.dim-text;
+        font-size: 12px;
+        wrap: word-wrap;
+    }
+    if root.has-password: CheckBox {
+        text: "Remove the password";
+        checked <=> root.clear-password;
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        Field {
+            label: "Most users";
+            placeholder: "Unlimited";
+            touch: root.touch;
+            text <=> root.max-clients;
+            error: root.tried && !root.is-number(root.max-clients) ? "A whole number, or empty." : "";
+            accepted => { root.try-save(); }
+        }
+        // The server takes the talk power only when changing a channel.
+        if !root.is-new: Field {
+            label: "Talk power needed";
+            placeholder: "0";
+            touch: root.touch;
+            text <=> root.talk-power;
+            error: root.tried && !root.is-number(root.talk-power) ? "A whole number, or empty." : "";
+            accepted => { root.try-save(); }
+        }
+    }
+    VerticalLayout {
+        spacing: 2px;
+        HorizontalLayout {
+            Text { text: "Voice quality"; font-weight: 600; horizontal-stretch: 1; }
+            Text { text: root.quality + " of 10"; color: Theme.muted-text; }
+        }
+        Slider {
+            minimum: 0;
+            maximum: 10;
+            step: 1;
+            value: root.quality;
+            changed(v) => { root.quality = Math.round(v); }
+            accessible-label: "Voice quality";
+        }
+    }
+    CheckBox {
+        text: root.was-default ? "Default channel: new users join it" : "Make it the default channel: new users join it";
+        enabled: !root.was-default;
+        checked <=> root.is-default;
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        if !root.is-new: PushButton {
+            text: "Delete…";
+            danger: true;
+            touch: root.touch;
+            clicked => { root.delete(); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        PushButton {
+            text: "Cancel";
+            touch: root.touch;
+            clicked => { root.cancel(); }
+        }
+        PushButton {
+            text: root.is-new ? "Create" : "Save";
+            primary: true;
+            touch: root.touch;
+            clicked => { root.try-save(); }
+        }
+    }
+}

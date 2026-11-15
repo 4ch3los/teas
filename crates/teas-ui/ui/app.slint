@@ -1,15 +1,16 @@
 import { Button, AboutSlint, Slider, Palette, ComboBox, ScrollView } from "std-widgets.slint";
-import { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, DetailFact, DetailTag, DetailTagRow, DetailMember, ServerHeader, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UserAction, PromptInfo, IdentityItem, ImportItem, BookmarkSection, AccountState } from "types.slint";
+import { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, DetailFact, DetailTag, DetailTagRow, DetailMember, ServerHeader, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UserAction, PromptInfo, IdentityItem, ImportItem, BookmarkSection, AccountState, ChannelDraft } from "types.slint";
 import { Theme, Icons } from "theme.slint";
 import { Avatar, Icon, ToolButton, Field, PushButton, Sheet } from "widgets.slint";
 import { StartScreen, BookmarkEditor } from "start.slint";
+import { ChannelEditor } from "channel.slint";
 import { SettingsView, FirstRun } from "settings.slint";
 import { ImportIdentities, ExportIdentity } from "identities.slint";
 import { ChannelTree } from "tree.slint";
 import { ChatView } from "chat.slint";
 import { StatusBar } from "status.slint";
 
-export { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, DetailFact, DetailTag, DetailTagRow, DetailMember, ServerHeader, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UserAction, PromptInfo, BookmarkSection, AccountState }
+export { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, DetailFact, DetailTag, DetailTagRow, DetailMember, ServerHeader, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UserAction, PromptInfo, BookmarkSection, AccountState, ChannelDraft }
 
 // Small caps heading over a section of the details panel.
 component SectionTitle inherits Text {
@@ -192,6 +193,7 @@ component Details inherits Rectangle {
     callback action(UserAction, int);
     callback select-client(int);
     callback link-clicked(string);
+    in property <bool> can-pick-files;
     background: Theme.pane;
     accessible-role: groupbox;
     accessible-label: "Details";
@@ -218,6 +220,13 @@ component Details inherits Rectangle {
                 server: root.server;
                 banner-height: clamp(root.inner-width * root.server.banner-ratio, 48px, 150px);
                 open-link(u) => { root.link-clicked(u); }
+            }
+
+            // Nothing selected: the tree's header has a + for this on desktop, phones have none.
+            if info.kind == DetailsKind.none && root.touch && root.server.name != "": PushButton {
+                text: "New channel";
+                touch: root.touch;
+                clicked => { root.action(UserAction.create-channel, 0); }
             }
 
             // Header: avatar or channel icon, name, one status line, state pills.
@@ -355,6 +364,52 @@ component Details inherits Rectangle {
                         touch: root.touch;
                         clicked => { root.action(UserAction.ban, info.id); }
                     }
+                }
+            }
+
+            // Our own profile.
+            if info.kind == DetailsKind.client && info.is-self: HorizontalLayout {
+                spacing: 8px;
+                PushButton {
+                    horizontal-stretch: 1;
+                    text: info.has-description ? "Edit description" : "Add description";
+                    touch: root.touch;
+                    clicked => { root.action(UserAction.edit-description, info.id); }
+                }
+                if root.can-pick-files: PushButton {
+                    horizontal-stretch: 1;
+                    text: "Choose avatar";
+                    touch: root.touch;
+                    clicked => { root.action(UserAction.choose-avatar, info.id); }
+                }
+                if info.has-avatar: PushButton {
+                    horizontal-stretch: 1;
+                    text: "Remove avatar";
+                    touch: root.touch;
+                    clicked => { root.action(UserAction.remove-avatar, info.id); }
+                }
+            }
+
+            if info.kind == DetailsKind.channel: HorizontalLayout {
+                spacing: 8px;
+                PushButton {
+                    horizontal-stretch: 1;
+                    text: "Edit";
+                    touch: root.touch;
+                    clicked => { root.action(UserAction.edit-channel, info.id); }
+                }
+                PushButton {
+                    horizontal-stretch: 1;
+                    text: "Sub-channel";
+                    touch: root.touch;
+                    clicked => { root.action(UserAction.create-channel, info.id); }
+                }
+                PushButton {
+                    horizontal-stretch: 1;
+                    text: "Delete";
+                    danger: true;
+                    touch: root.touch;
+                    clicked => { root.action(UserAction.delete-channel, info.id); }
                 }
             }
 
@@ -780,6 +835,11 @@ export component AppWindow inherits Window {
     callback reconnect();
     callback back-to-start();
 
+    // Channel editor. Rust fills `channel-draft` and sets `editing-channel`.
+    in-out property <bool> editing-channel;
+    in property <ChannelDraft> channel-draft;
+    callback save-channel(ChannelDraft);
+
     // Bookmark editor. Rust fills `draft` and sets `editing`.
     in-out property <bool> editing;
     in property <BookmarkDraft> draft;
@@ -880,6 +940,9 @@ export component AppWindow inherits Window {
     in-out property <bool> prompting;
     in property <PromptInfo> prompt;
     callback prompt-confirmed(UserAction, int, string, int);
+    // What the prompt's field and choice hold.
+    property <string> prompt-text;
+    property <int> prompt-choice;
 
     // Keyboard shortcuts
     FocusScope {
@@ -1041,6 +1104,7 @@ export component AppWindow inherits Window {
                     vertical-stretch: 1;
                     ChannelTree {
                         horizontal-stretch: 1;
+                        can-pick-files: root.can-pick-files;
                         items: root.tree-items;
                         server-name: root.status.server;
                         server-meta: root.server-meta;
@@ -1064,6 +1128,7 @@ export component AppWindow inherits Window {
                     }
                     if root.show-details: Details {
                         width: root.details-width;
+                        can-pick-files: root.can-pick-files;
                         info: root.details;
                         server: root.server-header;
                         select-client(id) => { root.details-select-client(id); }
@@ -1150,6 +1215,7 @@ export component AppWindow inherits Window {
                 if root.page == 0: ChannelTree {
                     vertical-stretch: 1;
                     touch: true;
+                    can-pick-files: root.can-pick-files;
                     items: root.tree-items;
                     selected-index <=> root.selected-tree-index;
                     select(i) => {
@@ -1183,6 +1249,7 @@ export component AppWindow inherits Window {
                 if root.page == 2: Details {
                     vertical-stretch: 1;
                     touch: true;
+                    can-pick-files: root.can-pick-files;
                     info: root.details;
                     server: root.server-header;
                     select-client(id) => { root.details-select-client(id); }
@@ -1201,6 +1268,50 @@ export component AppWindow inherits Window {
                 toggle-speakers => { root.toggle-speakers(); }
                 push-to-talk(p) => { root.push-to-talk(p); }
                 stop-whisper => { root.user-action(UserAction.stop-whisper, 0); }
+            }
+        }
+    }
+
+    if root.editing-channel: Sheet {
+        title: root.channel-draft.id == 0 ? "New channel" : "Edit channel";
+        panel-width: 560px;
+        cancel => { root.editing-channel = false; }
+        ChannelEditor {
+            is-new: root.channel-draft.id == 0;
+            place: root.channel-draft.place;
+            has-password: root.channel-draft.has-password;
+            was-default: root.channel-draft.was-default;
+            description-loading: root.channel-draft.description-loading;
+            touch: root.compact;
+            name: root.channel-draft.name;
+            topic: root.channel-draft.topic;
+            description: root.channel-draft.description;
+            lifetime: root.channel-draft.lifetime;
+            is-default: root.channel-draft.is-default;
+            max-clients: root.channel-draft.max-clients;
+            talk-power: root.channel-draft.talk-power;
+            quality: root.channel-draft.quality;
+            cancel => { root.editing-channel = false; }
+            delete => { root.user-action(UserAction.delete-channel, root.channel-draft.id); }
+            save => {
+                root.save-channel({
+                    id: root.channel-draft.id,
+                    parent: root.channel-draft.parent,
+                    place: root.channel-draft.place,
+                    name: self.name,
+                    topic: self.topic,
+                    description: self.description,
+                    description-loading: root.channel-draft.description-loading,
+                    password: self.password,
+                    has-password: root.channel-draft.has-password,
+                    clear-password: self.clear-password,
+                    lifetime: self.lifetime,
+                    is-default: self.is-default,
+                    was-default: root.channel-draft.was-default,
+                    max-clients: self.max-clients,
+                    talk-power: self.talk-power,
+                    quality: self.quality,
+                });
             }
         }
     }
@@ -1292,24 +1403,31 @@ export component AppWindow inherits Window {
             Text { text: root.prompt.title; font-size: 15px; font-weight: 700; wrap: word-wrap; }
             if root.prompt.message != "": Text { text: root.prompt.message; color: Theme.muted-text; wrap: word-wrap; }
         }
-        prompt-field := Field {
+        // The field and the choice exist only when asked for; their values live here.
+        if !root.prompt.no-field: Field {
             label: root.prompt.field-label;
             placeholder: root.prompt.placeholder;
             touch: root.compact;
-            init => { if (!root.compact) { self.focus(); } }
+            init => {
+                self.text = root.prompt.text;
+                root.prompt-text = root.prompt.text;
+                if (!root.compact) { self.focus(); }
+            }
+            edited => { root.prompt-text = self.text; }
             accepted => {
-                root.prompt-confirmed(root.prompt.action, root.prompt.id, self.text, prompt-choice.current-index);
+                root.prompt-confirmed(root.prompt.action, root.prompt.id, root.prompt-text, root.prompt-choice);
             }
         }
-        // Hidden when there is no choice; kept in the tree so its index can always be read.
-        VerticalLayout {
-            visible: root.prompt.choices.length > 0;
-            height: root.prompt.choices.length > 0 ? self.preferred-height : 0px;
+        if root.prompt.choices.length > 0: VerticalLayout {
             spacing: 6px;
             Text { text: root.prompt.choice-label; font-weight: 600; font-size: 12px; color: Theme.muted-text; }
-            prompt-choice := ComboBox {
+            ComboBox {
                 model: root.prompt.choices;
-                current-index: root.prompt.choice;
+                init => {
+                    self.current-index = root.prompt.choice;
+                    root.prompt-choice = root.prompt.choice;
+                }
+                selected => { root.prompt-choice = self.current-index; }
             }
         }
         HorizontalLayout {
@@ -1326,7 +1444,7 @@ export component AppWindow inherits Window {
                 danger: root.prompt.danger;
                 touch: root.compact;
                 clicked => {
-                    root.prompt-confirmed(root.prompt.action, root.prompt.id, prompt-field.text, prompt-choice.current-index);
+                    root.prompt-confirmed(root.prompt.action, root.prompt.id, root.prompt-text, root.prompt-choice);
                 }
             }
         }
