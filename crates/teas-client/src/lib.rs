@@ -10,6 +10,7 @@ mod bookmark;
 mod chat;
 mod client;
 mod connection;
+pub mod files;
 mod identity;
 pub mod myteamspeak;
 mod notify;
@@ -24,6 +25,7 @@ pub use action::{Action, ChannelProperties, ConnectParams, LifecycleEvent, Messa
 pub use bookmark::{BookmarkError, Bookmarks, PasswordChange};
 pub use chat::{ChatBuffers, ChatKey, ChatMessage};
 pub use client::{Client, ClientConfig};
+pub use files::{FileEntry, TransferId, TransferInfo, TransferKind, TransferState};
 pub use identity::{DEFAULT_LEVEL, Identities, IdentityError, IdentityInfo, ImportCandidate};
 pub use notify::Notification;
 pub use replay::{RecordedLine, Recording, ReplayError, redact_command};

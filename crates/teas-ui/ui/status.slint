@@ -10,6 +10,9 @@ export component StatusBar inherits Rectangle {
     callback toggle-speakers();
     callback push-to-talk(bool);
     callback stop-whisper();
+    // Running transfers, like "2 transfers · 45 %"; empty for none.
+    in property <string> transfers;
+    callback show-transfers();
 
     property <brush> link-color: status.link == LinkState.connected ? Theme.talking
         : status.link == LinkState.failed ? Theme.danger
@@ -73,6 +76,16 @@ export component StatusBar inherits Rectangle {
             fg: Theme.accent;
             fill: Theme.accent-soft;
             clicked => { root.stop-whisper(); }
+        }
+        if root.transfers != "": ToolButton {
+            touch: root.touch;
+            show-label: !root.touch;
+            icon-size: root.touch ? 20px : 14px;
+            icon: Icons.download;
+            label: root.transfers;
+            tooltip: "Show the transfers";
+            fg: Theme.accent;
+            clicked => { root.show-transfers(); }
         }
         if status.ping >= 0 && !touch: HorizontalLayout {
             spacing: 6px;

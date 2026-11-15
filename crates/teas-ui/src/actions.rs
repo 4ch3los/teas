@@ -62,6 +62,9 @@ impl Ui {
 				self.view.borrow_mut().toggle(channel);
 				self.refresh_tree();
 			}
+			UserAction::BrowseFiles => self.browse_files(channel),
+			UserAction::NewFolder => self.file_prompt(UserAction::NewFolder, &Default::default()),
+			UserAction::RenameFile | UserAction::DeleteFile => {}
 			UserAction::CreateChannel => self.new_channel(channel),
 			UserAction::EditChannel => self.edit_channel(channel),
 			UserAction::DeleteChannel => self.confirm_delete_channel(channel),
@@ -136,6 +139,9 @@ impl Ui {
 		match action {
 			UserAction::DeleteChannel => return self.delete_channel(id as u64),
 			UserAction::EditDescription => return self.set_description(text),
+			UserAction::NewFolder | UserAction::RenameFile | UserAction::DeleteFile => {
+				return self.file_prompt_confirmed(action, text);
+			}
 			_ => {}
 		}
 		let client = id as u16;

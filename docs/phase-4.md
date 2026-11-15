@@ -19,8 +19,8 @@ Every v1 item of section 5 that phases 1–3 did not finish, checked against the
 | Details and administration | Richer info views (server, channel, user: groups, versions, connection) | **Done** (commit `ba75685`: server card, user and channel facts, groups, descriptions) |
 | Details and administration | Create, edit and delete channels | **Done** (below) |
 | Details and administration | Edit own description and avatar | **Done** (below); choosing an avatar on phones open (no file picker there yet) |
-| Files | Channel file browser: list, upload, download, rename, delete, create folder | Open |
-| Files | Transfer list with progress, pause and resume; drag and drop upload (the drop is wired, upload is not) | Open |
+| Files | Channel file browser: list, upload, download, rename, delete, create folder | **Done** (below) |
+| Files | Transfer list with progress, pause and resume; drag and drop upload | **Done** (below); uploading on phones open (no file picker there yet) |
 | Connecting / Application | Identities in settings (create, import, export, rename, delete, raise level); bookmark identity and default channel pickers | **Done** for identities and the bookmark identity picker (below); default channel picker open |
 | Application | Privacy settings (link previews, history); spoken notifications (`tts`) | Open |
 | Application | Command palette | Open |
@@ -264,3 +264,59 @@ end-to-end script above. Pictures of the demo (`TEAS_SNAPSHOT_SELECT=channel|sel
 phone, the delete question, the description prompt, the own-profile buttons. The iOS target
 type-checks without warnings. **Not yet checked by hand:** the editor, menus and avatar
 dialog in the running app against the test server.
+
+## Channel files and transfers (15 November 2026)
+
+**Client.** [`files.rs`](../crates/teas-client/src/files.rs). `Action::ListFiles` answers
+with `Notification::FileList` (folders first, by name); the server sends `notifyfilelist`
+parts and `notifyfilelistfinished`, and an empty folder as the error "database empty result
+set", which reads as an empty list. `CreateFolder`, `RenameFile` and `DeleteFile` publish
+`FilesChanged` for the folder when the server agrees. Channel passwords go hashed, as for
+channel edits. `Download` and `Upload` take an id from `Client::new_transfer_id`; the
+server's stream is copied by a task that publishes `Notification::Transfer` (state, bytes,
+speed) at most four times a second. Downloads are written to `<file>.part` and renamed when
+complete. `PauseTransfer` stops the copy and keeps what arrived; `ResumeTransfer` asks again
+from there (downloads seek to the size of the `.part`; uploads ask the server with
+`resume`, and it says how much it has); `CancelTransfer` stops for good and deletes a
+partial download. What the server does: when resuming a download it still reports the whole
+file's size (not what is left); a guest may not upload or create folders on a default
+server ("PermissionsClientInsufficient"); Server Admins ignore channel passwords for files.
+Transfers outlive reconnects: open streams keep going, and requests the old session never
+answered become "failed" and can be resumed.
+
+**CLI.** `/ls <channel> [path]`, `/mkdir`, `/rm`, `/mv`, `/get <channel> <path> <file>`,
+`/put <channel> <file> <path> [overwrite]`, `/pause`, `/resume`, `/cancel <transfer>`, and
+`/chpw <password>` for the channel password; transfers print as `[transfer N] …`.
+
+**End to end.** [`scripts/e2e-files.sh`](../scripts/e2e-files.sh): listing a channel with a
+password fails without it and works with it; then, as admin, a folder is created and
+listed, a 3 MB random file is uploaded and listed with its size, downloaded again (same
+bytes), downloaded a second time paused mid-way and resumed from a 1 MB partial file (same
+bytes, no `.part` left), renamed, a missing file is refused, and the folder is deleted.
+PASS; `scripts/e2e-admin.sh` passes again too (avatar uploads share the stream handling).
+
+**UI.** [`files.slint`](../crates/teas-ui/ui/files.slint): Browse Files… in the channel's
+context menu and a Files button in its details open a sheet (full screen on phones) with two
+tabs. Files: a path bar (up, folders as crumbs), refresh, New folder, Upload… (desktop file
+dialog, several files), and rows with icon, size, date and buttons to download, rename and
+delete (the delete question says a folder goes with everything in it). Clicking a folder
+opens it, double-clicking a file downloads it; files dropped on the sheet upload into the
+folder shown, files dropped on the chat into the top of our own channel (until now the drop
+only said "arrives in phase 4"). Channels with a password ask for it first and remember it
+for the session; a wrong one asks again. Transfers: newest first, with a progress bar,
+"17 MB of 48 MB · 6.4 MB/s", "Paused at 33 %", "Failed: the file is not there any more", or
+where a finished download is; pause, resume and cancel, and Clear finished. While something
+runs, the status bar shows "map-pack-v3.zip · 35 %" (or "2 transfers · 40 %") and opens the
+list. Downloads go to the Downloads folder (on iOS the app's Documents) under a free name
+(`name (2).ext`); uploads take a free name in the folder too, so nothing is overwritten. A
+finished download raises a system notification. New icons (file, download, upload, trash,
+pencil, pause, play, new folder, up) are drawn after Lucide like the others.
+
+**Checked.** Unit tests: paths and names, folder order, download resume and rename from a
+`.part`, pause keeping and cancel deleting the part, upload from an offset (all against a
+local TCP pair), sizes, free names, transfer rows. The end-to-end script above. Pictures of
+the demo (`TEAS_SNAPSHOT_ACTIONS=files` and `transfers`, which adds sample transfers in
+every state) on desktop and phone sizes, and of the live app listing the test server's
+files. iOS type-checks. **Not yet checked by hand:** clicking a download, upload, rename and
+delete in the running app, dropping files from Finder, and transfers of large files over a
+real network.

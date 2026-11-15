@@ -86,7 +86,8 @@ Started 15 November 2026; inventory and details in `docs/phase-4.md`.
 | Details sidebar | Server card with banner, user and channel facts, groups, descriptions, avatar pictures |
 | Channel administration | Create, edit and delete channels from the tree menu, the tree header and the details panel; own description and avatar; `scripts/e2e-admin.sh` passes |
 | Identities and account | Identity manager in settings, import from the official client, myTeamSpeak sign-in and sync |
-| Open | Group and channel icons, avatars in the tree, link previews, files and transfers, privacy and spoken notifications, command palette, default channel picker |
+| Files | Channel file browser (folders, upload, download, rename, delete), transfer list with pause, resume and cancel, drop to upload; `scripts/e2e-files.sh` passes |
+| Open | Group and channel icons, avatars in the tree, link previews, privacy and spoken notifications, command palette, default channel picker |
 
 ### Next steps
 

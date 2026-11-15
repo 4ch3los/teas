@@ -25,6 +25,7 @@ use crate::action::{ChannelProperties, ConnectParams, MessageTarget};
 use crate::admin;
 use crate::chat::{ChatBuffers, ChatKey, ChatMessage};
 use crate::client::Inner;
+use crate::files::{FileCommand, FileState};
 use crate::notify::Notification;
 use crate::server_log;
 use crate::state::{ConnectionId, ConnectionStatus, ServerState};
@@ -82,6 +83,7 @@ pub(crate) enum Command {
 	},
 	SetDescription(String),
 	SetAvatar(Option<Arc<[u8]>>),
+	Files(FileCommand),
 	SetMuted {
 		input: bool,
 		output: bool,
@@ -120,6 +122,7 @@ pub(crate) async fn run(
 ) {
 	let mut attempt = 0u32;
 	let mut identity = None;
+	let mut files = FileState::new(id);
 	loop {
 		let status = if attempt == 0 {
 			ConnectionStatus::Connecting
@@ -133,7 +136,8 @@ pub(crate) async fn run(
 		set_status(id, &shared, &ctx, status);
 
 		let params = shared.read().unwrap().params.clone();
-		let ended = session(id, &params, &mut identity, &mut rx, &shared, &ctx).await;
+		let ended = session(id, &params, &mut identity, &mut rx, &shared, &ctx, &mut files).await;
+		files.session_ended(&ctx);
 		if let Some(audio) = &ctx.audio {
 			audio.remove_connection(id.0);
 		}
@@ -167,11 +171,21 @@ pub(crate) async fn run(
 		// Failed: wait for the user to retry or close the tab.
 		set_status(id, &shared, &ctx, ConnectionStatus::Failed { reason: failure });
 		loop {
-			match rx.recv().await {
+			let cmd = tokio::select! {
+				cmd = rx.recv() => cmd,
+				// Copies that were running go on and report here.
+				Some((transfer, outcome)) = files.done_rx.recv() => {
+					files.ended(transfer, outcome, &ctx);
+					continue;
+				}
+			};
+			match cmd {
 				Some(Command::Reconnect | Command::ForceReconnect) => {
 					attempt = 0;
 					break;
 				}
+				Some(Command::Files(FileCommand::Pause(t))) => files.pause(t, &ctx),
+				Some(Command::Files(FileCommand::Cancel(t))) => files.cancel(t, &ctx),
 				Some(Command::Disconnect(_)) | None => {
 					set_status(id, &shared, &ctx, ConnectionStatus::Disconnected);
 					ctx.connection_closed(id);
@@ -239,6 +253,7 @@ fn command_name(c: &Command) -> &'static str {
 		Command::DeleteChannel { .. } => "delete the channel",
 		Command::SetDescription(_) => "change your description",
 		Command::SetAvatar(_) => "change your avatar",
+		Command::Files(c) => c.name(),
 		Command::SetMuted { .. } => "set mute",
 		Command::ClientDetails(_) => "get user details",
 		Command::ChannelDescription(_) => "get channel description",
@@ -259,6 +274,7 @@ async fn session(
 	rx: &mut mpsc::UnboundedReceiver<Command>,
 	shared: &RwLock<Shared>,
 	ctx: &Inner,
+	files: &mut FileState,
 ) -> Ended {
 	// Identity: imported, reused from an earlier attempt, or freshly created.
 	let ident = match (identity.as_ref(), &params.identity) {
@@ -370,6 +386,7 @@ async fn session(
 			Event(Option<Result<StreamItem, tsclientlib::Error>>),
 			Tick,
 			AvatarUploaded(Result<String, String>),
+			TransferEnded(crate::files::TransferId, crate::files::Outcome),
 		}
 		let step = {
 			let mut events = con.events();
@@ -378,6 +395,7 @@ async fn session(
 				ev = events.next() => Step::Event(ev),
 				_ = talk_tick.tick() => Step::Tick,
 				Some(done) = uploaded_rx.recv() => Step::AvatarUploaded(done),
+				Some((t, outcome)) = files.done_rx.recv() => Step::TransferEnded(t, outcome),
 			}
 		};
 
@@ -447,6 +465,8 @@ async fn session(
 					}),
 				}
 			}
+			Step::TransferEnded(t, outcome) => files.ended(t, outcome, ctx),
+			Step::Cmd(Some(Command::Files(cmd))) => files.command(&mut con, cmd, ctx),
 			Step::AvatarUploaded(Err(error)) => ctx.publish(Notification::CommandFailed {
 				connection: id,
 				what: "change your avatar".into(),
@@ -538,7 +558,9 @@ async fn session(
 					);
 				}
 				StreamItem::FileDownload(handle, download) => {
-					if let Some((uid, hash)) = avatars.remove(&handle) {
+					if !avatars.contains_key(&handle) {
+						files.download_ready(handle, download, ctx);
+					} else if let Some((uid, hash)) = avatars.remove(&handle) {
 						let notify = ctx.notifier();
 						tokio::spawn(async move {
 							match read_download(download).await {
@@ -556,7 +578,9 @@ async fn session(
 					}
 				}
 				StreamItem::FileUpload(handle, upload) => {
-					if let Some((_, image)) = avatar_upload.take_if(|(h, _)| *h == handle) {
+					if avatar_upload.as_ref().is_none_or(|(h, _)| *h != handle) {
+						files.upload_ready(handle, upload, ctx);
+					} else if let Some((_, image)) = avatar_upload.take() {
 						let done = uploaded_tx.clone();
 						tokio::spawn(async move {
 							let result = write_upload(upload, &image)
@@ -578,8 +602,13 @@ async fn session(
 							error: e.to_string(),
 						});
 					}
+					files.transfer_failed(handle, &e, ctx);
 				}
+				StreamItem::MessageEvent(msg) => files.message(&msg, ctx),
 				StreamItem::MessageResult(handle, result) => {
+					if files.result(handle, &result, ctx) {
+						continue;
+					}
 					if let Some(what) = pending.remove(&handle)
 						&& let Err(e) = result
 					{
@@ -821,6 +850,7 @@ fn apply_command(
 		| Command::ForceReconnect
 		| Command::FetchAvatar(_)
 		| Command::SetAvatar(Some(_))
+		| Command::Files(_)
 		| Command::Audio(_) => Ok(None),
 	}
 }

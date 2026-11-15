@@ -7213,6 +7213,7 @@ name = "teas-ui"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "directories",
  "global-hotkey",
  "image",
  "notify-rust",

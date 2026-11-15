@@ -20,6 +20,7 @@ pub mod chat_model;
 mod desktop;
 mod details;
 pub mod fake;
+mod files_ui;
 pub mod highlight;
 mod identities_ui;
 mod prefs;
@@ -141,6 +142,8 @@ struct Ui {
 	account_view: RefCell<account_ui::AccountView>,
 	/// What the import sheet offers, and its rows (with the selection).
 	import: RefCell<(Vec<teas_client::ImportCandidate>, Rc<VecModel<ImportItem>>)>,
+	/// The file browser and the transfers of all tabs.
+	files: RefCell<files_ui::Files>,
 	/// The channel open in the channel editor; 0 for none or a new one.
 	channel_editing: std::cell::Cell<u64>,
 	/// The channel or user in the details panel; `none` for the server overview.
@@ -253,6 +256,7 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 		preparing: std::cell::Cell::new(false),
 		account_view: RefCell::default(),
 		import: RefCell::new((Vec::new(), Rc::new(VecModel::default()))),
+		files: RefCell::default(),
 		channel_editing: std::cell::Cell::new(0),
 		details_selection: std::cell::Cell::new((DetailsKind::None, 0)),
 		details_shown: RefCell::default(),
@@ -274,6 +278,8 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 	ui.connect_callbacks(&window);
 	ui.connect_identity_callbacks(&window);
 	ui.connect_account_callbacks(&window);
+	ui.connect_files_callbacks(&window);
+	ui.init_files();
 	ui.refresh_tree();
 	ui.set_status(|s| {
 		if matches!(*ui.backend.borrow(), Backend::Demo { .. }) {
@@ -352,7 +358,7 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 		// TEAS_SNAPSHOT_SELECT=client (or self, channel) selects the first other user (or
 		// ourselves, the first channel) first; TEAS_SNAPSHOT_ACTIONS=whisper,mute then applies
 		// those actions to it, to picture the details panel, the markers and the sheets
-		// (edit, delete, subchannel for channels; description for ourselves).
+		// (edit, delete, subchannel, files, transfers for channels; description for ourselves).
 		if let Ok(select) = std::env::var("TEAS_SNAPSHOT_SELECT") {
 			let actions = std::env::var("TEAS_SNAPSHOT_ACTIONS").unwrap_or_default();
 			Timer::single_shot(Duration::from_millis(delay / 2), move || {
@@ -388,6 +394,12 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 							("delete", true) => UserAction::DeleteChannel,
 							("subchannel", true) => UserAction::CreateChannel,
 							("description", false) => UserAction::EditDescription,
+							("files", true) => UserAction::BrowseFiles,
+							("transfers", true) => {
+								ui.user_action(UserAction::BrowseFiles, id);
+								ui.demo_transfers();
+								continue;
+							}
 							_ => continue,
 						};
 						ui.user_action(action, id);
@@ -534,16 +546,13 @@ impl Ui {
 		w.on_load_older(cb!(|ui| ui.load_older()));
 		w.on_link_clicked(|url| open_url(&url));
 		w.on_files_dropped(cb!(|ui, data| {
-			let names: Vec<String> = data
-				.file_paths()
-				.map(|paths| paths.map(|p| p.display().to_string()).collect())
-				.unwrap_or_default();
-			let body = if names.is_empty() {
-				"Dropped something that is not a file.".to_string()
+			let paths: Vec<std::path::PathBuf> =
+				data.file_paths().map(|paths| paths.map(Into::into).collect()).unwrap_or_default();
+			if paths.is_empty() {
+				ui.push_local("Teas", "Dropped something that is not a file.".into());
 			} else {
-				format!("[i]File upload arrives in phase 4. Dropped:[/i]\n{}", names.join("\n"))
-			};
-			ui.push_local("Teas", body);
+				ui.upload_to_own_channel(paths);
+			}
 		}));
 		w.on_toggle_mic(cb!(|ui| {
 			let muted = !ui.window().map(|w| w.get_status().input_muted).unwrap_or(false);
@@ -1160,6 +1169,10 @@ impl Ui {
 			}
 			_ => {}
 		}
+		// File lists and transfers know their tab themselves.
+		if self.on_files_notification(&n) {
+			return;
+		}
 		// Pictures are cached for all tabs.
 		if let Notification::Avatar { hash, data, .. } = &n {
 			self.on_avatar(hash.clone(), data.clone());
@@ -1264,7 +1277,10 @@ impl Ui {
 			Notification::Image { url, data } => self.on_image(url, data),
 			Notification::IdentityCreated { .. }
 			| Notification::IdentityUpgraded { .. }
-			| Notification::Avatar { .. } => {}
+			| Notification::Avatar { .. }
+			| Notification::FileList { .. }
+			| Notification::FilesChanged { .. }
+			| Notification::Transfer(_) => {}
 		}
 	}
 }

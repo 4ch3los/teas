@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use crate::chat::{ChatKey, ChatMessage};
+use crate::files::{FileEntry, TransferInfo};
 use crate::state::{ConnectionId, ConnectionStatus, ServerState};
 use crate::voice::VoiceState;
 
@@ -74,6 +75,22 @@ pub enum Notification {
 		url: String,
 		data: Arc<[u8]>,
 	},
+	/// The files of a channel folder ([`crate::Action::ListFiles`]), folders first, by name.
+	/// An error is the server's answer, such as a wrong channel password.
+	FileList {
+		connection: ConnectionId,
+		channel: u64,
+		path: String,
+		files: Result<Vec<FileEntry>, String>,
+	},
+	/// Something in this folder was created, renamed or deleted by us; list it again.
+	FilesChanged {
+		connection: ConnectionId,
+		channel: u64,
+		path: String,
+	},
+	/// A transfer started, moved on, or ended.
+	Transfer(TransferInfo),
 }
 
 impl Notification {
@@ -87,7 +104,10 @@ impl Notification {
 			| Notification::CommandFailed { connection, .. }
 			| Notification::IdentityCreated { connection, .. }
 			| Notification::IdentityUpgraded { connection, .. }
-			| Notification::Avatar { connection, .. } => Some(*connection),
+			| Notification::Avatar { connection, .. }
+			| Notification::FileList { connection, .. }
+			| Notification::FilesChanged { connection, .. } => Some(*connection),
+			Notification::Transfer(t) => Some(t.connection),
 			Notification::OwnTalking { .. }
 			| Notification::Voice(_)
 			| Notification::Image { .. } => None,

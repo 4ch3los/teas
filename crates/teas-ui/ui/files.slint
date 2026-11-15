@@ -1,0 +1,410 @@
+// The file browser of a channel and the transfer list.
+import { ListView } from "std-widgets.slint";
+import { FileItem, TransferItem } from "types.slint";
+import { Theme, Icons } from "theme.slint";
+import { Icon, ToolButton, Field, PushButton } from "widgets.slint";
+
+component FileRow inherits Rectangle {
+    in property <FileItem> item;
+    in property <bool> touch;
+    callback open();
+    callback download();
+    callback rename();
+    callback delete();
+
+    height: root.touch ? 52px : 40px;
+    background: ta.has-hover ? (Theme.dark ? #ffffff08 : #00000006) : transparent;
+    accessible-role: list-item;
+    accessible-label: root.item.is-dir ? root.item.name + ", folder" : root.item.name + ", " + root.item.size;
+    accessible-action-default => { root.open(); }
+
+    ta := TouchArea {
+        mouse-cursor: root.item.is-dir ? pointer : default;
+        clicked => { root.open(); }
+        double-clicked => { if (!root.item.is-dir) { root.download(); } }
+    }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 8px;
+        spacing: 12px;
+        Rectangle {
+            width: 18px;
+            Icon {
+                source: root.item.is-dir ? Icons.folder : Icons.file;
+                size: 18px;
+                colorize: root.item.is-dir ? Theme.accent : Theme.muted-text;
+            }
+        }
+        Text {
+            text: root.item.name;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+            font-weight: root.item.is-dir ? 600 : 400;
+        }
+        Text {
+            text: root.item.size;
+            color: Theme.dim-text;
+            font-size: 12px;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+            min-width: 64px;
+        }
+        if !root.touch: Text {
+            text: root.item.modified;
+            color: Theme.dim-text;
+            font-size: 12px;
+            vertical-alignment: center;
+            min-width: 128px;
+        }
+        HorizontalLayout {
+            spacing: 2px;
+            alignment: end;
+            width: root.touch ? 132px : 96px;
+            if !root.item.is-dir: ToolButton {
+                icon: Icons.download;
+                label: "Download " + root.item.name;
+                show-label: false;
+                touch: root.touch;
+                fg: Theme.muted-text;
+                clicked => { root.download(); }
+            }
+            ToolButton {
+                icon: Icons.pencil;
+                label: "Rename " + root.item.name;
+                show-label: false;
+                touch: root.touch;
+                fg: Theme.muted-text;
+                clicked => { root.rename(); }
+            }
+            ToolButton {
+                icon: Icons.trash;
+                label: "Delete " + root.item.name;
+                show-label: false;
+                touch: root.touch;
+                fg: Theme.danger;
+                clicked => { root.delete(); }
+            }
+        }
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.border;
+    }
+}
+
+component TransferRow inherits Rectangle {
+    in property <TransferItem> item;
+    in property <bool> touch;
+    callback pause();
+    callback resume();
+    callback cancel();
+
+    height: root.touch ? 64px : 54px;
+    accessible-role: list-item;
+    accessible-label: (root.item.upload ? "Upload " : "Download ") + root.item.name + ", " + root.item.detail;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 8px;
+        spacing: 12px;
+        Rectangle {
+            width: 18px;
+            Icon {
+                source: root.item.upload ? Icons.upload : Icons.download;
+                size: 18px;
+                colorize: root.item.failed ? Theme.danger : root.item.done ? Theme.talking : Theme.accent;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 5px;
+            horizontal-stretch: 1;
+            Text { text: root.item.name; overflow: elide; font-weight: 600; }
+            if root.item.active || root.item.can-resume: Rectangle {
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.chip;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * clamp(root.item.progress, 0, 1);
+                    border-radius: 2px;
+                    background: root.item.failed ? Theme.danger : root.item.active ? Theme.accent : Theme.dim-text;
+                }
+            }
+            Text {
+                text: root.item.detail;
+                color: root.item.failed ? Theme.danger : Theme.dim-text;
+                font-size: 12px;
+                overflow: elide;
+            }
+        }
+        HorizontalLayout {
+            spacing: 2px;
+            alignment: end;
+            if root.item.can-pause: ToolButton {
+                icon: Icons.pause;
+                label: "Pause";
+                show-label: false;
+                touch: root.touch;
+                fg: Theme.muted-text;
+                clicked => { root.pause(); }
+            }
+            if root.item.can-resume: ToolButton {
+                icon: Icons.play;
+                label: "Resume";
+                show-label: false;
+                touch: root.touch;
+                fg: Theme.muted-text;
+                clicked => { root.resume(); }
+            }
+            if root.item.active || root.item.can-resume: ToolButton {
+                icon: Icons.x;
+                label: "Cancel";
+                show-label: false;
+                touch: root.touch;
+                fg: Theme.muted-text;
+                clicked => { root.cancel(); }
+            }
+        }
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.border;
+    }
+}
+
+export component FilesView inherits Rectangle {
+    in property <bool> touch;
+    in property <bool> can-pick-files;
+    // "Files in Lobby".
+    in property <string> title;
+    // The folder shown, split for the path bar; the first is the channel's root.
+    in property <[string]> crumbs;
+    in property <[FileItem]> files;
+    in property <bool> loading;
+    in property <string> error;
+    // The channel has a password we do not know (or got wrong).
+    in property <bool> needs-password;
+    in property <[TransferItem]> transfers;
+    in property <bool> has-finished;
+    // 0 files, 1 transfers.
+    in-out property <int> tab;
+    callback close();
+    callback open(FileItem);
+    callback crumb(int);
+    callback refresh();
+    callback new-folder();
+    callback upload();
+    callback download(FileItem);
+    callback rename(FileItem);
+    callback delete(FileItem);
+    callback password(string);
+    callback files-dropped(data-transfer);
+    callback pause(int);
+    callback resume(int);
+    callback cancel(int);
+    callback clear-finished();
+
+    background: Theme.pane;
+    accessible-role: groupbox;
+    accessible-label: root.title;
+
+    // Files dropped from the system go into the folder shown.
+    DropArea {
+        can-drop(e) => { return root.tab == 0 && !root.needs-password ? DragAction.copy : DragAction.none; }
+        dropped(e) => {
+            root.files-dropped(e.data);
+            return DragAction.copy;
+        }
+    }
+
+    VerticalLayout {
+        // Title and tabs.
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 8px;
+            padding-top: 8px;
+            height: root.touch ? 60px : 48px;
+            spacing: 8px;
+            Text {
+                text: root.title;
+                font-size: 16px;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            for label[i] in ["Files", root.transfers.length > 0 ? "Transfers (" + root.transfers.length + ")" : "Transfers"]: Rectangle {
+                width: tab-text.preferred-width + 20px;
+                height: root.touch ? 36px : 28px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 7px;
+                background: root.tab == i ? Theme.accent-soft : tab-ta.has-hover ? Theme.chip : transparent;
+                accessible-role: AccessibleRole.tab;
+                accessible-label: label;
+                accessible-action-default => { root.tab = i; }
+                tab-text := Text {
+                    text: label;
+                    font-weight: 600;
+                    color: root.tab == i ? Theme.accent : Theme.muted-text;
+                }
+                tab-ta := TouchArea { clicked => { root.tab = i; } }
+            }
+            ToolButton {
+                icon: Icons.x;
+                label: "Close";
+                show-label: false;
+                touch: root.touch;
+                fg: Theme.muted-text;
+                y: (parent.height - self.height) / 2;
+                clicked => { root.close(); }
+            }
+        }
+
+        // Files: path bar with actions, then the list.
+        if root.tab == 0: HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 8px;
+            height: root.touch ? 52px : 40px;
+            spacing: 4px;
+            ToolButton {
+                icon: Icons.arrow-up;
+                label: "Up";
+                show-label: false;
+                touch: root.touch;
+                fg: root.crumbs.length > 1 ? Theme.text : Theme.dim-text;
+                y: (parent.height - self.height) / 2;
+                clicked => { if (root.crumbs.length > 1) { root.crumb(root.crumbs.length - 2); } }
+            }
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                for c[i] in root.crumbs: HorizontalLayout {
+                    spacing: 2px;
+                    if i > 0: Rectangle {
+                        width: 12px;
+                        Icon { source: Icons.chevron-right; size: 12px; colorize: Theme.dim-text; }
+                    }
+                    Rectangle {
+                        width: crumb-text.preferred-width + 12px;
+                        border-radius: 6px;
+                        background: crumb-ta.has-hover && i < root.crumbs.length - 1 ? Theme.chip : transparent;
+                        crumb-text := Text {
+                            text: c;
+                            font-weight: i == root.crumbs.length - 1 ? 700 : 500;
+                            color: i == root.crumbs.length - 1 ? Theme.text : Theme.muted-text;
+                            vertical-alignment: center;
+                        }
+                        crumb-ta := TouchArea { clicked => { root.crumb(i); } }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            ToolButton {
+                icon: Icons.refresh;
+                label: "Refresh";
+                show-label: false;
+                touch: root.touch;
+                fg: Theme.muted-text;
+                y: (parent.height - self.height) / 2;
+                clicked => { root.refresh(); }
+            }
+            ToolButton {
+                icon: Icons.folder-plus;
+                label: "New folder";
+                show-label: !root.touch;
+                touch: root.touch;
+                y: (parent.height - self.height) / 2;
+                clicked => { root.new-folder(); }
+            }
+            if root.can-pick-files: ToolButton {
+                icon: Icons.upload;
+                label: "Upload";
+                touch: root.touch;
+                y: (parent.height - self.height) / 2;
+                clicked => { root.upload(); }
+            }
+        }
+        if root.tab == 0: Rectangle { height: 1px; background: Theme.border; }
+
+        if root.tab == 0 && root.needs-password: VerticalLayout {
+            padding: 24px;
+            spacing: 12px;
+            alignment: start;
+            Text {
+                text: root.error != "" ? root.error : "This channel's files need its password.";
+                wrap: word-wrap;
+                color: root.error != "" ? Theme.danger : Theme.text;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                pw := Field {
+                    placeholder: "Channel password";
+                    password: true;
+                    touch: root.touch;
+                    accepted => { root.password(self.text); }
+                }
+                PushButton {
+                    text: "Open";
+                    primary: true;
+                    touch: root.touch;
+                    clicked => { root.password(pw.text); }
+                }
+            }
+        }
+
+        if root.tab == 0 && !root.needs-password: Rectangle {
+            vertical-stretch: 1;
+            ListView {
+                for f in root.files: FileRow {
+                    item: f;
+                    touch: root.touch;
+                    open => { root.open(f); }
+                    download => { root.download(f); }
+                    rename => { root.rename(f); }
+                    delete => { root.delete(f); }
+                }
+            }
+            if root.files.length == 0: Text {
+                text: root.loading ? "Loading…" : root.error != "" ? root.error : root.can-pick-files ? "No files here. Drop files here or choose Upload." : "No files here.";
+                color: root.error != "" ? Theme.danger : Theme.dim-text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                wrap: word-wrap;
+                width: parent.width - 48px;
+            }
+        }
+
+        // Transfers.
+        if root.tab == 1: Rectangle {
+            vertical-stretch: 1;
+            ListView {
+                for t in root.transfers: TransferRow {
+                    item: t;
+                    touch: root.touch;
+                    pause => { root.pause(t.id); }
+                    resume => { root.resume(t.id); }
+                    cancel => { root.cancel(t.id); }
+                }
+            }
+            if root.transfers.length == 0: Text {
+                text: "Downloads and uploads show up here.";
+                color: Theme.dim-text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        if root.tab == 1 && root.has-finished: HorizontalLayout {
+            padding: 10px;
+            alignment: end;
+            PushButton {
+                text: "Clear finished";
+                touch: root.touch;
+                clicked => { root.clear-finished(); }
+            }
+        }
+    }
+}

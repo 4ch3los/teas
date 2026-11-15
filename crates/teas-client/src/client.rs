@@ -12,6 +12,7 @@ use tokio::sync::{broadcast, mpsc};
 use crate::action::{Action, ConnectParams, LifecycleEvent};
 use crate::chat::{ChatBuffers, ChatKey};
 use crate::connection::{self, Command, Shared};
+use crate::files::FileCommand;
 use crate::notify::Notification;
 use crate::replay::{self, Recording, ReplayError};
 use crate::state::{ConnectionId, ConnectionStatus, ServerState};
@@ -156,6 +157,11 @@ impl Client {
 	}
 
 	/// Open a server tab. The first connection also becomes the voice connection.
+	/// A fresh id for [`Action::Download`] and [`Action::Upload`].
+	pub fn new_transfer_id(&self) -> crate::files::TransferId {
+		crate::files::TransferId(self.next_id.fetch_add(1, Ordering::Relaxed))
+	}
+
 	pub fn connect(&self, params: ConnectParams) -> ConnectionId {
 		let id = ConnectionId(self.next_id.fetch_add(1, Ordering::Relaxed));
 		let (tx, rx) = mpsc::unbounded_channel();
@@ -213,6 +219,41 @@ impl Client {
 			}
 			Action::SetAvatar { connection, image } => {
 				inner.send(connection, Command::SetAvatar(image));
+			}
+			Action::ListFiles { connection, channel, path, password } => {
+				inner.send(
+					connection,
+					Command::Files(FileCommand::List { channel, path, password }),
+				);
+			}
+			Action::CreateFolder { connection, channel, path, password } => {
+				let cmd = FileCommand::CreateFolder { channel, path, password };
+				inner.send(connection, Command::Files(cmd));
+			}
+			Action::RenameFile { connection, channel, from, to, password } => {
+				let cmd = FileCommand::Rename { channel, from, to, password };
+				inner.send(connection, Command::Files(cmd));
+			}
+			Action::DeleteFile { connection, channel, path, password } => {
+				let cmd = FileCommand::Delete { channel, path, password };
+				inner.send(connection, Command::Files(cmd));
+			}
+			Action::Download { connection, id, channel, path, password, to, size } => {
+				let cmd = FileCommand::Download { id, channel, path, password, to, size };
+				inner.send(connection, Command::Files(cmd));
+			}
+			Action::Upload { connection, id, channel, path, password, from, overwrite } => {
+				let cmd = FileCommand::Upload { id, channel, path, password, from, overwrite };
+				inner.send(connection, Command::Files(cmd));
+			}
+			Action::PauseTransfer { connection, id } => {
+				inner.send(connection, Command::Files(FileCommand::Pause(id)));
+			}
+			Action::ResumeTransfer { connection, id } => {
+				inner.send(connection, Command::Files(FileCommand::Resume(id)));
+			}
+			Action::CancelTransfer { connection, id } => {
+				inner.send(connection, Command::Files(FileCommand::Cancel(id)));
 			}
 			Action::SetInputMuted(m) => {
 				inner.update_voice(|v| v.input_muted = m);

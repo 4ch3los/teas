@@ -283,6 +283,10 @@ export component ChannelTree inherits Rectangle {
                 title: root.menu-item.whispered ? "Stop Whispering to Channel" : "Whisper to Channel";
                 activated => { root.action(root.menu-item.whispered ? UserAction.unwhisper-channel : UserAction.whisper-channel, root.menu-item.id); }
             }
+            if root.menu-channel: MenuItem {
+                title: "Browse Files…";
+                activated => { root.action(UserAction.browse-files, root.menu-item.id); }
+            }
             if root.menu-channel && root.menu-item.has-children: MenuItem {
                 title: root.menu-item.collapsed ? "Expand" : "Collapse";
                 activated => { root.action(UserAction.toggle, root.menu-item.id); }

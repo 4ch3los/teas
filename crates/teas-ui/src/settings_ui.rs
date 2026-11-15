@@ -195,6 +195,8 @@ impl Ui {
 			Notify::Poke => s.notifications.pokes,
 			Notify::Private => s.notifications.private_messages,
 			Notify::Mention => s.notifications.mentions,
+			// Asked for by the user; no setting.
+			Notify::Transfer => true,
 		};
 		if !allowed {
 			return;
@@ -222,4 +224,6 @@ pub(crate) enum Notify {
 	Poke,
 	Private,
 	Mention,
+	/// A download finished.
+	Transfer,
 }

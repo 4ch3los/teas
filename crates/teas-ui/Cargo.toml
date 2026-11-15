@@ -23,6 +23,8 @@ desktop = ["dep:tray-icon", "dep:global-hotkey", "dep:notify-rust", "dep:rfd"]
 
 [dependencies]
 anyhow.workspace = true
+# Where downloads go.
+directories.workspace = true
 slint.workspace = true
 syntect = { version = "5", default-features = false, features = ["default-fancy"] }
 teas-audio.workspace = true

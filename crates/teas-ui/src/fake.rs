@@ -422,6 +422,29 @@ pub fn demo_image(url: &str) -> Option<Image> {
 	Some(Image::from_rgba8(buf))
 }
 
+/// A channel's files in the demo.
+pub fn files(path: &str) -> Vec<teas_client::FileEntry> {
+	let e = |name: &str, size: u64, is_dir: bool| teas_client::FileEntry {
+		name: name.into(),
+		size,
+		modified: 1_794_000_000 - size as i64 % 900_000,
+		is_dir,
+	};
+	match path {
+		"/" => vec![
+			e("Screenshots", 0, true),
+			e("Setups", 0, true),
+			e("clan-rules.pdf", 184_320, false),
+			e("map-pack-v3.zip", 48_211_968, false),
+			e("theme.mp3", 3_407_872, false),
+		],
+		"/Screenshots" => {
+			vec![e("raid-night.png", 1_258_291, false), e("victory.jpg", 734_003, false)]
+		}
+		_ => Vec::new(),
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;

@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use crate::files::TransferId;
 use crate::state::{ChannelInfo, ChannelLifetime, ConnectionId};
 
 /// Parameters for opening a server tab.
@@ -183,6 +184,72 @@ pub enum Action {
 		image: Option<Arc<[u8]>>,
 	},
 	SetPushToTalk(bool),
+	/// List a folder of a channel's files (`path` like `/` or `/docs`). The answer arrives
+	/// as [`crate::Notification::FileList`]. `password` is the channel's, if it has one.
+	ListFiles {
+		connection: ConnectionId,
+		channel: u64,
+		path: String,
+		password: Option<String>,
+	},
+	/// Create a folder (`path` is the new folder's full path).
+	CreateFolder {
+		connection: ConnectionId,
+		channel: u64,
+		path: String,
+		password: Option<String>,
+	},
+	/// Rename or move a file or folder within the channel.
+	RenameFile {
+		connection: ConnectionId,
+		channel: u64,
+		from: String,
+		to: String,
+		password: Option<String>,
+	},
+	/// Delete a file, or a folder with everything in it.
+	DeleteFile {
+		connection: ConnectionId,
+		channel: u64,
+		path: String,
+		password: Option<String>,
+	},
+	/// Download `path` to the local file `to`. `size` is the size from the list, shown until
+	/// the server confirms it. `id` comes from [`crate::Client::new_transfer_id`].
+	Download {
+		connection: ConnectionId,
+		id: TransferId,
+		channel: u64,
+		path: String,
+		password: Option<String>,
+		to: std::path::PathBuf,
+		size: u64,
+	},
+	/// Upload the local file `from` to `path`; `overwrite` replaces a file of that name.
+	Upload {
+		connection: ConnectionId,
+		id: TransferId,
+		channel: u64,
+		path: String,
+		password: Option<String>,
+		from: std::path::PathBuf,
+		overwrite: bool,
+	},
+	/// Stop a transfer, keeping what arrived, to resume it later.
+	PauseTransfer {
+		connection: ConnectionId,
+		id: TransferId,
+	},
+	/// Continue a paused or failed transfer where it stopped.
+	ResumeTransfer {
+		connection: ConnectionId,
+		id: TransferId,
+	},
+	/// Stop a transfer for good; a partial download is deleted.
+	CancelTransfer {
+		connection: ConnectionId,
+		id: TransferId,
+	},
 	/// Ask the server for a client's version, platform and connection history; they arrive
 	/// in [`crate::ClientInfo::details`] with the next state.
 	RequestClientDetails {

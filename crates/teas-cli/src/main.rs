@@ -834,6 +834,15 @@ async fn connect(paths: Paths, resolver: Resolver, opts: ConnectOpts) -> Result<
 		"  /mkch <parent id, 0 for top> <name> /editch <channel id> <setting>=<value> /rmch <channel id> [force]"
 	);
 	eprintln!("  /desc <text> /avatar <image file> | none");
+	eprintln!(
+		"  /ls <channel id> [path] /mkdir /rm <channel id> <path> /mv <channel id> <from> <to>"
+	);
+	eprintln!(
+		"  /get <channel id> <path> <local file> /put <channel id> <local file> <path> [overwrite]"
+	);
+	eprintln!(
+		"  /pause /resume /cancel <transfer id>  (/chpw <password> for the channel commands)"
+	);
 
 	let mut stdin = BufReader::new(tokio::io::stdin()).lines();
 	let mut stdin_open = true;
@@ -943,6 +952,34 @@ async fn connect(paths: Paths, resolver: Resolver, opts: ConnectOpts) -> Result<
 							});
 						}
 					}
+					Notification::FileList { channel, path, files, .. } => match files {
+						Ok(files) => {
+							println!("[files] #{channel} {path}: {} entries", files.len());
+							for f in files {
+								if f.is_dir {
+									println!("  {}/", f.name);
+								} else {
+									println!("  {} ({} bytes)", f.name, f.size);
+								}
+							}
+						}
+						Err(e) => println!("[files] #{channel} {path}: {e}"),
+					},
+					Notification::FilesChanged { channel, path, .. } => {
+						println!("[files] #{channel} {path} changed");
+					}
+					Notification::Transfer(t) => {
+						use teas_client::TransferState as S;
+						let what = match &t.state {
+							S::Waiting => "waiting".to_string(),
+							S::Running => format!("{} of {} bytes", t.done, t.size),
+							S::Paused => format!("paused at {} of {} bytes", t.done, t.size),
+							S::Done => format!("done, {} bytes", t.size),
+							S::Failed(e) => format!("failed at {} bytes: {e}", t.done),
+							S::Cancelled => "cancelled".to_string(),
+						};
+						println!("[transfer {}] {}: {what}", t.id.0, t.remote);
+					}
 					Notification::State { .. }
 					| Notification::Voice(_)
 					| Notification::Avatar { .. }
@@ -1012,6 +1049,12 @@ async fn connect(paths: Paths, resolver: Resolver, opts: ConnectOpts) -> Result<
 
 fn handle_line(client: &Client, id: ConnectionId, line: &str) {
 	let (cmd, rest) = line.split_once(' ').unwrap_or((line, ""));
+	if let Some(action) = file_command(client, id, cmd, rest) {
+		return match action {
+			Ok(action) => client.dispatch(action),
+			Err(usage) => eprintln!("{usage}"),
+		};
+	}
 	let action = match cmd {
 		"" => return,
 		"/quit" => Action::Disconnect { connection: id, message: Some(rest.to_string()) },
@@ -1138,6 +1181,94 @@ fn handle_line(client: &Client, id: ConnectionId, line: &str) {
 		},
 	};
 	client.dispatch(action);
+}
+
+/// The channel password used by the file commands (`/chpw`).
+static CHANNEL_PASSWORD: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// `/ls`, `/get` and the other file commands; `None` when `cmd` is not one of them.
+fn file_command(
+	client: &Client,
+	connection: ConnectionId,
+	cmd: &str,
+	rest: &str,
+) -> Option<Result<Action, String>> {
+	let password = CHANNEL_PASSWORD.lock().unwrap().clone();
+	let words: Vec<&str> = rest.split_whitespace().collect();
+	let channel = || words.first().and_then(|w| w.parse::<u64>().ok());
+	let transfer = || words.first().and_then(|w| w.parse().ok()).map(teas_client::TransferId);
+	let action = match cmd {
+		"/chpw" => {
+			let pw = (!rest.is_empty()).then(|| rest.to_string());
+			*CHANNEL_PASSWORD.lock().unwrap() = pw;
+			return Some(Err("channel password set for the file commands".into()));
+		}
+		"/ls" => channel()
+			.map(|channel| Action::ListFiles {
+				connection,
+				channel,
+				path: words.get(1).unwrap_or(&"/").to_string(),
+				password,
+			})
+			.ok_or("usage: /ls <channel id> [path]"),
+		"/mkdir" => match (channel(), words.get(1)) {
+			(Some(channel), Some(path)) => {
+				Ok(Action::CreateFolder { connection, channel, path: path.to_string(), password })
+			}
+			_ => Err("usage: /mkdir <channel id> <path>"),
+		},
+		"/rm" => match (channel(), words.get(1)) {
+			(Some(channel), Some(path)) => {
+				Ok(Action::DeleteFile { connection, channel, path: path.to_string(), password })
+			}
+			_ => Err("usage: /rm <channel id> <path>"),
+		},
+		"/mv" => match (channel(), words.get(1), words.get(2)) {
+			(Some(channel), Some(from), Some(to)) => Ok(Action::RenameFile {
+				connection,
+				channel,
+				from: from.to_string(),
+				to: to.to_string(),
+				password,
+			}),
+			_ => Err("usage: /mv <channel id> <from> <to>"),
+		},
+		"/get" => match (channel(), words.get(1), words.get(2)) {
+			(Some(channel), Some(path), Some(to)) => Ok(Action::Download {
+				connection,
+				id: client.new_transfer_id(),
+				channel,
+				path: path.to_string(),
+				password,
+				to: to.into(),
+				size: 0,
+			}),
+			_ => Err("usage: /get <channel id> <path> <local file>"),
+		},
+		"/put" => match (channel(), words.get(1), words.get(2)) {
+			(Some(channel), Some(from), Some(path)) => Ok(Action::Upload {
+				connection,
+				id: client.new_transfer_id(),
+				channel,
+				path: path.to_string(),
+				password,
+				from: from.into(),
+				overwrite: words.get(3) == Some(&"overwrite"),
+			}),
+			_ => Err("usage: /put <channel id> <local file> <path> [overwrite]"),
+		},
+		"/pause" => transfer()
+			.map(|id| Action::PauseTransfer { connection, id })
+			.ok_or("usage: /pause <transfer id>"),
+		"/resume" => transfer()
+			.map(|id| Action::ResumeTransfer { connection, id })
+			.ok_or("usage: /resume <transfer id>"),
+		"/cancel" => transfer()
+			.map(|id| Action::CancelTransfer { connection, id })
+			.ok_or("usage: /cancel <transfer id>"),
+		_ => return None,
+	};
+	Some(action.map_err(str::to_string))
 }
 
 /// One `setting=value` of `/editch`.

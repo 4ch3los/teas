@@ -53,6 +53,12 @@ export enum UserAction {
     create-channel,
     edit-channel,
     delete-channel,
+    // The channel's files.
+    browse-files,
+    // In the file browser; the target is kept in Rust.
+    new-folder,
+    rename-file,
+    delete-file,
     // Our own profile.
     edit-description,
     choose-avatar,
@@ -366,4 +372,31 @@ export struct SettingsData {
     notify-private: bool,
     notify-mentions: bool,
     store-history: bool,
+}
+
+// One row of the file browser.
+export struct FileItem {
+    name: string,
+    path: string,
+    is-dir: bool,
+    // "1.2 MB"; empty for folders.
+    size: string,
+    // "12 Nov 2026, 14:03".
+    modified: string,
+}
+
+// One file transfer in the transfer list.
+export struct TransferItem {
+    id: int,
+    name: string,
+    upload: bool,
+    // 0..1.
+    progress: float,
+    // "1.2 of 3.4 MB · 2.1 MB/s", "Paused at 40 %", "Failed: file not found".
+    detail: string,
+    active: bool,
+    can-pause: bool,
+    can-resume: bool,
+    done: bool,
+    failed: bool,
 }
