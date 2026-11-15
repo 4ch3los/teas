@@ -24,6 +24,7 @@ Every v1 item of section 5 that phases 1–3 did not finish, checked against the
 | Connecting / Application | Identities in settings (create, import, export, rename, delete, raise level); bookmark identity and default channel pickers | **Done** for identities and the bookmark identity picker (below); default channel picker open |
 | Application | Privacy settings (link previews, history); spoken notifications (`tts`) | **Done** (below): privacy, and sound packs with spoken lines |
 | Application | Command palette | **Done** (below) |
+| Details and administration | Brought forward from "later": others' descriptions, group management, permission editor | **Done** (below) |
 | Connecting | myTeamSpeak account: sign in, sync identities and bookmarks (with folders) to the start screen | **Done** (below), read-only |
 
 ## Moderation and whisper (15 November 2026)
@@ -509,3 +510,75 @@ With Teas playing on the AirPods, another client took and released their microph
 followed 48 → 24 → 48 kHz, each time open again about half a second after the switch (this
 is what broke when the owner switched microphones during a test).
 **Not yet checked:** how voice sounds through a converted device in a real conversation.
+
+## Groups, permissions and others' descriptions (15 November 2026)
+
+Asked for after the sounds: only our own description could be changed, there was no way to
+put users in groups or manage groups, and no permission editor. The plan had the editor as
+"later"; it is in now.
+
+**Client.** [`permissions.rs`](../crates/teas-client/src/permissions.rs).
+`Action::SetDescription` takes a `client` (`None` for our own). `ListPermissionDefinitions`
+asks for the server's `permissionlist` once per session: the server sends where each section
+ends, then names and descriptions in order without their ids, the first being 1 (checked
+against ServerQuery's `permidgetbyname`). Permissions are sent by number, so Teas works with
+what each server version has. `ListPermissions` for a `PermissionTarget` (server group,
+channel group, channel, user, user in a channel) collects the list's parts until the answer
+to the request and publishes `Notification::Permissions` (an empty list is TeamSpeak's
+"database empty result set"). `SetPermission` and `RemovePermission` list again after the
+change. A grant (TeamSpeak's power needed to change a permission) is the permission's id
+plus 0x8000 (`GRANT`). Negate is for server groups only, skip for server groups and users,
+as the commands allow. `ListGroupMembers` (`servergroupclientlist -names`;
+`channelgroupclientlist`, whose members come without names, which are then asked for one by
+one, at most 100), `CreateGroup` (empty, or a copy of another group's permissions),
+`RenameGroup`, `DeleteGroup`, `AddToServerGroup`, `RemoveFromServerGroup` and
+`SetChannelGroup`. The library's book only ever adds groups, so groups we delete are
+remembered and left out of the state; a group someone else deletes stays until reconnecting.
+`GroupInfo` gains the group's use (regular, template, query), whether it is permanent and
+the powers it needs; `ServerInfo` the default server and channel groups.
+
+**CLI.** `/cdesc <client id> <text>`, `/clients` (ids, database ids, groups), `/groups`,
+`/members sg|cg <id>`, `/mkgroup`, `/cpgroup`, `/rngroup`, `/rmgroup`, `/sgadd`, `/sgdel`,
+`/setcg`, `/permdefs`, `/perms <target>`, `/setperm <target> <permission> <value> [negated]
+[skip] [grant]`, `/delperm`; targets `sg:<id>`, `cg:<id>`, `ch:<id>`, `cl:<database id>`,
+`cc:<channel id>:<database id>`, permissions by number or (after `/permdefs`) by name.
+
+**End to end.** [`scripts/e2e-permissions.sh`](../scripts/e2e-permissions.sh): Mod (made
+Server Admin) lists the permissions; sets a value with negate and skip, a grant and a
+boolean on the Normal group, and removes them; sets and removes permissions on the Channel
+Admin group, a channel, Vic, and Vic in a channel; creates, renames and copies server groups
+(the copy has Normal's permissions), adds Vic to one and removes Vic, deletes both (and Teas
+no longer lists them); creates a channel group, gives it to Vic in their channel, deletes it
+with force; and changes Vic's description. Each step is checked through ServerQuery. PASS.
+
+**UI.** [`groups.slint`](../crates/teas-ui/ui/groups.slint),
+[`groups_ui.rs`](../crates/teas-ui/src/groups_ui.rs). The details of another user gain
+Groups, Permissions and Description; our own My groups and My permissions; channels
+Permissions; the server overview Groups and permissions (also in the command palette). The
+tree's menu has the same: Edit Description…, Groups… and Permissions… on users, Permissions…
+on channels.
+- *A user's groups*: switches for the server groups (not the default group, which users have
+  when they have no other) and a choice of channel group in their channel.
+- *Groups*: server and channel groups as tabs, the list in TeamSpeak's order (sort id, then
+  id) with the default and temporary ones marked; the selected group's Permissions, Rename,
+  Delete (asks first; members lose it), its members with a remove button (for a channel
+  group that gives the default channel group back), Add member (users online now) and New
+  group (empty or copying another's permissions). The default group lists nobody: the server
+  refuses ("access to default group is forbidden"), so it says why instead. Phones show the
+  list, then the group.
+- *Permissions*: search over names and descriptions, All to show permissions not set here,
+  sections by name (server instance, virtual server, channels, groups, clients, file
+  transfer); switches for `b_` permissions, number fields for the others (applied on Enter
+  or leaving the field; empty removes), Negate and Skip where the target has them, Grant,
+  and remove. Users get two tabs: on the server and in their channel. Phones put the
+  controls under the name.
+Changes apply at once; refusals show in the chat as before. The demo has its own groups and
+a few real permissions to try.
+
+**Checked.** Unit tests: categories, what targets allow, the `-names` flag, editor rows
+(sections, grants on their permission's row, search over descriptions, All). The script
+above, and `scripts/e2e-admin.sh` still passes. Pictures of the demo (desktop and phone: a
+user's groups, the group manager, channel groups, the permission editor with All) and of the
+live app against the test server as Server Admin (the group list and the Guest group's real
+permissions). iOS type-checks. **Not yet checked by hand:** clicking switches, fields and
+prompts in the running app.

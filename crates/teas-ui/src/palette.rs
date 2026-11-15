@@ -25,6 +25,7 @@ pub(crate) enum Run {
 	BrowseFiles(u64),
 	CreateChannel,
 	EditDescription,
+	ManageGroups,
 	Join(u64),
 	Message(u16),
 	Tab(ConnectionId),
@@ -172,6 +173,12 @@ impl Ui {
 			}
 			action("Create channel", "new room", "", Run::CreateChannel);
 			action("Edit my description", "profile about", "", Run::EditDescription);
+			action(
+				"Groups and permissions",
+				"server groups channel groups members rights admin",
+				"",
+				Run::ManageGroups,
+			);
 			action("Disconnect", "leave quit close", "", Run::Disconnect);
 		}
 		action("Show transfers", "downloads uploads files", "", Run::ShowTransfers);
@@ -322,7 +329,8 @@ impl Ui {
 			}
 			Run::BrowseFiles(channel) => self.browse_files(channel),
 			Run::CreateChannel => self.new_channel(0),
-			Run::EditDescription => self.open_description_prompt(),
+			Run::EditDescription => self.open_description_prompt(None),
+			Run::ManageGroups => self.open_groups(),
 			Run::Join(channel) => self.join(channel),
 			Run::Message(client) => self.message_client(client),
 			Run::Tab(id) => self.activate(id),

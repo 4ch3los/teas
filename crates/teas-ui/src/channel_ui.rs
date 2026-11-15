@@ -238,16 +238,35 @@ impl Ui {
 		}
 	}
 
-	pub(crate) fn open_description_prompt(&self) {
+	/// `client` is `None` (or our own id) for our own description.
+	pub(crate) fn open_description_prompt(&self, client: Option<u16>) {
 		let Some(w) = self.window() else { return };
-		let current = {
+		let (current, other) = {
 			let state = self.state.borrow();
-			state.clients.get(&state.own_client).map(|c| c.description.clone()).unwrap_or_default()
+			let client = client.filter(|c| *c != state.own_client);
+			let id = client.unwrap_or(state.own_client);
+			let Some(c) = state.clients.get(&id) else { return };
+			(c.description.clone(), client.map(|id| (id, c.name.clone())))
+		};
+		let (action, id, title, message) = match &other {
+			Some((id, name)) => (
+				UserAction::EditClientDescription,
+				i32::from(*id),
+				format!("Description of {name}"),
+				"Everyone sees it in their details on this server. Changing someone else's needs the permission.",
+			),
+			None => (
+				UserAction::EditDescription,
+				0,
+				"Your description".to_string(),
+				"Others see it in the details of you on this server.",
+			),
 		};
 		w.set_prompt(PromptInfo {
-			action: UserAction::EditDescription,
-			title: "Your description".into(),
-			message: "Others see it in the details of you on this server.".into(),
+			action,
+			id,
+			title: title.into(),
+			message: message.into(),
 			field_label: "Description".into(),
 			placeholder: "Say something about yourself".into(),
 			text: current.into(),
@@ -257,12 +276,22 @@ impl Ui {
 		w.set_prompting(true);
 	}
 
-	pub(crate) fn set_description(&self, text: &str) {
+	/// `client` is `None` for our own description.
+	pub(crate) fn set_description(&self, client: Option<u16>, text: &str) {
 		let description = text.trim().to_string();
 		if self.is_live() {
-			self.dispatch(Action::SetDescription { connection: self.connection(), description });
+			let connection = self.connection();
+			self.dispatch(Action::SetDescription { connection, client, description });
 		} else {
-			self.change_own(|c| c.description = description);
+			let own = self.state.borrow().own_client;
+			let id = client.unwrap_or(own);
+			{
+				let mut state = self.state.borrow_mut();
+				if let Some(c) = Arc::make_mut(&mut state).clients.get_mut(&id) {
+					c.description = description;
+				}
+			}
+			self.refresh_tree();
 		}
 	}
 

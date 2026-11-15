@@ -28,8 +28,9 @@ use clap::{Parser, Subcommand};
 use teas_audio::{AudioEngine, EngineConfig, NoopSession, TransmitMode};
 use teas_client::{
 	Account, Action, Bookmarks, ChannelLifetime, ChannelProperties, ChatKey, Client, ClientConfig,
-	ConnectParams, ConnectionId, ConnectionStatus, Identities, IdentityInfo, MessageTarget,
-	Notification, PasswordChange, TreeRow, VoiceIo,
+	ConnectParams, ConnectionId, ConnectionStatus, GroupKind, Identities, IdentityInfo,
+	MessageTarget, Notification, PasswordChange, PermissionTarget, PermissionValue, TreeRow,
+	VoiceIo,
 };
 use teas_store::{Database, IdentityId, Paths, Settings};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -850,7 +851,19 @@ async fn connect(paths: Paths, resolver: Resolver, opts: ConnectOpts) -> Result<
 	eprintln!(
 		"  /mkch <parent id, 0 for top> <name> /editch <channel id> <setting>=<value> /rmch <channel id> [force]"
 	);
-	eprintln!("  /desc <text> /avatar <image file> | none");
+	eprintln!("  /desc <text> /cdesc <client id> <text> /avatar <image file> | none");
+	eprintln!(
+		"  /clients /groups /members sg|cg <id> /mkgroup sg|cg <name> /cpgroup sg|cg <from id> <name> /rngroup sg|cg <id> <name> /rmgroup sg|cg <id> [force]"
+	);
+	eprintln!(
+		"  /sgadd /sgdel <group id> <database id> /setcg <group id> <channel id> <database id>"
+	);
+	eprintln!(
+		"  /permdefs [filter] /perms <target> /setperm <target> <permission> <value> [negated] [skip] [grant] /delperm <target> <permission> [grant]"
+	);
+	eprintln!(
+		"    targets: sg:<id> cg:<id> ch:<id> cl:<database id> cc:<channel id>:<database id>"
+	);
 	eprintln!(
 		"  /ls <channel id> [path] /mkdir /rm <channel id> <path> /mv <channel id> <from> <to>"
 	);
@@ -982,6 +995,43 @@ async fn connect(paths: Paths, resolver: Resolver, opts: ConnectOpts) -> Result<
 						}
 						Err(e) => println!("[files] #{channel} {path}: {e}"),
 					},
+					Notification::PermissionDefinitions { list, .. } => match list {
+						Ok(list) => {
+							println!("[permdefs] {} permissions", list.len());
+							*PERMISSIONS.lock().unwrap() = list.to_vec();
+						}
+						Err(e) => println!("[permdefs] {e}"),
+					},
+					Notification::Permissions { target, values, .. } => match values {
+						Ok(values) => {
+							println!("[perms] {target:?}: {} set", values.len());
+							for v in values {
+								println!(
+									"  {} = {}{}{}",
+									permission_name(v.id),
+									v.value,
+									if v.negated { " negated" } else { "" },
+									if v.skip { " skip" } else { "" }
+								);
+							}
+						}
+						Err(e) => println!("[perms] {target:?}: {e}"),
+					},
+					Notification::GroupMembers { kind, group, members, .. } => match members {
+						Ok(members) => {
+							println!("[members] {kind:?} {group}: {}", members.len());
+							for m in members {
+								println!(
+									"  {} {} {}{}",
+									m.database_id,
+									m.name,
+									m.uid,
+									if m.channel != 0 { format!(" in #{}", m.channel) } else { String::new() }
+								);
+							}
+						}
+						Err(e) => println!("[members] {kind:?} {group}: {e}"),
+					},
 					Notification::FilesChanged { channel, path, .. } => {
 						println!("[files] #{channel} {path} changed");
 					}
@@ -1069,6 +1119,13 @@ async fn connect(paths: Paths, resolver: Resolver, opts: ConnectOpts) -> Result<
 
 fn handle_line(client: &Client, id: ConnectionId, line: &str) {
 	let (cmd, rest) = line.split_once(' ').unwrap_or((line, ""));
+	if let Some(action) = perm_command(client, id, cmd, rest) {
+		return match action {
+			Ok(action) => client.dispatch(action),
+			Err(usage) if usage.is_empty() => {}
+			Err(usage) => eprintln!("{usage}"),
+		};
+	}
 	if let Some(action) = file_command(client, id, cmd, rest) {
 		return match action {
 			Ok(action) => client.dispatch(action),
@@ -1171,7 +1228,20 @@ fn handle_line(client: &Client, id: ConnectionId, line: &str) {
 			};
 			Action::DeleteChannel { connection: id, channel, force: force == "force" }
 		}
-		"/desc" => Action::SetDescription { connection: id, description: rest.into() },
+		"/desc" => {
+			Action::SetDescription { connection: id, client: None, description: rest.into() }
+		}
+		"/cdesc" => {
+			let (target, text) = rest.split_once(' ').unwrap_or((rest, ""));
+			let Ok(target) = target.parse() else {
+				return eprintln!("usage: /cdesc <client id> <text>");
+			};
+			Action::SetDescription {
+				connection: id,
+				client: Some(target),
+				description: text.into(),
+			}
+		}
 		"/avatar" if rest == "none" => Action::SetAvatar { connection: id, image: None },
 		"/avatar" if !rest.is_empty() => match std::fs::read(rest) {
 			Ok(data) => Action::SetAvatar { connection: id, image: Some(data.into()) },
@@ -1201,6 +1271,192 @@ fn handle_line(client: &Client, id: ConnectionId, line: &str) {
 		},
 	};
 	client.dispatch(action);
+}
+
+/// The permissions of the server, once listed (`/permdefs`), to name them.
+static PERMISSIONS: Mutex<Vec<teas_client::PermissionDef>> = Mutex::new(Vec::new());
+
+fn parse_target(s: &str) -> Option<PermissionTarget> {
+	let (kind, rest) = s.split_once(':')?;
+	Some(match kind {
+		"sg" => PermissionTarget::ServerGroup(rest.parse().ok()?),
+		"cg" => PermissionTarget::ChannelGroup(rest.parse().ok()?),
+		"ch" => PermissionTarget::Channel(rest.parse().ok()?),
+		"cl" => PermissionTarget::Client(rest.parse().ok()?),
+		"cc" => {
+			let (channel, client) = rest.split_once(':')?;
+			PermissionTarget::ChannelClient {
+				channel: channel.parse().ok()?,
+				client: client.parse().ok()?,
+			}
+		}
+		_ => return None,
+	})
+}
+
+fn parse_kind(s: &str) -> Option<GroupKind> {
+	match s {
+		"sg" => Some(GroupKind::Server),
+		"cg" => Some(GroupKind::Channel),
+		_ => None,
+	}
+}
+
+/// A permission by number or by name (names need `/permdefs` first).
+fn parse_permission(s: &str) -> Option<u32> {
+	s.parse()
+		.ok()
+		.or_else(|| PERMISSIONS.lock().unwrap().iter().find(|p| p.name == s).map(|p| p.id))
+}
+
+fn permission_name(id: u32) -> String {
+	let base = id & !teas_client::GRANT;
+	let name = PERMISSIONS
+		.lock()
+		.unwrap()
+		.iter()
+		.find(|p| p.id == base)
+		.map(|p| p.name.clone())
+		.unwrap_or_else(|| format!("#{base}"));
+	if id & teas_client::GRANT != 0 { format!("{name} (grant)") } else { name }
+}
+
+/// Group and permission commands; `None` when `cmd` is not one of them.
+fn perm_command(
+	client: &Client,
+	connection: ConnectionId,
+	cmd: &str,
+	rest: &str,
+) -> Option<Result<Action, String>> {
+	let words: Vec<&str> = rest.split_whitespace().collect();
+	let num = |i: usize| words.get(i).and_then(|w| w.parse::<u64>().ok());
+	let kind = || words.first().and_then(|w| parse_kind(w));
+	let action = match cmd {
+		"/groups" => {
+			let Some(state) = client.state(connection) else {
+				return Some(Err("not connected".into()));
+			};
+			for (label, groups) in
+				[("server", &state.server_groups), ("channel", &state.channel_groups)]
+			{
+				let mut groups: Vec<_> = groups.iter().collect();
+				groups.sort_by_key(|(id, g)| (g.sort_id, **id));
+				for (id, g) in groups {
+					println!(
+						"[group] {label} {id} {} ({:?}{})",
+						g.name,
+						g.kind,
+						if g.permanent { "" } else { ", temporary" }
+					);
+				}
+			}
+			return Some(Err(String::new()));
+		}
+		"/clients" => {
+			let Some(state) = client.state(connection) else {
+				return Some(Err("not connected".into()));
+			};
+			let mut clients: Vec<_> = state.clients.values().collect();
+			clients.sort_by_key(|c| c.id);
+			for c in clients {
+				println!(
+					"[client] {} db {} {} groups {:?} channel group {}",
+					c.id, c.database_id, c.name, c.server_groups, c.channel_group
+				);
+			}
+			return Some(Err(String::new()));
+		}
+		"/members" => match (kind(), num(1)) {
+			(Some(kind), Some(group)) => Ok(Action::ListGroupMembers { connection, kind, group }),
+			_ => Err("usage: /members sg|cg <group id>"),
+		},
+		"/mkgroup" => match (kind(), rest.split_once(' ')) {
+			(Some(kind), Some((_, name))) if !name.trim().is_empty() => Ok(Action::CreateGroup {
+				connection,
+				kind,
+				name: name.trim().into(),
+				copy_from: None,
+			}),
+			_ => Err("usage: /mkgroup sg|cg <name>"),
+		},
+		"/cpgroup" => match (kind(), num(1), words.get(2..).map(|w| w.join(" "))) {
+			(Some(kind), Some(from), Some(name)) if !name.is_empty() => {
+				Ok(Action::CreateGroup { connection, kind, name, copy_from: Some(from) })
+			}
+			_ => Err("usage: /cpgroup sg|cg <from id> <name>"),
+		},
+		"/rngroup" => match (kind(), num(1), words.get(2..).map(|w| w.join(" "))) {
+			(Some(kind), Some(group), Some(name)) if !name.is_empty() => {
+				Ok(Action::RenameGroup { connection, kind, group, name })
+			}
+			_ => Err("usage: /rngroup sg|cg <id> <name>"),
+		},
+		"/rmgroup" => match (kind(), num(1)) {
+			(Some(kind), Some(group)) => Ok(Action::DeleteGroup {
+				connection,
+				kind,
+				group,
+				force: words.get(2) == Some(&"force"),
+			}),
+			_ => Err("usage: /rmgroup sg|cg <id> [force]"),
+		},
+		"/sgadd" | "/sgdel" => match (num(0), num(1)) {
+			(Some(group), Some(client)) if cmd == "/sgadd" => {
+				Ok(Action::AddToServerGroup { connection, group, client })
+			}
+			(Some(group), Some(client)) => {
+				Ok(Action::RemoveFromServerGroup { connection, group, client })
+			}
+			_ => Err("usage: /sgadd|/sgdel <group id> <database id>"),
+		},
+		"/setcg" => match (num(0), num(1), num(2)) {
+			(Some(group), Some(channel), Some(client)) => {
+				Ok(Action::SetChannelGroup { connection, group, channel, client })
+			}
+			_ => Err("usage: /setcg <group id> <channel id> <database id>"),
+		},
+		"/permdefs" => Ok(Action::ListPermissionDefinitions { connection }),
+		"/perms" => match words.first().and_then(|w| parse_target(w)) {
+			Some(target) => Ok(Action::ListPermissions { connection, target }),
+			None => Err("usage: /perms <target>"),
+		},
+		"/setperm" => {
+			let target = words.first().and_then(|w| parse_target(w));
+			let id = words.get(1).and_then(|w| parse_permission(w));
+			let value = words.get(2).and_then(|w| w.parse::<i32>().ok());
+			let flag = |f: &str| words.iter().skip(3).any(|w| *w == f);
+			match (target, id, value) {
+				(Some(target), Some(id), Some(value)) => Ok(Action::SetPermission {
+					connection,
+					target,
+					value: PermissionValue {
+						id: if flag("grant") { id | teas_client::GRANT } else { id },
+						value,
+						negated: flag("negated"),
+						skip: flag("skip"),
+					},
+				}),
+				_ => Err(
+					"usage: /setperm <target> <permission id or name> <value> [negated] [skip] [grant]",
+				),
+			}
+		}
+		"/delperm" => {
+			let target = words.first().and_then(|w| parse_target(w));
+			let id = words.get(1).and_then(|w| parse_permission(w));
+			let grant = words.get(2) == Some(&"grant");
+			match (target, id) {
+				(Some(target), Some(id)) => Ok(Action::RemovePermission {
+					connection,
+					target,
+					id: if grant { id | teas_client::GRANT } else { id },
+				}),
+				_ => Err("usage: /delperm <target> <permission id or name> [grant]"),
+			}
+		}
+		_ => return None,
+	};
+	Some(action.map_err(str::to_string))
 }
 
 /// The channel password used by the file commands (`/chpw`).

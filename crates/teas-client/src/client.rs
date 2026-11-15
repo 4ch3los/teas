@@ -14,6 +14,7 @@ use crate::chat::{ChatBuffers, ChatKey};
 use crate::connection::{self, Command, Shared};
 use crate::files::FileCommand;
 use crate::notify::Notification;
+use crate::permissions::PermCommand;
 use crate::replay::{self, Recording, ReplayError};
 use crate::state::{ConnectionId, ConnectionStatus, ServerState};
 use crate::voice::{VoiceIo, VoiceState};
@@ -214,8 +215,47 @@ impl Client {
 			Action::DeleteChannel { connection, channel, force } => {
 				inner.send(connection, Command::DeleteChannel { channel, force });
 			}
-			Action::SetDescription { connection, description } => {
-				inner.send(connection, Command::SetDescription(description));
+			Action::SetDescription { connection, client, description } => {
+				inner.send(connection, Command::SetDescription { client, description });
+			}
+			Action::ListPermissionDefinitions { connection } => {
+				inner.send(connection, Command::Perms(PermCommand::Definitions));
+			}
+			Action::ListPermissions { connection, target } => {
+				inner.send(connection, Command::Perms(PermCommand::List(target)));
+			}
+			Action::SetPermission { connection, target, value } => {
+				inner.send(connection, Command::Perms(PermCommand::Set { target, value }));
+			}
+			Action::RemovePermission { connection, target, id } => {
+				inner.send(connection, Command::Perms(PermCommand::Remove { target, id }));
+			}
+			Action::ListGroupMembers { connection, kind, group } => {
+				inner.send(connection, Command::Perms(PermCommand::Members { kind, group }));
+			}
+			Action::CreateGroup { connection, kind, name, copy_from } => {
+				let cmd = PermCommand::CreateGroup { kind, name, copy_from };
+				inner.send(connection, Command::Perms(cmd));
+			}
+			Action::RenameGroup { connection, kind, group, name } => {
+				let cmd = PermCommand::RenameGroup { kind, group, name };
+				inner.send(connection, Command::Perms(cmd));
+			}
+			Action::DeleteGroup { connection, kind, group, force } => {
+				let cmd = PermCommand::DeleteGroup { kind, group, force };
+				inner.send(connection, Command::Perms(cmd));
+			}
+			Action::AddToServerGroup { connection, group, client } => {
+				let cmd = PermCommand::AddToServerGroup { group, client };
+				inner.send(connection, Command::Perms(cmd));
+			}
+			Action::RemoveFromServerGroup { connection, group, client } => {
+				let cmd = PermCommand::RemoveFromServerGroup { group, client };
+				inner.send(connection, Command::Perms(cmd));
+			}
+			Action::SetChannelGroup { connection, group, channel, client } => {
+				let cmd = PermCommand::SetChannelGroup { group, channel, client };
+				inner.send(connection, Command::Perms(cmd));
 			}
 			Action::SetAvatar { connection, image } => {
 				inner.send(connection, Command::SetAvatar(image));

@@ -429,6 +429,28 @@ impl Ui {
 			return;
 		}
 		// palette or palette:<query>
+		// groups, groups:channel, groups:permissions (of the first server group)
+		if let Some(rest) = what.strip_prefix("groups") {
+			if rest.contains("channel") {
+				w.set_groups_tab(1);
+			}
+			self.open_groups();
+			// Phones open a group only when tapped: open the first.
+			if (rest.contains("open") || rest.contains("permissions"))
+				&& let Some(first) = w.get_groups().row_data(0)
+			{
+				self.group_select(first.id);
+				w.set_group_open(true);
+			}
+			if rest.contains("permissions") {
+				self.open_group_permissions();
+				if rest.contains("all") {
+					w.set_perm_show_all(true);
+					self.refresh_permissions();
+				}
+			}
+			return;
+		}
 		if let Some(rest) = what.strip_prefix("palette") {
 			self.open_palette();
 			let query = rest.trim_start_matches(':');

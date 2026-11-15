@@ -21,6 +21,7 @@ mod desktop;
 mod details;
 pub mod fake;
 mod files_ui;
+mod groups_ui;
 pub mod highlight;
 mod icons;
 mod identities_ui;
@@ -154,6 +155,8 @@ struct Ui {
 	files: RefCell<files_ui::Files>,
 	/// The channel open in the channel editor; 0 for none or a new one.
 	channel_editing: std::cell::Cell<u64>,
+	/// The groups and permission sheets.
+	groups: RefCell<groups_ui::Groups>,
 	/// The channel or user in the details panel; `none` for the server overview.
 	details_selection: std::cell::Cell<(DetailsKind, i32)>,
 	details_shown: RefCell<Option<details::Shown>>,
@@ -270,6 +273,7 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 		palette: RefCell::default(),
 		files: RefCell::default(),
 		channel_editing: std::cell::Cell::new(0),
+		groups: RefCell::new(groups_ui::Groups::default()),
 		details_selection: std::cell::Cell::new((DetailsKind::None, 0)),
 		details_shown: RefCell::default(),
 		media: RefCell::default(),
@@ -417,6 +421,10 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 							("delete", true) => UserAction::DeleteChannel,
 							("subchannel", true) => UserAction::CreateChannel,
 							("description", false) => UserAction::EditDescription,
+							("other-description", false) => UserAction::EditClientDescription,
+							("groups", false) => UserAction::ClientGroups,
+							("permissions", false) => UserAction::ClientPermissions,
+							("permissions", true) => UserAction::ChannelPermissions,
 							("files", true) => UserAction::BrowseFiles,
 							("transfers", true) => {
 								ui.user_action(UserAction::BrowseFiles, id);
@@ -723,6 +731,19 @@ impl Ui {
 		});
 		w.on_user_action(cb!(|ui, action, id| ui.user_action(action, id)));
 		w.on_save_channel(cb!(|ui, draft| ui.save_channel(draft)));
+		w.on_client_server_group_toggled(cb!(|ui, id, on| ui.client_server_group_toggled(id, on)));
+		w.on_client_channel_group_chosen(cb!(|ui, id| ui.client_channel_group_chosen(id)));
+		w.on_groups_tab_changed(cb!(|ui, tab| ui.groups_tab_changed(tab)));
+		w.on_group_select(cb!(|ui, id| ui.group_select(id)));
+		w.on_group_remove_member(cb!(|ui, member| ui.group_remove_member(member)));
+		w.on_groups_closed(cb!(|ui| ui.groups_closed()));
+		w.on_perm_scope_changed(cb!(|ui, scope| ui.perm_scope_changed(scope)));
+		w.on_perm_filter(cb!(|ui| ui.refresh_permissions()));
+		w.on_perm_set_value(cb!(|ui, id, text| ui.perm_set_value(id, &text)));
+		w.on_perm_set_flag(cb!(|ui, id, flag, on| ui.perm_set_flag(id, flag, on)));
+		w.on_perm_set_grant(cb!(|ui, id, text| ui.perm_set_grant(id, &text)));
+		w.on_perm_remove(cb!(|ui, id| ui.perm_remove(id)));
+		w.on_permissions_closed(cb!(|ui| ui.permissions_closed()));
 		w.on_open_palette(cb!(|ui| ui.open_palette()));
 		w.on_sound_test(cb!(|ui| ui.sound_test()));
 		w.on_sound_add_pack(cb!(|ui| ui.add_sound_pack()));
@@ -1225,6 +1246,22 @@ impl Ui {
 		if self.on_files_notification(&n) {
 			return;
 		}
+		// So do permission and member lists.
+		match n {
+			Notification::PermissionDefinitions { connection, list } => {
+				return self.on_permission_definitions(connection, list);
+			}
+			Notification::Permissions { connection, target, values } => {
+				return self.on_permissions(connection, target, values);
+			}
+			Notification::GroupMembers { connection, kind, group, members } => {
+				if self.active_tab() == Some(connection) {
+					self.show_members(kind, group, members);
+				}
+				return;
+			}
+			_ => {}
+		}
 		// Pictures are cached for all tabs.
 		if let Notification::Avatar { hash, data, .. } = &n {
 			self.on_avatar(hash.clone(), data.clone());
@@ -1271,6 +1308,7 @@ impl Ui {
 				}
 				*self.state.borrow_mut() = state;
 				self.refresh_tree();
+				self.refresh_groups_ui();
 				self.update_channel_title();
 				self.on_own_channel(channel);
 				self.refresh_tabs();
@@ -1358,6 +1396,9 @@ impl Ui {
 			| Notification::FileList { .. }
 			| Notification::FilesChanged { .. }
 			| Notification::Transfer(_)
+			| Notification::PermissionDefinitions { .. }
+			| Notification::Permissions { .. }
+			| Notification::GroupMembers { .. }
 			| Notification::Sound(_) => {}
 		}
 	}

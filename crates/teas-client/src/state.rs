@@ -132,6 +132,14 @@ pub struct GroupInfo {
 	pub icon: u32,
 	/// Shown next to members' names (`namemode`): 0 not, 1 before, 2 after.
 	pub name_mode: u8,
+	/// Regular groups hold users; templates and query groups are for server admins.
+	pub kind: crate::GroupUse,
+	/// Kept in the server's database; temporary groups go when the server restarts.
+	pub permanent: bool,
+	/// Powers needed to change the group and to add or remove members.
+	pub needed_modify_power: i32,
+	pub needed_member_add_power: i32,
+	pub needed_member_remove_power: i32,
 }
 
 /// Facts about the server itself.
@@ -148,6 +156,9 @@ pub struct ServerInfo {
 	pub host_message: String,
 	/// The server's icon id; 0 for none.
 	pub icon: u32,
+	/// The groups new users get, and the channel group users have where they have none.
+	pub default_server_group: u64,
+	pub default_channel_group: u64,
 }
 
 /// A snapshot of one server, rebuilt after every batch of book events.
@@ -322,6 +333,8 @@ impl ServerState {
 				banner_url: server.hostbanner_url.clone(),
 				host_message: server.hostmessage.clone(),
 				icon: server.icon.0,
+				default_server_group: server.default_server_group.0,
+				default_channel_group: server.default_channel_group.0,
 			},
 			own_client: book.own_client.0,
 			channels,
@@ -329,12 +342,36 @@ impl ServerState {
 			server_groups: book
 				.server_groups
 				.values()
-				.map(|g| (g.id.0, group(&g.name, g.sort_id, g.icon.0, g.naming_mode)))
+				.map(|g| {
+					(
+						g.id.0,
+						GroupInfo {
+							kind: g.group_type.into(),
+							permanent: g.is_permanent,
+							needed_modify_power: g.needed_modify_power,
+							needed_member_add_power: g.needed_member_add_power,
+							needed_member_remove_power: g.needed_member_remove_power.unwrap_or(0),
+							..group(&g.name, g.sort_id, g.icon.0, g.naming_mode)
+						},
+					)
+				})
 				.collect(),
 			channel_groups: book
 				.channel_groups
 				.values()
-				.map(|g| (g.id.0, group(&g.name, g.sort_id, g.icon.0, g.naming_mode)))
+				.map(|g| {
+					(
+						g.id.0,
+						GroupInfo {
+							kind: g.group_type.into(),
+							permanent: g.is_permanent,
+							needed_modify_power: g.needed_modify_power,
+							needed_member_add_power: g.needed_member_add_power,
+							needed_member_remove_power: g.needed_member_remove_power.unwrap_or(0),
+							..group(&g.name, g.sort_id, g.icon.0, g.naming_mode)
+						},
+					)
+				})
 				.collect(),
 		}
 	}
@@ -352,7 +389,7 @@ fn group(
 		M::Before => 1,
 		M::After => 2,
 	};
-	GroupInfo { name: name.to_owned(), sort_id, icon, name_mode }
+	GroupInfo { name: name.to_owned(), sort_id, icon, name_mode, ..Default::default() }
 }
 
 fn codec_name(codec: tsclientlib::Codec) -> &'static str {

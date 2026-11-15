@@ -1,10 +1,11 @@
 import { Button, AboutSlint, Slider, Palette, ComboBox, ScrollView } from "std-widgets.slint";
-import { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, DetailFact, DetailTag, DetailTagRow, DetailMember, ServerHeader, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UserAction, PromptInfo, IdentityItem, ImportItem, BookmarkSection, AccountState, ChannelDraft, FileItem, TransferItem, PaletteItem, SoundEventItem } from "types.slint";
+import { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, DetailFact, DetailTag, DetailTagRow, DetailMember, ServerHeader, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UserAction, PromptInfo, IdentityItem, ImportItem, BookmarkSection, AccountState, ChannelDraft, FileItem, TransferItem, PaletteItem, SoundEventItem, GroupChoice, GroupListItem, MemberItem, PermissionItem } from "types.slint";
 import { Theme, Icons } from "theme.slint";
 import { Avatar, Icon, ToolButton, Field, PushButton, Sheet } from "widgets.slint";
 import { StartScreen, BookmarkEditor } from "start.slint";
 import { ChannelEditor } from "channel.slint";
 import { FilesView } from "files.slint";
+import { ClientGroupsView, GroupsView, PermissionsView } from "groups.slint";
 import { CommandPalette } from "palette.slint";
 import { SettingsView, FirstRun } from "settings.slint";
 import { ImportIdentities, ExportIdentity } from "identities.slint";
@@ -12,7 +13,7 @@ import { ChannelTree } from "tree.slint";
 import { ChatView } from "chat.slint";
 import { StatusBar } from "status.slint";
 
-export { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, DetailFact, DetailTag, DetailTagRow, DetailMember, ServerHeader, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UserAction, PromptInfo, BookmarkSection, AccountState, ChannelDraft, FileItem, TransferItem, PaletteItem }
+export { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, DetailFact, DetailTag, DetailTagRow, DetailMember, ServerHeader, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UserAction, PromptInfo, BookmarkSection, AccountState, ChannelDraft, FileItem, TransferItem, PaletteItem, GroupChoice, GroupListItem, MemberItem, PermissionItem }
 
 // Small caps heading over a section of the details panel.
 component SectionTitle inherits Text {
@@ -234,11 +235,22 @@ component Details inherits Rectangle {
                 open-link(u) => { root.link-clicked(u); }
             }
 
-            // Nothing selected: the tree's header has a + for this on desktop, phones have none.
-            if info.kind == DetailsKind.none && root.touch && root.server.name != "": PushButton {
-                text: "New channel";
-                touch: root.touch;
-                clicked => { root.action(UserAction.create-channel, 0); }
+            // Nothing selected: the tree's header has a + for new channels on desktop, phones
+            // have none.
+            if info.kind == DetailsKind.none && root.server.name != "": HorizontalLayout {
+                spacing: 8px;
+                if root.touch: PushButton {
+                    horizontal-stretch: 1;
+                    text: "New channel";
+                    touch: root.touch;
+                    clicked => { root.action(UserAction.create-channel, 0); }
+                }
+                PushButton {
+                    horizontal-stretch: 1;
+                    text: "Groups and permissions";
+                    touch: root.touch;
+                    clicked => { root.action(UserAction.manage-groups, 0); }
+                }
             }
 
             // Header: avatar or channel icon, name, one status line, state pills.
@@ -377,9 +389,45 @@ component Details inherits Rectangle {
                         clicked => { root.action(UserAction.ban, info.id); }
                     }
                 }
+                HorizontalLayout {
+                    spacing: 8px;
+                    PushButton {
+                        horizontal-stretch: 1;
+                        text: "Groups";
+                        touch: root.touch;
+                        clicked => { root.action(UserAction.client-groups, info.id); }
+                    }
+                    PushButton {
+                        horizontal-stretch: 1;
+                        text: "Permissions";
+                        touch: root.touch;
+                        clicked => { root.action(UserAction.client-permissions, info.id); }
+                    }
+                    PushButton {
+                        horizontal-stretch: 1;
+                        text: "Description";
+                        touch: root.touch;
+                        clicked => { root.action(UserAction.edit-client-description, info.id); }
+                    }
+                }
             }
 
             // Our own profile.
+            if info.kind == DetailsKind.client && info.is-self: HorizontalLayout {
+                spacing: 8px;
+                PushButton {
+                    horizontal-stretch: 1;
+                    text: "My groups";
+                    touch: root.touch;
+                    clicked => { root.action(UserAction.client-groups, info.id); }
+                }
+                PushButton {
+                    horizontal-stretch: 1;
+                    text: "My permissions";
+                    touch: root.touch;
+                    clicked => { root.action(UserAction.client-permissions, info.id); }
+                }
+            }
             if info.kind == DetailsKind.client && info.is-self: HorizontalLayout {
                 spacing: 8px;
                 PushButton {
@@ -439,6 +487,12 @@ component Details inherits Rectangle {
                     text: "Files";
                     touch: root.touch;
                     clicked => { root.action(UserAction.browse-files, info.id); }
+                }
+                PushButton {
+                    horizontal-stretch: 1;
+                    text: "Permissions";
+                    touch: root.touch;
+                    clicked => { root.action(UserAction.channel-permissions, info.id); }
                 }
                 PushButton {
                     horizontal-stretch: 1;
@@ -896,6 +950,52 @@ export component AppWindow inherits Window {
     callback transfer-resume(int);
     callback transfer-cancel(int);
     callback transfers-clear();
+
+    // A user's groups. Rust fills them and sets `showing-client-groups`.
+    in-out property <bool> showing-client-groups;
+    in property <string> client-groups-title;
+    in property <string> client-groups-channel;
+    in property <[GroupChoice]> client-server-groups;
+    in property <[GroupChoice]> client-channel-groups;
+    callback client-server-group-toggled(int, bool);
+    callback client-channel-group-chosen(int);
+
+    // The server's groups. Rust fills them and sets `showing-groups`.
+    in-out property <bool> showing-groups;
+    in-out property <int> groups-tab;
+    in property <[GroupListItem]> groups;
+    in property <int> group-selected;
+    in property <string> group-name;
+    in property <string> group-detail;
+    in property <[MemberItem]> group-members;
+    in property <bool> group-members-loading;
+    in property <string> group-members-error;
+    in property <bool> group-is-default;
+    in-out property <bool> group-open;
+    callback groups-tab-changed(int);
+    callback group-select(int);
+    callback group-remove-member(MemberItem);
+    callback groups-closed();
+
+    // The permission editor. Rust fills it and sets `showing-permissions`.
+    in-out property <bool> showing-permissions;
+    in property <string> perm-title;
+    in property <[string]> perm-scopes;
+    in-out property <int> perm-scope;
+    in property <[PermissionItem]> perm-items;
+    in property <bool> perm-loading;
+    in property <string> perm-error;
+    in property <bool> perm-can-negate;
+    in property <bool> perm-can-skip;
+    in-out property <bool> perm-show-all;
+    in-out property <string> perm-query;
+    callback perm-scope-changed(int);
+    callback perm-filter();
+    callback perm-set-value(int, string);
+    callback perm-set-flag(int, int, bool);
+    callback perm-set-grant(int, string);
+    callback perm-remove(int);
+    callback permissions-closed();
 
     // Channel editor. Rust fills `channel-draft` and sets `editing-channel`.
     in-out property <bool> editing-channel;
@@ -1405,6 +1505,132 @@ export component AppWindow inherits Window {
                 resume(id) => { root.transfer-resume(id); }
                 cancel(id) => { root.transfer-cancel(id); }
                 clear-finished => { root.transfers-clear(); }
+            }
+        }
+    }
+
+    if root.showing-client-groups: Rectangle {
+        background: root.compact ? Theme.pane : #0009;
+        TouchArea { clicked => { root.showing-client-groups = false; } }
+        Rectangle {
+            width: root.compact ? root.width : min(460px, root.width - 48px);
+            height: root.compact ? root.height : min(620px, root.height - 48px);
+            border-radius: root.compact ? 0px : 14px;
+            clip: true;
+            border-width: root.compact ? 0px : 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: root.compact ? 0px : 30px;
+            drop-shadow-color: #0008;
+            TouchArea { }
+            ClientGroupsView {
+                y: root.compact ? root.safe-area-insets.top : 0px;
+                height: parent.height - self.y - (root.compact ? root.safe-area-insets.bottom : 0px);
+                touch: root.compact;
+                title: root.client-groups-title;
+                channel: root.client-groups-channel;
+                server-groups: root.client-server-groups;
+                channel-groups: root.client-channel-groups;
+                close => { root.showing-client-groups = false; }
+                server-group-toggled(id, on) => { root.client-server-group-toggled(id, on); }
+                channel-group-chosen(id) => { root.client-channel-group-chosen(id); }
+                manage => {
+                    root.showing-client-groups = false;
+                    root.user-action(UserAction.manage-groups, 0);
+                }
+            }
+        }
+    }
+
+    if root.showing-groups: Rectangle {
+        background: root.compact ? Theme.pane : #0009;
+        TouchArea {
+            clicked => {
+                root.showing-groups = false;
+                root.groups-closed();
+            }
+        }
+        Rectangle {
+            width: root.compact ? root.width : min(760px, root.width - 48px);
+            height: root.compact ? root.height : min(560px, root.height - 48px);
+            border-radius: root.compact ? 0px : 14px;
+            clip: true;
+            border-width: root.compact ? 0px : 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: root.compact ? 0px : 30px;
+            drop-shadow-color: #0008;
+            TouchArea { }
+            GroupsView {
+                y: root.compact ? root.safe-area-insets.top : 0px;
+                height: parent.height - self.y - (root.compact ? root.safe-area-insets.bottom : 0px);
+                touch: root.compact;
+                tab <=> root.groups-tab;
+                groups: root.groups;
+                selected: root.group-selected;
+                selected-name: root.group-name;
+                selected-detail: root.group-detail;
+                members: root.group-members;
+                members-loading: root.group-members-loading;
+                members-error: root.group-members-error;
+                is-default: root.group-is-default;
+                showing-group <=> root.group-open;
+                close => {
+                    root.showing-groups = false;
+                    root.groups-closed();
+                }
+                tab-changed(i) => { root.groups-tab-changed(i); }
+                select(id) => { root.group-select(id); }
+                new-group => { root.user-action(UserAction.new-group, 0); }
+                rename => { root.user-action(UserAction.rename-group, root.group-selected); }
+                delete => { root.user-action(UserAction.delete-group, root.group-selected); }
+                permissions => { root.user-action(UserAction.group-permissions, root.group-selected); }
+                add-member => { root.user-action(UserAction.add-group-member, root.group-selected); }
+                remove-member(m) => { root.group-remove-member(m); }
+            }
+        }
+    }
+
+    if root.showing-permissions: Rectangle {
+        background: root.compact ? Theme.pane : #0009;
+        TouchArea {
+            clicked => {
+                root.showing-permissions = false;
+                root.permissions-closed();
+            }
+        }
+        Rectangle {
+            width: root.compact ? root.width : min(900px, root.width - 48px);
+            height: root.compact ? root.height : min(680px, root.height - 48px);
+            border-radius: root.compact ? 0px : 14px;
+            clip: true;
+            border-width: root.compact ? 0px : 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: root.compact ? 0px : 30px;
+            drop-shadow-color: #0008;
+            TouchArea { }
+            PermissionsView {
+                y: root.compact ? root.safe-area-insets.top : 0px;
+                height: parent.height - self.y - (root.compact ? root.safe-area-insets.bottom : 0px);
+                touch: root.compact;
+                title: root.perm-title;
+                scopes: root.perm-scopes;
+                scope <=> root.perm-scope;
+                items: root.perm-items;
+                loading: root.perm-loading;
+                error: root.perm-error;
+                can-negate: root.perm-can-negate;
+                can-skip: root.perm-can-skip;
+                show-all <=> root.perm-show-all;
+                query <=> root.perm-query;
+                close => {
+                    root.showing-permissions = false;
+                    root.permissions-closed();
+                }
+                scope-changed(i) => { root.perm-scope-changed(i); }
+                filter => { root.perm-filter(); }
+                set-value(id, t) => { root.perm-set-value(id, t); }
+                set-flag(id, f, on) => { root.perm-set-flag(id, f, on); }
+                set-grant(id, t) => { root.perm-set-grant(id, t); }
+                remove(id) => { root.perm-remove(id); }
             }
         }
     }

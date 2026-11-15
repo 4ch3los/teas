@@ -69,7 +69,17 @@ impl Ui {
 			UserAction::CreateChannel => self.new_channel(channel),
 			UserAction::EditChannel => self.edit_channel(channel),
 			UserAction::DeleteChannel => self.confirm_delete_channel(channel),
-			UserAction::EditDescription => self.open_description_prompt(),
+			UserAction::EditDescription => self.open_description_prompt(None),
+			UserAction::EditClientDescription => self.open_description_prompt(Some(client)),
+			UserAction::ClientGroups => self.open_client_groups(client),
+			UserAction::ClientPermissions => self.open_client_permissions(client),
+			UserAction::ChannelPermissions => self.open_channel_permissions(channel),
+			UserAction::ManageGroups => self.open_groups(),
+			UserAction::NewGroup
+			| UserAction::RenameGroup
+			| UserAction::DeleteGroup
+			| UserAction::AddGroupMember => self.open_group_prompt(action),
+			UserAction::GroupPermissions => self.open_group_permissions(),
 			UserAction::ChooseAvatar => self.choose_avatar(),
 			UserAction::RemoveAvatar => self.remove_avatar(),
 		}
@@ -139,7 +149,16 @@ impl Ui {
 		}
 		match action {
 			UserAction::DeleteChannel => return self.delete_channel(id as u64),
-			UserAction::EditDescription => return self.set_description(text),
+			UserAction::EditDescription => return self.set_description(None, text),
+			UserAction::EditClientDescription => {
+				return self.set_description(Some(id as u16), text);
+			}
+			UserAction::NewGroup
+			| UserAction::RenameGroup
+			| UserAction::DeleteGroup
+			| UserAction::AddGroupMember => {
+				return self.group_prompt_confirmed(action, id, text, choice);
+			}
 			UserAction::DeleteHistory => return self.delete_history(),
 			UserAction::NewFolder | UserAction::RenameFile | UserAction::DeleteFile => {
 				return self.file_prompt_confirmed(action, text);

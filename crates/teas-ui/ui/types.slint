@@ -82,6 +82,18 @@ export enum UserAction {
     edit-description,
     choose-avatar,
     remove-avatar,
+    // Someone else's description; the id is the client.
+    edit-client-description,
+    // Groups and permissions. The id is the client, channel or group.
+    client-groups,
+    client-permissions,
+    channel-permissions,
+    manage-groups,
+    new-group,
+    rename-group,
+    delete-group,
+    group-permissions,
+    add-group-member,
 }
 
 // The dialog asking for the text of a poke, kick or ban. Rust fills it.
@@ -451,4 +463,48 @@ export struct PaletteItem {
     shortcut: string,
     // 0 action, 1 channel, 2 user, 3 chat, 4 server tab, 5 bookmark, 6 settings.
     icon: int,
+}
+
+// A group a user can be in, with whether they are (the groups sheet of a user).
+export struct GroupChoice {
+    id: int,
+    name: string,
+    on: bool,
+}
+
+// A group in the group list.
+export struct GroupListItem {
+    id: int,
+    name: string,
+    // "Temporary", "Default for new users".
+    detail: string,
+}
+
+// A member of a group.
+export struct MemberItem {
+    // Database id.
+    id: int,
+    name: string,
+    // Channel groups: the channel; server groups: online or not.
+    detail: string,
+    // Channel groups: the channel's id.
+    channel: int,
+}
+
+// One row of the permission editor: a section heading or a permission.
+export struct PermissionItem {
+    id: int,
+    header: bool,
+    name: string,
+    description: string,
+    // `b_` permissions are on or off; the others a number.
+    boolean: bool,
+    // Set on this group, channel or user (otherwise it is inherited, or not set anywhere).
+    set: bool,
+    value: int,
+    value-text: string,
+    negated: bool,
+    skip: bool,
+    // The power needed to change this permission ("grant"); empty when not set.
+    grant-text: string,
 }

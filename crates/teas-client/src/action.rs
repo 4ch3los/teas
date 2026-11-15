@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use crate::files::TransferId;
+use crate::permissions::{GroupKind, PermissionTarget, PermissionValue};
 use crate::state::{ChannelInfo, ChannelLifetime, ConnectionId};
 
 /// Parameters for opening a server tab.
@@ -172,9 +173,11 @@ pub enum Action {
 		channel: u64,
 		force: bool,
 	},
-	/// Set our own description (BBCode); empty removes it.
+	/// Set a user's description (BBCode); empty removes it. `client` is `None` for our own;
+	/// others' need the permission on the server.
 	SetDescription {
 		connection: ConnectionId,
+		client: Option<u16>,
 		description: String,
 	},
 	/// Upload a new avatar (PNG, JPEG or GIF, as the server's size limit allows), or remove it
@@ -184,6 +187,73 @@ pub enum Action {
 		image: Option<Arc<[u8]>>,
 	},
 	SetPushToTalk(bool),
+	/// Ask for the permissions the server knows, with names and descriptions. Arrives as
+	/// [`crate::Notification::PermissionDefinitions`]; asked once per session.
+	ListPermissionDefinitions {
+		connection: ConnectionId,
+	},
+	/// Ask for the permissions set on a group, channel or user. Arrives as
+	/// [`crate::Notification::Permissions`], and again after each change through Teas.
+	ListPermissions {
+		connection: ConnectionId,
+		target: PermissionTarget,
+	},
+	/// Set a permission (or, with an id with [`crate::GRANT`] set, its grant).
+	SetPermission {
+		connection: ConnectionId,
+		target: PermissionTarget,
+		value: PermissionValue,
+	},
+	RemovePermission {
+		connection: ConnectionId,
+		target: PermissionTarget,
+		id: u32,
+	},
+	/// Ask who is in a group. Arrives as [`crate::Notification::GroupMembers`], and again
+	/// after adding or removing someone through Teas.
+	ListGroupMembers {
+		connection: ConnectionId,
+		kind: GroupKind,
+		group: u64,
+	},
+	/// Create a group, empty or as a copy of `copy_from` (its permissions, not its members).
+	CreateGroup {
+		connection: ConnectionId,
+		kind: GroupKind,
+		name: String,
+		copy_from: Option<u64>,
+	},
+	RenameGroup {
+		connection: ConnectionId,
+		kind: GroupKind,
+		group: u64,
+		name: String,
+	},
+	/// Delete a group; without `force` the server refuses while it has members.
+	DeleteGroup {
+		connection: ConnectionId,
+		kind: GroupKind,
+		group: u64,
+		force: bool,
+	},
+	/// Add a user (by database id) to a server group.
+	AddToServerGroup {
+		connection: ConnectionId,
+		group: u64,
+		client: u64,
+	},
+	RemoveFromServerGroup {
+		connection: ConnectionId,
+		group: u64,
+		client: u64,
+	},
+	/// Give a user (by database id) a channel group in one channel.
+	SetChannelGroup {
+		connection: ConnectionId,
+		group: u64,
+		channel: u64,
+		client: u64,
+	},
 	/// List a folder of a channel's files (`path` like `/` or `/docs`). The answer arrives
 	/// as [`crate::Notification::FileList`]. `password` is the channel's, if it has one.
 	ListFiles {

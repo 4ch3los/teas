@@ -4,6 +4,9 @@ use std::sync::Arc;
 
 use crate::chat::{ChatKey, ChatMessage};
 use crate::files::{FileEntry, TransferInfo};
+use crate::permissions::{
+	GroupKind, GroupMember, PermissionDef, PermissionTarget, PermissionValue,
+};
 use crate::state::{ConnectionId, ConnectionStatus, ServerState};
 use crate::voice::VoiceState;
 
@@ -101,6 +104,25 @@ pub enum Notification {
 		channel: u64,
 		path: String,
 	},
+	/// The permissions the server knows ([`crate::Action::ListPermissionDefinitions`]).
+	PermissionDefinitions {
+		connection: ConnectionId,
+		list: Result<Arc<[PermissionDef]>, String>,
+	},
+	/// The permissions set on a target ([`crate::Action::ListPermissions`]), in the
+	/// server's order. An error is the server's answer, such as a missing permission.
+	Permissions {
+		connection: ConnectionId,
+		target: PermissionTarget,
+		values: Result<Vec<PermissionValue>, String>,
+	},
+	/// Who is in a group ([`crate::Action::ListGroupMembers`]), by channel, then name.
+	GroupMembers {
+		connection: ConnectionId,
+		kind: GroupKind,
+		group: u64,
+		members: Result<Vec<GroupMember>, String>,
+	},
 	/// A transfer started, moved on, or ended.
 	Transfer(TransferInfo),
 	/// Something worth a sound or a spoken line, named like TeamSpeak 3 sound pack events.
@@ -121,7 +143,10 @@ impl Notification {
 			| Notification::Avatar { connection, .. }
 			| Notification::Icon { connection, .. }
 			| Notification::FileList { connection, .. }
-			| Notification::FilesChanged { connection, .. } => Some(*connection),
+			| Notification::FilesChanged { connection, .. }
+			| Notification::PermissionDefinitions { connection, .. }
+			| Notification::Permissions { connection, .. }
+			| Notification::GroupMembers { connection, .. } => Some(*connection),
 			Notification::Transfer(t) => Some(t.connection),
 			Notification::Sound(e) => e.connection,
 			Notification::OwnTalking { .. }

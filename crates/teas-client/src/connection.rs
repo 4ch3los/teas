@@ -28,6 +28,7 @@ use crate::client::Inner;
 use crate::files::{FileCommand, FileState};
 use crate::media::{MediaQueue, Wanted};
 use crate::notify::Notification;
+use crate::permissions::{GroupKind, PermCommand, PermState};
 use crate::server_log;
 use crate::state::{ConnectionId, ConnectionStatus, ServerState};
 
@@ -82,9 +83,14 @@ pub(crate) enum Command {
 		channel: u64,
 		force: bool,
 	},
-	SetDescription(String),
+	/// `None` is our own.
+	SetDescription {
+		client: Option<u16>,
+		description: String,
+	},
 	SetAvatar(Option<Arc<[u8]>>),
 	Files(FileCommand),
+	Perms(PermCommand),
 	SetMuted {
 		input: bool,
 		output: bool,
@@ -104,6 +110,8 @@ pub(crate) struct Shared {
 	pub chats: ChatBuffers,
 	pub params: ConnectParams,
 	pub out_of_view: server_log::OutOfView,
+	/// Groups we deleted: the book only ever adds groups.
+	pub deleted_groups: HashSet<(GroupKind, u64)>,
 }
 
 /// How a session with the server ended.
@@ -268,9 +276,11 @@ fn command_name(c: &Command) -> &'static str {
 		Command::CreateChannel { .. } => "create the channel",
 		Command::EditChannel { .. } => "change the channel",
 		Command::DeleteChannel { .. } => "delete the channel",
-		Command::SetDescription(_) => "change your description",
+		Command::SetDescription { client: None, .. } => "change your description",
+		Command::SetDescription { client: Some(_), .. } => "change the description",
 		Command::SetAvatar(_) => "change your avatar",
 		Command::Files(c) => c.name(),
+		Command::Perms(c) => c.name(),
 		Command::SetMuted { .. } => "set mute",
 		Command::ClientDetails(_) => "get user details",
 		Command::ChannelDescription(_) => "get channel description",
@@ -393,6 +403,7 @@ async fn session(
 	let mut pending: HashMap<MessageHandle, &'static str> = HashMap::new();
 	// Avatars and icons, a few at a time.
 	let mut media = MediaQueue::new(id);
+	let mut perms = PermState::new(id);
 	let mut removed_by_server: Option<Removal> = None;
 	// Our avatar on its way to the server, and the uploads that finished.
 	let mut avatar_upload: Option<(FiletransferHandle, Arc<[u8]>)> = None;
@@ -484,6 +495,7 @@ async fn session(
 			}
 			Step::TransferEnded(t, outcome) => files.ended(t, outcome, ctx),
 			Step::Cmd(Some(Command::Files(cmd))) => files.command(&mut con, cmd, ctx),
+			Step::Cmd(Some(Command::Perms(cmd))) => perms.command(&mut con, cmd, ctx),
 			Step::AvatarUploaded(Err(error)) => ctx.publish(Notification::CommandFailed {
 				connection: id,
 				what: "change your avatar".into(),
@@ -604,9 +616,14 @@ async fn session(
 					}
 					files.transfer_failed(handle, &e, ctx);
 				}
-				StreamItem::MessageEvent(msg) => files.message(&msg, ctx),
+				StreamItem::MessageEvent(msg) => {
+					files.message(&msg, ctx);
+					perms.message(&msg);
+				}
 				StreamItem::MessageResult(handle, result) => {
-					if files.result(handle, &result, ctx) {
+					if files.result(handle, &result, ctx)
+						|| perms.result(&mut con, handle, &result, ctx, shared)
+					{
 						continue;
 					}
 					if let Some(what) = pending.remove(&handle)
@@ -795,10 +812,13 @@ fn apply_command(
 			let part = c2s::OutChannelDeletePart { channel_id: ChannelId(channel), force };
 			Ok(Some(part.to_packet().send_with_result(con)?))
 		}
-		Command::SetDescription(description) => {
-			let own = con.get_state()?.own_client;
+		Command::SetDescription { client, description } => {
+			let target = match client {
+				Some(c) => ClientId(c),
+				None => con.get_state()?.own_client,
+			};
 			let part = c2s::OutClientEditPart {
-				client_id: own,
+				client_id: target,
 				description: Some(description.into()),
 				talk_power_granted: None,
 			};
@@ -833,6 +853,7 @@ fn apply_command(
 		| Command::FetchIcon(_)
 		| Command::SetAvatar(Some(_))
 		| Command::Files(_)
+		| Command::Perms(_)
 		| Command::Audio(_) => Ok(None),
 	}
 }
@@ -936,8 +957,17 @@ pub(crate) fn publish_state(
 	shared: &RwLock<Shared>,
 	ctx: &Inner,
 ) {
-	let state = Arc::new(ServerState::from_book(book));
-	shared.write().unwrap().state = state.clone();
+	let mut state = ServerState::from_book(book);
+	let mut shared = shared.write().unwrap();
+	for (kind, group) in &shared.deleted_groups {
+		match kind {
+			GroupKind::Server => state.server_groups.remove(group),
+			GroupKind::Channel => state.channel_groups.remove(group),
+		};
+	}
+	let state = Arc::new(state);
+	shared.state = state.clone();
+	drop(shared);
 	ctx.publish(Notification::State { connection: id, state });
 }
 

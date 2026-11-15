@@ -137,6 +137,7 @@ mod tests {
 			sort_id,
 			icon,
 			name_mode,
+			..Default::default()
 		};
 		s.server_groups.insert(6, g("Server Admin", 10, 300, 0));
 		s.server_groups.insert(7, g("Normal", 20, 0, 0));

@@ -97,6 +97,8 @@ pub fn server(rows: usize, rng: &mut Rng) -> ServerState {
 			banner_url: "https://example.com".into(),
 			host_message: String::new(),
 			icon: 0,
+			default_server_group: 8,
+			default_channel_group: 8,
 		},
 		own_client: 1,
 		// Icons: the built-in drawings, and generated "server" icons (`demo_icon`).
@@ -109,7 +111,16 @@ pub fn server(rows: usize, rng: &mut Rng) -> ServerState {
 		]
 		.into_iter()
 		.map(|(id, name, sort_id, icon)| {
-			(id, GroupInfo { name: name.into(), sort_id, icon, name_mode: 0 })
+			(
+				id,
+				GroupInfo {
+					name: name.into(),
+					sort_id,
+					icon,
+					permanent: id != 8,
+					..Default::default()
+				},
+			)
 		})
 		.collect(),
 		channel_groups: [
@@ -119,7 +130,16 @@ pub fn server(rows: usize, rng: &mut Rng) -> ServerState {
 		]
 		.into_iter()
 		.map(|(id, name, sort_id, icon)| {
-			(id, GroupInfo { name: name.into(), sort_id, icon, name_mode: 0 })
+			(
+				id,
+				GroupInfo {
+					name: name.into(),
+					sort_id,
+					icon,
+					permanent: id != 8,
+					..Default::default()
+				},
+			)
 		})
 		.collect(),
 		..Default::default()

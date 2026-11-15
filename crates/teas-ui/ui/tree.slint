@@ -294,6 +294,19 @@ export component ChannelTree inherits Rectangle {
                 title: "Ban…";
                 activated => { root.action(UserAction.ban, root.menu-item.id); }
             }
+            if root.menu-other: MenuSeparator { }
+            if root.menu-other: MenuItem {
+                title: "Edit Description…";
+                activated => { root.action(UserAction.edit-client-description, root.menu-item.id); }
+            }
+            if root.menu-client: MenuItem {
+                title: "Groups…";
+                activated => { root.action(UserAction.client-groups, root.menu-item.id); }
+            }
+            if root.menu-client: MenuItem {
+                title: "Permissions…";
+                activated => { root.action(UserAction.client-permissions, root.menu-item.id); }
+            }
 
             if root.menu-channel && !root.menu-item.is-current: MenuItem {
                 title: "Join Channel";
@@ -306,6 +319,10 @@ export component ChannelTree inherits Rectangle {
             if root.menu-channel: MenuItem {
                 title: "Browse Files…";
                 activated => { root.action(UserAction.browse-files, root.menu-item.id); }
+            }
+            if root.menu-channel: MenuItem {
+                title: "Permissions…";
+                activated => { root.action(UserAction.channel-permissions, root.menu-item.id); }
             }
             if root.menu-channel && root.menu-item.has-children: MenuItem {
                 title: root.menu-item.collapsed ? "Expand" : "Collapse";
