@@ -164,7 +164,7 @@ async fn messages_reach_the_right_chats() {
 		.notifications
 		.iter()
 		.filter_map(|n| match n {
-			Notification::Message { chat, message, .. } => Some((
+			Notification::Message { chat, message, .. } if !message.event => Some((
 				chat.clone(),
 				message.sender_name.as_str(),
 				message.body.as_str(),
@@ -202,6 +202,60 @@ async fn messages_reach_the_right_chats() {
 			assert_eq!(c.messages(&bob).count(), 2);
 		})
 		.unwrap();
+}
+
+impl Replayed {
+	/// The server chat lines about what happened, as BBCode.
+	fn server_log(&self) -> Vec<String> {
+		self.notifications
+			.iter()
+			.filter_map(|n| match n {
+				Notification::Message { chat: ChatKey::Server, message, .. } if message.event => {
+					Some(message.body.clone())
+				}
+				_ => None,
+			})
+			.collect()
+	}
+}
+
+#[tokio::test]
+async fn server_chat_logs_what_happens() {
+	let b = |s: &str| format!("[b][noparse]{s}[/noparse][/b]");
+	let connected = format!("Connected to {}", b("TeamSpeak ]I[ Server"));
+
+	// Bob connects; Alice switches channels; Bob leaves her view and comes back into it
+	// because she follows him (not a new connection), then disconnects.
+	assert_eq!(
+		replay(CHAT).server_log(),
+		[
+			connected.clone(),
+			format!("{} connected", b("Bob")),
+			format!("You switched to {}", b("Secret")),
+			format!("{} switched to a channel you cannot see", b("Bob")),
+			format!("You switched to {}", b("Talk")),
+			format!("{} disconnected", b("Bob")),
+		]
+	);
+	// ServerQuery logins are not worth a line; being moved is.
+	assert_eq!(
+		replay(ADMIN).server_log(),
+		[connected.clone(), format!("You were moved to {} by {}", b("Talk"), b("serveradmin")),]
+	);
+	// Our own kick shows as the connection status, not here. A reconnect starts a new
+	// session, and the log says so.
+	assert_eq!(replay(KICKED).server_log(), std::slice::from_ref(&connected));
+	assert_eq!(replay(SHUTDOWN).server_log(), [connected.clone(), connected]);
+
+	// Events are stored with the server chat, so its history shows them too.
+	let r = replay(CHAT);
+	let db = r.store.lock().unwrap();
+	let uid = r.client.state(r.id).unwrap().uid.clone();
+	let stored = db.messages(&uid, ChatKind::Server, "", None, 100).unwrap();
+	assert_eq!(stored.iter().filter(|m| m.event).count(), 6);
+	assert_eq!(stored.iter().filter(|m| !m.event).count(), 1, "Alice's server message");
+	// And they never count as unread.
+	r.client.chats(r.id, |c| assert_eq!(c.unread(&ChatKey::Server), 0)).unwrap();
 }
 
 #[tokio::test]
@@ -274,7 +328,9 @@ async fn kicked_session_fails() {
 		[
 			ConnectionStatus::Connecting,
 			ConnectionStatus::Connected,
-			ConnectionStatus::Failed { reason: "kicked from the server by serveradmin: Testing kicks".into() },
+			ConnectionStatus::Failed {
+				reason: "kicked from the server by serveradmin: Testing kicks".into()
+			},
 		]
 	);
 	let s = r.client.state(r.id).unwrap();
@@ -286,7 +342,9 @@ async fn banned_session_fails() {
 	let r = replay(BANNED);
 	assert_eq!(
 		r.statuses().last(),
-		Some(&ConnectionStatus::Failed { reason: "banned from the server by serveradmin: Testing bans".into() })
+		Some(&ConnectionStatus::Failed {
+			reason: "banned from the server by serveradmin: Testing bans".into()
+		})
 	);
 }
 

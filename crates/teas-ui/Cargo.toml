@@ -30,6 +30,8 @@ teas-client.workspace = true
 teas-store.workspace = true
 time = { workspace = true, features = ["local-offset"] }
 tokio.workspace = true
+# Avatars and server banners.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 

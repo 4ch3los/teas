@@ -27,6 +27,8 @@ pub struct RawMessage {
 	/// Unix time in milliseconds.
 	pub sent_at: i64,
 	pub own: bool,
+	/// A line about something that happened, without a sender (see `ChatMessage::event`).
+	pub event: bool,
 }
 
 /// Turns an `[img]` URL into an image, or `None` to show it as a link instead
@@ -164,9 +166,10 @@ impl ChatModel {
 		let entry = &d.entries[entry_index];
 		let m = &entry.msg;
 		let show_header = part_index == 0
+			&& !m.event
 			&& (entry_index == 0 || {
 				let prev = &d.entries[entry_index - 1].msg;
-				prev.sender != m.sender || m.sent_at - prev.sent_at > GROUP_GAP_MS
+				prev.event || prev.sender != m.sender || m.sent_at - prev.sent_at > GROUP_GAP_MS
 			});
 		let dark = self.dark.get();
 		let mut item = MessageItem {
@@ -178,6 +181,7 @@ impl ChatModel {
 			show_header,
 			last: part_index + 1 == entry.parts.len(),
 			own: m.own,
+			event: m.event,
 			..Default::default()
 		};
 		match &entry.parts[part_index] {
@@ -291,7 +295,14 @@ mod tests {
 	use super::*;
 
 	fn msg(id: i64, sender: &str, t: i64) -> RawMessage {
-		RawMessage { id, sender: sender.into(), body: format!("m{id}"), sent_at: t, own: false }
+		RawMessage {
+			id,
+			sender: sender.into(),
+			body: format!("m{id}"),
+			sent_at: t,
+			own: false,
+			event: false,
+		}
 	}
 
 	fn rows(m: &ChatModel) -> Vec<MessageItem> {
@@ -309,6 +320,23 @@ mod tests {
 		]);
 		let headers: Vec<bool> = rows(&m).iter().map(|r| r.show_header).collect();
 		assert_eq!(headers, [true, false, true, true]);
+	}
+
+	#[test]
+	fn events_have_no_header_and_break_groups() {
+		let m = ChatModel::new(Box::new(|_| None));
+		let event = |id, t| RawMessage {
+			sender: String::new(),
+			body: "[b][noparse]Bob [x][/noparse][/b] connected".into(),
+			event: true,
+			..msg(id, "", t)
+		};
+		m.replace(vec![msg(1, "a", 0), event(2, 1000), msg(3, "a", 2000), event(4, 3000)]);
+		let r = rows(&m);
+		let headers: Vec<bool> = r.iter().map(|r| r.show_header).collect();
+		assert_eq!(headers, [true, false, true, false]);
+		assert!(r[1].event && !r[0].event);
+		assert_eq!(r[1].plain, "Bob [x] connected");
 	}
 
 	#[test]

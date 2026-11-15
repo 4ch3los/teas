@@ -7191,6 +7191,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "global-hotkey",
+ "image",
  "notify-rust",
  "rfd",
  "slint",

@@ -12,12 +12,13 @@ component MessageRow inherits HorizontalLayout {
 
     padding-left: touch ? 16px : 20px;
     padding-right: touch ? 16px : 20px;
-    padding-top: msg.show-header ? 12px : 2px;
-    padding-bottom: msg.last ? 2px : 0px;
+    padding-top: msg.show-header ? 12px : msg.event ? 4px : 2px;
+    padding-bottom: msg.last ? (msg.event ? 4px : 2px) : 0px;
     spacing: touch ? 10px : 12px;
 
     accessible-role: list-item;
-    accessible-label: (msg.show-header ? msg.sender + ", " + msg.time + ": " : "") + msg.plain;
+    accessible-label: msg.event ? msg.time + ": " + msg.plain
+        : (msg.show-header ? msg.sender + ", " + msg.time + ": " : "") + msg.plain;
 
     // Avatar column; continuation rows keep the indent.
     Rectangle {
@@ -50,11 +51,30 @@ component MessageRow inherits HorizontalLayout {
             }
         }
 
-        if msg.kind == SegmentKind.text: StyledText {
+        if msg.kind == SegmentKind.text && !msg.event: StyledText {
             text: msg.text;
             default-color: Theme.text;
             link-color: Theme.link;
             link-clicked(url) => { root.link-clicked(url); }
+        }
+
+        // Something that happened, like a client connecting: one small, dim line.
+        if msg.event: HorizontalLayout {
+            spacing: 8px;
+            StyledText {
+                horizontal-stretch: 1;
+                text: msg.text;
+                default-color: Theme.muted-text;
+                default-font-size: 12.5px;
+                link-color: Theme.link;
+                link-clicked(url) => { root.link-clicked(url); }
+            }
+            Text {
+                text: msg.time;
+                color: Theme.dim-text;
+                font-size: 11.5px;
+                vertical-alignment: top;
+            }
         }
 
         if msg.kind == SegmentKind.code: Rectangle {

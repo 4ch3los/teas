@@ -232,6 +232,7 @@ mod tests {
 					country_code: String::new(),
 					server_groups: Vec::new(),
 					avatar_hash: String::new(),
+					..Default::default()
 				},
 			);
 			set.clients.insert(id);

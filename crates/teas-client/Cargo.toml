@@ -23,7 +23,7 @@ teas-audio.workspace = true
 teas-store.workspace = true
 thiserror.workspace = true
 time.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
 tracing.workspace = true
 tsclientlib.workspace = true
 tsproto-packets.workspace = true

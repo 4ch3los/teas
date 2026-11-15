@@ -31,14 +31,12 @@ impl ConnectionStatus {
 }
 
 /// How a channel should be drawn.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum ChannelKind {
+	#[default]
 	Normal,
 	/// A root channel named like `[spacer]`, `[cspacer]Title` or `[*spacer]---`.
-	Spacer {
-		align: SpacerAlign,
-		text: String,
-	},
+	Spacer { align: SpacerAlign, text: String },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +48,18 @@ pub enum SpacerAlign {
 	Repeat,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// How long a channel lives.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChannelLifetime {
+	#[default]
+	Permanent,
+	/// Deleted when the server restarts.
+	SemiPermanent,
+	/// Deleted when the last user leaves.
+	Temporary,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChannelInfo {
 	pub id: u64,
 	pub parent: u64,
@@ -62,9 +71,29 @@ pub struct ChannelInfo {
 	pub is_default: bool,
 	pub max_clients: Option<u32>,
 	pub kind: ChannelKind,
+	/// BBCode. `None` until asked for with [`crate::Action::RequestChannelDescription`].
+	pub description: Option<String>,
+	/// Voice codec, like "Opus Voice".
+	pub codec: String,
+	pub codec_quality: Option<u8>,
+	pub needed_talk_power: i32,
+	pub lifetime: ChannelLifetime,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What the server tells about a client only when asked
+/// ([`crate::Action::RequestClientDetails`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClientDetails {
+	/// Client version, like "3.6.2 [Build: 1695203293]".
+	pub version: String,
+	pub platform: String,
+	/// First and latest connection, in Unix seconds.
+	pub created: i64,
+	pub last_connected: i64,
+	pub connections: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClientInfo {
 	pub id: u16,
 	pub uid: String,
@@ -80,7 +109,35 @@ pub struct ClientInfo {
 	pub is_query: bool,
 	pub country_code: String,
 	pub server_groups: Vec<u64>,
+	/// Hash of the avatar file; empty when the client has none.
 	pub avatar_hash: String,
+	pub database_id: u64,
+	pub channel_group: u64,
+	/// Free text set by the user or an admin.
+	pub description: String,
+	pub is_recording: bool,
+	pub details: Option<ClientDetails>,
+}
+
+/// A server or channel group.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GroupInfo {
+	pub name: String,
+	pub sort_id: i32,
+}
+
+/// Facts about the server itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerInfo {
+	pub version: String,
+	pub platform: String,
+	pub max_clients: u16,
+	/// Unix seconds.
+	pub created: i64,
+	/// Host banner: the image and where clicking it leads. Either may be empty.
+	pub banner_gfx_url: String,
+	pub banner_url: String,
+	pub host_message: String,
 }
 
 /// A snapshot of one server, rebuilt after every batch of book events.
@@ -90,9 +147,12 @@ pub struct ServerState {
 	/// The server's unique id, used as key for history and saved passwords.
 	pub uid: String,
 	pub welcome_message: String,
+	pub info: ServerInfo,
 	pub own_client: u16,
 	pub channels: HashMap<u64, ChannelInfo>,
 	pub clients: HashMap<u16, ClientInfo>,
+	pub server_groups: HashMap<u64, GroupInfo>,
+	pub channel_groups: HashMap<u64, GroupInfo>,
 }
 
 /// One row of the channel tree, in display order.
@@ -190,6 +250,15 @@ impl ServerState {
 						tsclientlib::MaxClients::Limited(n) => Some(u32::from(*n)),
 						_ => None,
 					}),
+					description: c.optional_data.as_ref().map(|d| d.description.clone()),
+					codec: codec_name(c.codec).into(),
+					codec_quality: c.codec_quality,
+					needed_talk_power: c.needed_talk_power.unwrap_or(0),
+					lifetime: match c.channel_type {
+						tsclientlib::ChannelType::Permanent => ChannelLifetime::Permanent,
+						tsclientlib::ChannelType::SemiPermanent => ChannelLifetime::SemiPermanent,
+						tsclientlib::ChannelType::Temporary => ChannelLifetime::Temporary,
+					},
 				}
 			})
 			.map(|c| (c.id, c))
@@ -213,17 +282,60 @@ impl ServerState {
 				country_code: c.country_code.clone(),
 				server_groups: c.server_groups.iter().map(|g| g.0).collect(),
 				avatar_hash: c.avatar_hash.clone(),
+				database_id: c.database_id.0,
+				channel_group: c.channel_group.0,
+				description: c.description.clone(),
+				is_recording: c.is_recording,
+				details: c.optional_data.as_ref().map(|d| ClientDetails {
+					version: d.version.clone(),
+					platform: d.platform.clone(),
+					created: d.created.unix_timestamp(),
+					last_connected: d.last_connected.unix_timestamp(),
+					connections: d.connections_total,
+				}),
 			})
 			.map(|c| (c.id, c))
 			.collect();
+		let server = &book.server;
 		ServerState {
-			name: book.server.name.clone(),
-			uid: book.server.public_key.get_uid(),
-			welcome_message: book.server.welcome_message.clone(),
+			name: server.name.clone(),
+			uid: server.public_key.get_uid(),
+			welcome_message: server.welcome_message.clone(),
+			info: ServerInfo {
+				version: server.version.clone(),
+				platform: server.platform.clone(),
+				max_clients: server.max_clients,
+				created: server.created.unix_timestamp(),
+				banner_gfx_url: server.hostbanner_gfx_url.clone(),
+				banner_url: server.hostbanner_url.clone(),
+				host_message: server.hostmessage.clone(),
+			},
 			own_client: book.own_client.0,
 			channels,
 			clients,
+			server_groups: book
+				.server_groups
+				.values()
+				.map(|g| (g.id.0, GroupInfo { name: g.name.clone(), sort_id: g.sort_id }))
+				.collect(),
+			channel_groups: book
+				.channel_groups
+				.values()
+				.map(|g| (g.id.0, GroupInfo { name: g.name.clone(), sort_id: g.sort_id }))
+				.collect(),
 		}
+	}
+}
+
+fn codec_name(codec: tsclientlib::Codec) -> &'static str {
+	use tsclientlib::Codec::*;
+	match codec {
+		SpeexNarrowband => "Speex Narrowband",
+		SpeexWideband => "Speex Wideband",
+		SpeexUltrawideband => "Speex Ultra-Wideband",
+		CeltMono => "CELT Mono",
+		OpusVoice => "Opus Voice",
+		OpusMusic => "Opus Music",
 	}
 }
 
@@ -262,6 +374,7 @@ pub(crate) mod tests {
 			is_default: false,
 			max_clients: None,
 			kind: if parent == 0 { parse_spacer(name) } else { ChannelKind::Normal },
+			..Default::default()
 		}
 	}
 
@@ -282,6 +395,7 @@ pub(crate) mod tests {
 			country_code: String::new(),
 			server_groups: vec![],
 			avatar_hash: String::new(),
+			..Default::default()
 		}
 	}
 

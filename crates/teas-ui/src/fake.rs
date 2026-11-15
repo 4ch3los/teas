@@ -1,7 +1,10 @@
 //! Deterministic fake data for the phase 0 UI prototype and for UI tests.
 
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
-use teas_client::{ChannelInfo, ClientInfo, ServerState, parse_spacer};
+use teas_client::{
+	ChannelInfo, ChannelLifetime, ClientDetails, ClientInfo, GroupInfo, ServerInfo, ServerState,
+	parse_spacer,
+};
 
 use crate::chat_model::RawMessage;
 
@@ -82,8 +85,33 @@ pub fn server(rows: usize, rng: &mut Rng) -> ServerState {
 	let mut s = ServerState {
 		name: "Prototype Server".into(),
 		uid: "prototype".into(),
-		welcome_message: "Welcome to the [b]Teas[/b] prototype".into(),
+		welcome_message: "Welcome to the [b]Teas[/b] prototype. Be nice, keep the [i]Lobby[/i] \
+			quiet and read the [url=https://example.com/rules]rules[/url]."
+			.into(),
+		info: ServerInfo {
+			version: "3.13.7 [Build: 1655727713]".into(),
+			platform: "Linux".into(),
+			max_clients: 512,
+			created: 1_577_836_800,
+			banner_gfx_url: DEMO_BANNER.into(),
+			banner_url: "https://example.com".into(),
+			host_message: String::new(),
+		},
 		own_client: 1,
+		server_groups: [
+			(6, "Server Admin", 10),
+			(7, "Normal", 20),
+			(8, "Guest", 30),
+			(9, "Moderator", 15),
+			(10, "Streamer", 25),
+		]
+		.into_iter()
+		.map(|(id, name, sort_id)| (id, GroupInfo { name: name.into(), sort_id }))
+		.collect(),
+		channel_groups: [(5, "Channel Admin", 10), (6, "Operator", 20), (8, "Guest", 30)]
+			.into_iter()
+			.map(|(id, name, sort_id)| (id, GroupInfo { name: name.into(), sort_id }))
+			.collect(),
 		..Default::default()
 	};
 	let channel_target = rows * 3 / 10;
@@ -104,11 +132,24 @@ pub fn server(rows: usize, rng: &mut Rng) -> ServerState {
 				} else {
 					teas_client::ChannelKind::Normal
 				},
+				topic: if id == 1 { "Say hi, then find a room".into() } else { String::new() },
+				description: Some(if id == 1 {
+					"Everyone lands here first.\n\n[b]Rules[/b]\n[list][*]No music bots\n[*]Push-to-talk after 22:00[/list]\nQuestions? Ask a [color=#2f5fe0]Moderator[/color].".into()
+				} else {
+					format!("The [b]{name}[/b] room.")
+				}),
 				name,
-				topic: String::new(),
 				has_password: false,
 				is_default: id == 1,
-				max_clients: None,
+				max_clients: (id.is_multiple_of(3)).then_some(8),
+				codec: if id.is_multiple_of(4) { "Opus Music" } else { "Opus Voice" }.into(),
+				codec_quality: Some(if id.is_multiple_of(4) { 10 } else { 6 }),
+				needed_talk_power: if id.is_multiple_of(7) { 25 } else { 0 },
+				lifetime: if id.is_multiple_of(11) {
+					ChannelLifetime::SemiPermanent
+				} else {
+					ChannelLifetime::Permanent
+				},
 			},
 		);
 		id
@@ -172,9 +213,29 @@ pub fn server(rows: usize, rng: &mut Rng) -> ServerState {
 				is_channel_commander: false,
 				is_priority_speaker: false,
 				is_query: false,
-				country_code: "DE".into(),
-				server_groups: vec![],
-				avatar_hash: String::new(),
+				country_code: ["DE", "AT", "NL", "SE", "US"][usize::from(id) % 5].into(),
+				server_groups: match id % 9 {
+					0 => vec![6, 7],
+					3 => vec![9, 7, 10],
+					_ => vec![7],
+				},
+				// Every other client has a picture (drawn by `demo_avatar`).
+				avatar_hash: if id.is_multiple_of(2) { format!("demo-{id}") } else { String::new() },
+				database_id: u64::from(id) + 40,
+				channel_group: if id.is_multiple_of(6) { 5 } else { 8 },
+				description: match id % 5 {
+					0 => "Usually around in the evenings. Ask me about the raid schedule.".into(),
+					2 => "Streaming on Fridays".into(),
+					_ => String::new(),
+				},
+				is_recording: id.is_multiple_of(23),
+				details: Some(ClientDetails {
+					version: "3.6.2 [Build: 1695203293]".into(),
+					platform: ["Windows", "macOS", "Linux"][usize::from(id) % 3].into(),
+					created: 1_600_000_000 + i64::from(id) * 86_400 * 9,
+					last_connected: 1_763_000_000 - i64::from(id) * 3_600,
+					connections: 12 + u32::from(id) * 7,
+				}),
 			},
 		);
 	}
@@ -250,6 +311,7 @@ pub fn messages(count: usize, before_id: i64, rng: &mut Rng) -> Vec<RawMessage> 
 				// About one message every 40 s back from now.
 				sent_at: now - (before_id - id) * 40_000,
 				own: sender == "Kai",
+				event: false,
 			}
 		})
 		.collect()
@@ -266,10 +328,74 @@ pub fn next_message(id: i64, rng: &mut Rng) -> RawMessage {
 		body: body(rng, id),
 		sent_at: now,
 		own: false,
+		event: false,
 	}
 }
 
 /// Generated pictures for `teas-demo://image/N`, standing in for inline images.
+/// The demo server's host banner, drawn by [`demo_banner`].
+pub const DEMO_BANNER: &str = "teas-demo://banner";
+
+/// A wide banner for the demo server.
+pub fn demo_banner() -> Image {
+	let (w, h) = (468u32, 120u32);
+	let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(w, h);
+	for (i, px) in buf.make_mut_slice().iter_mut().enumerate() {
+		let x = (i as u32 % w) as f32 / w as f32;
+		let y = (i as u32 / w) as f32 / h as f32;
+		let wave = ((x * 9.0 + y * 2.0).sin() * 0.5 + 0.5) * (1.0 - y) * 0.35;
+		*px = Rgba8Pixel {
+			r: (30.0 + 40.0 * x + 90.0 * wave) as u8,
+			g: (52.0 + 30.0 * (1.0 - x) + 110.0 * wave) as u8,
+			b: (140.0 + 80.0 * x + 30.0 * wave) as u8,
+			a: 255,
+		};
+	}
+	Image::from_rgba8(buf)
+}
+
+/// A picture for a demo client's `avatar_hash` (`demo-<id>`).
+pub fn demo_avatar(hash: &str) -> Option<Image> {
+	let n: u32 = hash.strip_prefix("demo-")?.parse().ok()?;
+	let size = 96u32;
+	let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(size, size);
+	let hue = (n * 47 % 360) as f32;
+	let (a, b) = (hsl(hue, 0.55, 0.55), hsl((hue + 40.0) % 360.0, 0.6, 0.35));
+	for (i, px) in buf.make_mut_slice().iter_mut().enumerate() {
+		let x = (i as u32 % size) as f32 / size as f32 - 0.5;
+		let y = (i as u32 / size) as f32 / size as f32 - 0.5;
+		// A head and shoulders on a gradient.
+		let head = (x * x + (y + 0.1) * (y + 0.1)).sqrt() < 0.18;
+		let body = (x * x + (y - 0.55) * (y - 0.55)).sqrt() < 0.36;
+		let t = y + 0.5;
+		let bg =
+			[a[0] * (1.0 - t) + b[0] * t, a[1] * (1.0 - t) + b[1] * t, a[2] * (1.0 - t) + b[2] * t];
+		let c = if head || body { [0.96, 0.94, 0.92] } else { bg };
+		*px = Rgba8Pixel {
+			r: (c[0] * 255.0) as u8,
+			g: (c[1] * 255.0) as u8,
+			b: (c[2] * 255.0) as u8,
+			a: 255,
+		};
+	}
+	Some(Image::from_rgba8(buf))
+}
+
+fn hsl(h: f32, s: f32, l: f32) -> [f32; 3] {
+	let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+	let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+	let m = l - c / 2.0;
+	let (r, g, b) = match h as u32 / 60 {
+		0 => (c, x, 0.0),
+		1 => (x, c, 0.0),
+		2 => (0.0, c, x),
+		3 => (0.0, x, c),
+		4 => (x, 0.0, c),
+		_ => (c, 0.0, x),
+	};
+	[r + m, g + m, b + m]
+}
+
 pub fn demo_image(url: &str) -> Option<Image> {
 	let n: u32 = url.strip_prefix("teas-demo://image/")?.parse().ok()?;
 	let (w, h) = (240u32, 140u32);

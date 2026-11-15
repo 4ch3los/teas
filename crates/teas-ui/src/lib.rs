@@ -17,6 +17,7 @@ pub mod chat_model;
 	any(target_os = "macos", target_os = "windows", target_os = "linux")
 ))]
 mod desktop;
+mod details;
 pub mod fake;
 pub mod highlight;
 mod identities_ui;
@@ -38,8 +39,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use slint::{
-	ComponentHandle, DataTransfer, Model, ModelRc, SharedString, StyledText, Timer, TimerMode,
-	VecModel,
+	ComponentHandle, DataTransfer, Model, ModelRc, SharedString, Timer, TimerMode, VecModel,
 };
 use teas_client::{
 	Action, ChannelKind, ChatKey, Client, ClientConfig, ConnectParams, ConnectionId,
@@ -140,6 +140,11 @@ struct Ui {
 	account_view: RefCell<account_ui::AccountView>,
 	/// What the import sheet offers, and its rows (with the selection).
 	import: RefCell<(Vec<teas_client::ImportCandidate>, Rc<VecModel<ImportItem>>)>,
+	/// The channel or user in the details panel; `none` for the server overview.
+	details_selection: std::cell::Cell<(DetailsKind, i32)>,
+	details_shown: RefCell<Option<details::Shown>>,
+	/// Avatars and banners, for all tabs.
+	media: RefCell<details::Media>,
 	#[cfg(all(
 		feature = "desktop",
 		any(target_os = "macos", target_os = "windows", target_os = "linux")
@@ -245,6 +250,9 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 		preparing: std::cell::Cell::new(false),
 		account_view: RefCell::default(),
 		import: RefCell::new((Vec::new(), Rc::new(VecModel::default()))),
+		details_selection: std::cell::Cell::new((DetailsKind::None, 0)),
+		details_shown: RefCell::default(),
+		media: RefCell::default(),
 		#[cfg(all(
 			feature = "desktop",
 			any(target_os = "macos", target_os = "windows", target_os = "linux")
@@ -301,7 +309,7 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 		ui.load_password_flags();
 	}
 	ui.start_timers();
-	window.set_details(empty_details());
+	ui.clear_details();
 
 	// Start at the newest message once the first layout pass has happened.
 	let weak = window.as_weak();
@@ -490,6 +498,7 @@ impl Ui {
 			ui.refresh_tree();
 		}));
 		w.on_tree_select(cb!(|ui, index| ui.show_details(index)));
+		w.on_details_select_client(cb!(|ui, id| ui.select_member(id)));
 		w.on_join_channel(cb!(|ui, id| ui.join(id as u64)));
 		w.on_client_drag_data(|id| {
 			DataTransfer::from(SharedString::from(format!("teas-client:{id}")))
@@ -650,34 +659,6 @@ impl Ui {
 			ui.prompt_confirmed(action, id, &text, choice)
 		}));
 		w.on_panes_resized(|_, _| {});
-	}
-
-	fn show_details(&self, index: i32) {
-		let Some(w) = self.window() else { return };
-		let Some(row) = self.rows.borrow().get(index as usize).cloned() else { return };
-		let state = self.state.borrow();
-		let view = self.view.borrow();
-		let details = match row {
-			TreeRow::Channel { id, .. } => channel_details(&state, &view, id),
-			TreeRow::Client { id, .. } => client_details(&state, &view, id),
-		};
-		w.set_details(details.unwrap_or_else(empty_details));
-	}
-
-	/// Keep the details panel in step with the tree (talking, away, gone).
-	fn refresh_details(&self) {
-		let Some(w) = self.window() else { return };
-		let current = w.get_details();
-		let state = self.state.borrow();
-		let fresh = match current.kind {
-			DetailsKind::None => return,
-			DetailsKind::Channel => channel_details(&state, &self.view.borrow(), current.id as u64),
-			DetailsKind::Client => client_details(&state, &self.view.borrow(), current.id as u16),
-		};
-		let fresh = fresh.unwrap_or_else(empty_details);
-		if fresh != current {
-			w.set_details(fresh);
-		}
 	}
 
 	fn set_away(&self, away: bool) {
@@ -866,6 +847,7 @@ impl Ui {
 				body: text,
 				sent_at: now_ms(),
 				own: true,
+				event: false,
 			});
 			self.bump_chat();
 		}
@@ -888,6 +870,7 @@ impl Ui {
 			body,
 			sent_at: now_ms(),
 			own: false,
+			event: false,
 		});
 		self.bump_chat();
 	}
@@ -1158,6 +1141,11 @@ impl Ui {
 			}
 			_ => {}
 		}
+		// Pictures are cached for all tabs.
+		if let Notification::Avatar { hash, data, .. } = &n {
+			self.on_avatar(hash.clone(), data.clone());
+			return;
+		}
 		// Notifications for other tabs update their parked state; closed tabs are ignored.
 		if let Some(c) = n.connection()
 			&& let Backend::Live { connection, .. } = &*self.backend.borrow()
@@ -1254,7 +1242,10 @@ impl Ui {
 					s.output_muted = v.output_muted;
 				});
 			}
-			Notification::IdentityCreated { .. } | Notification::IdentityUpgraded { .. } => {}
+			Notification::Image { url, data } => self.on_image(url, data),
+			Notification::IdentityCreated { .. }
+			| Notification::IdentityUpgraded { .. }
+			| Notification::Avatar { .. } => {}
 		}
 	}
 }
@@ -1272,86 +1263,6 @@ fn link_text(status: &ConnectionStatus) -> (LinkState, String) {
 		}
 		ConnectionStatus::Disconnected => (LinkState::Offline, "Disconnected".into()),
 	}
-}
-
-/// The details panel with nothing selected.
-fn empty_details() -> DetailsInfo {
-	DetailsInfo {
-		kind: DetailsKind::None,
-		heading: "Nothing selected".into(),
-		body: StyledText::from_markdown(
-			"Select a channel or user to see details\\.\n\nDouble\\-click a channel to join it, drag a user onto a channel to move them, drop files on the chat\\.",
-		)
-		.unwrap_or_default(),
-		..Default::default()
-	}
-}
-
-fn channel_details(state: &ServerState, view: &TreeViewState, id: u64) -> Option<DetailsInfo> {
-	let ch = state.channels.get(&id)?;
-	if matches!(ch.kind, ChannelKind::Spacer { .. }) {
-		return None;
-	}
-	let users = state.clients_in(id).len();
-	let mut subtitle = match users {
-		0 => "Empty".to_string(),
-		1 => "1 person inside".to_string(),
-		n => format!("{n} people inside"),
-	};
-	if ch.has_password {
-		subtitle.push_str(" · password");
-	}
-	if state.own_channel() == Some(id) {
-		subtitle.push_str(" · you are here");
-	}
-	Some(DetailsInfo {
-		kind: DetailsKind::Channel,
-		id: id as i32,
-		heading: ch.name.as_str().into(),
-		subtitle: subtitle.into(),
-		body: StyledText::from_markdown(&bbcode::escape(&ch.topic)).unwrap_or_default(),
-		whispered: view.whisper.channels.contains(&id),
-		is_current: state.own_channel() == Some(id),
-		..Default::default()
-	})
-}
-
-fn client_details(state: &ServerState, view: &TreeViewState, id: u16) -> Option<DetailsInfo> {
-	let c = state.clients.get(&id)?;
-	let channel = state.channels.get(&c.channel).map(|ch| ch.name.as_str()).unwrap_or_default();
-	let talking = view.talking.contains(&id);
-	let subtitle = match (&c.away_message, talking) {
-		(_, true) => format!("Talking in {channel}"),
-		(Some(m), _) if !m.is_empty() => format!("Away: {m}"),
-		(Some(_), _) => "Away".to_string(),
-		(None, false) => format!("In {channel}"),
-	};
-	let mut facts = vec![
-		format!(
-			"**Microphone:** {}",
-			if c.input_muted || !c.input_hardware { "muted" } else { "on" }
-		),
-		format!("**Speakers:** {}", if c.output_muted { "muted" } else { "on" }),
-	];
-	if !c.country_code.is_empty() {
-		facts.push(format!("**Country:** {}", bbcode::escape(&c.country_code)));
-	}
-	Some(DetailsInfo {
-		kind: DetailsKind::Client,
-		id: i32::from(id),
-		heading: c.name.as_str().into(),
-		subtitle: subtitle.into(),
-		initial: chat_model::initial(&c.name),
-		avatar_color: chat_model::avatar_color(&c.name),
-		talking,
-		away: c.away_message.is_some(),
-		is_self: id == state.own_client,
-		body: StyledText::from_markdown(&facts.join("\n\n")).unwrap_or_default(),
-		volume: view.volumes.get(&id).copied().unwrap_or(100.0),
-		local_muted: view.local_muted.contains(&id),
-		whispered: view.whisper.clients.contains(&id),
-		is_current: false,
-	})
 }
 
 fn write_bmp(path: &str, buf: &slint::SharedPixelBuffer<slint::Rgba8Pixel>) -> std::io::Result<()> {
@@ -1426,6 +1337,7 @@ fn history_page(
 			sender: m.sender_name,
 			body: m.body,
 			sent_at: m.sent_at,
+			event: m.event,
 		})
 		.collect();
 	(page, exhausted)
@@ -1449,6 +1361,7 @@ mod tests {
 			sender_name: sender_uid,
 			body,
 			sent_at: 0,
+			event: false,
 		})
 		.unwrap()
 	}

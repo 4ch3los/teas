@@ -27,6 +27,9 @@ pub struct ChatMessage {
 	/// Row id in the message history, if it was stored. Ids grow with time, so front ends
 	/// page older history with `Database::messages(.., before_id, ..)`.
 	pub history_id: Option<i64>,
+	/// A line about something that happened (a client connected, switched channels, ...)
+	/// rather than something someone wrote. It has no sender and does not count as unread.
+	pub event: bool,
 }
 
 #[derive(Debug, Default)]
@@ -61,10 +64,10 @@ impl ChatBuffers {
 	pub fn push(&mut self, key: ChatKey, msg: ChatMessage) {
 		let focused = self.focused.as_ref() == Some(&key);
 		let buf = self.buffers.entry(key).or_default();
-		if !msg.own && !focused {
+		if !msg.own && !msg.event && !focused {
 			buf.unread += 1;
 		}
-		if buf.title.is_empty() && !msg.own {
+		if buf.title.is_empty() && !msg.own && !msg.event {
 			buf.title = msg.sender_name.clone();
 		}
 		buf.messages.push_back(msg);
@@ -125,6 +128,7 @@ mod tests {
 			sent_at: 0,
 			own,
 			history_id: None,
+			event: false,
 		}
 	}
 
@@ -134,7 +138,8 @@ mod tests {
 		c.push(ChatKey::Server, m("a", false));
 		c.push(ChatKey::Server, m("b", false));
 		c.push(ChatKey::Server, m("me", true));
-		assert_eq!(c.unread(&ChatKey::Server), 2);
+		c.push(ChatKey::Server, ChatMessage { event: true, ..m("", false) });
+		assert_eq!(c.unread(&ChatKey::Server), 2, "own messages and events are read");
 		c.push(ChatKey::Channel(1), m("a", false));
 		assert_eq!(c.total_unread(), 3);
 

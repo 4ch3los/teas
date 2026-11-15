@@ -28,7 +28,9 @@ use tsclientlib::events::{Event, PropertyId, PropertyValue};
 use tsproto_packets::packets::{Direction, Flags, OutPacket, PacketType};
 
 use crate::client::Inner;
-use crate::connection::{Removal, Shared, apply_book_events, publish_state, set_status};
+use crate::connection::{
+	Removal, Shared, apply_book_events, publish_state, session_started, set_status,
+};
 use crate::notify::Notification;
 use crate::state::{ConnectionId, ConnectionStatus};
 
@@ -200,6 +202,7 @@ pub(crate) fn run(
 			}
 			let b = tsclientlib::data::Connection::new(server_key.clone(), init);
 			set_status(id, shared, ctx, ConnectionStatus::Connected);
+			session_started(id, &b, shared, ctx);
 			publish_state(id, &b, shared, ctx);
 			book = Some(b);
 			pending.clear();

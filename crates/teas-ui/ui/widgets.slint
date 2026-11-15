@@ -6,6 +6,9 @@ export component Avatar inherits Rectangle {
     in property <color> fill;
     in property <length> size: 20px;
     in property <bool> talking;
+    // A picture instead of the initial, when `has-image`.
+    in property <image> image;
+    in property <bool> has-image;
     width: size;
     height: size;
     accessible-role: none;
@@ -23,11 +26,25 @@ export component Avatar inherits Rectangle {
         border-radius: root.size / 2;
         background: root.fill;
         Text {
+            visible: !root.has-image;
             text: root.initial;
             color: white;
             font-size: root.size * 0.46;
             font-weight: 700;
             accessible-role: none;
+        }
+        if root.has-image: Rectangle {
+            width: root.size;
+            height: root.size;
+            border-radius: root.size / 2;
+            clip: true;
+            Image {
+                width: root.size;
+                height: root.size;
+                source: root.image;
+                image-fit: cover;
+                accessible-role: none;
+            }
         }
     }
 }

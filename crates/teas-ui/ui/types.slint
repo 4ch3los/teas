@@ -89,6 +89,9 @@ export struct MessageItem {
     language: string,
     image: image,
     own: bool,
+    // A line about something that happened (a client connected, switched channels, ...):
+    // drawn small and dim, with its time, and without a sender.
+    event: bool,
 }
 
 export enum LinkState { connecting, connected, reconnecting, failed, offline }
@@ -112,6 +115,37 @@ export struct StatusInfo {
 export enum DetailsKind { none, channel, client }
 
 // What the details panel shows for the selected tree row.
+// One label and value in the details panel, like "Client" and "3.6.2 on Windows".
+export struct DetailFact {
+    label: string,
+    value: string,
+}
+
+// A group badge. `kind`: 0 server group, 1 channel group.
+export struct DetailTag {
+    text: string,
+    kind: int,
+}
+
+// Badges laid out in rows by Rust (Slint has no wrapping layout).
+export struct DetailTagRow {
+    tags: [DetailTag],
+}
+
+// Someone in the selected channel.
+export struct DetailMember {
+    id: int,
+    name: string,
+    initial: string,
+    color: color,
+    avatar: image,
+    has-avatar: bool,
+    talking: bool,
+    away: bool,
+    muted: bool,
+    is-self: bool,
+}
+
 export struct DetailsInfo {
     kind: DetailsKind,
     id: int,
@@ -120,16 +154,44 @@ export struct DetailsInfo {
     subtitle: string,
     initial: string,
     avatar-color: color,
+    avatar: image,
+    has-avatar: bool,
     talking: bool,
     away: bool,
     is-self: bool,
-    body: styled-text,
+    // Clients: mic or speakers off, recording.
+    input-muted: bool,
+    output-muted: bool,
+    recording: bool,
+    // Channels: the topic, one line.
+    topic: string,
+    // Client or channel description; the welcome message with nothing selected.
+    description: styled-text,
+    has-description: bool,
+    description-title: string,
+    tag-rows: [DetailTagRow],
+    facts: [DetailFact],
+    members: [DetailMember],
     // Local playback volume in percent (clients only).
     volume: float,
     local-muted: bool,
     whispered: bool,
-    // Channels: we are in it.
+    // Channels: we are in it; it needs a password.
     is-current: bool,
+    has-password: bool,
+}
+
+// The server card at the top of the details panel.
+export struct ServerHeader {
+    name: string,
+    // "12 of 512 online".
+    online: string,
+    address: string,
+    // Host banner, if the server has one; `banner-ratio` is its height over its width.
+    banner: image,
+    has-banner: bool,
+    banner-ratio: float,
+    banner-url: string,
 }
 
 // Which top-level screen the window shows.

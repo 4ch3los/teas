@@ -887,7 +887,11 @@ async fn connect(paths: Paths, resolver: Resolver, opts: ConnectOpts) -> Result<
 							ChatKey::Channel(c) => format!("channel {c}"),
 							ChatKey::Private { .. } => "private".to_string(),
 						};
-						println!("{tag}[{place}] {}: {}", message.sender_name, message.body);
+						if message.event {
+							println!("{tag}[{place}] * {}", message.body);
+						} else {
+							println!("{tag}[{place}] {}: {}", message.sender_name, message.body);
+						}
 					}
 					Notification::Poke { from_name, text, .. } => {
 						println!("{tag}[poke] {from_name}: {text}");
@@ -935,7 +939,10 @@ async fn connect(paths: Paths, resolver: Resolver, opts: ConnectOpts) -> Result<
 							});
 						}
 					}
-					Notification::State { .. } | Notification::Voice(_) => {}
+					Notification::State { .. }
+					| Notification::Voice(_)
+					| Notification::Avatar { .. }
+					| Notification::Image { .. } => {}
 				}
 			}
 			line = stdin.next_line(), if stdin_open => {

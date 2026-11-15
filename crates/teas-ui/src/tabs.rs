@@ -18,7 +18,6 @@ use crate::settings_ui::Notify;
 use crate::tree::TreeViewState;
 use crate::{
 	Backend, ChatTab, ChatTabKind, HistoryView, LinkState, Screen, ServerTab, StatusInfo, Ui,
-	empty_details,
 };
 
 /// Stands for "the channel we are in" before the server has told us which one that is.
@@ -123,7 +122,7 @@ impl Ui {
 		let Some(w) = self.window() else { return };
 		self.refresh_tree();
 		self.chat.replace(Vec::new());
-		w.set_details(empty_details());
+		self.clear_details();
 		w.set_selected_tree_index(-1);
 		w.set_asking_password(false);
 		w.set_chat_tabs(ModelRc::default());
@@ -224,7 +223,7 @@ impl Ui {
 		self.show_whisper_label();
 		w.set_self_initial(chat_model::initial(&nickname));
 		w.set_self_color(chat_model::avatar_color(&nickname));
-		w.set_details(empty_details());
+		self.clear_details();
 		w.set_selected_tree_index(-1);
 		w.set_asking_password(false);
 		w.set_page(0);
@@ -488,7 +487,7 @@ impl Ui {
 			self.chats.borrow_mut().closed.remove(uid);
 		}
 		let shown = chat == self.chats.borrow().active;
-		if !message.own && !shown {
+		if !message.own && !message.event && !shown {
 			let nickname = self.window().map(|w| w.get_status().nickname).unwrap_or_default();
 			match &chat {
 				ChatKey::Private { .. } => self.notify(
@@ -520,6 +519,7 @@ impl Ui {
 				body: message.body,
 				sent_at: message.sent_at,
 				own: message.own,
+				event: message.event,
 			});
 			self.bump_chat();
 		}
@@ -575,7 +575,7 @@ impl Ui {
 					if let ChatKey::Private { uid } = &chat {
 						p.chats.closed.remove(uid);
 					}
-					if !message.own {
+					if !message.own && !message.event {
 						notify = match &chat {
 							ChatKey::Private { .. } => Some((
 								Notify::Private,

@@ -94,6 +94,29 @@ pub enum Action {
 		message: Option<String>,
 	},
 	SetPushToTalk(bool),
+	/// Ask the server for a client's version, platform and connection history; they arrive
+	/// in [`crate::ClientInfo::details`] with the next state.
+	RequestClientDetails {
+		connection: ConnectionId,
+		client: u16,
+	},
+	/// Ask the server for a channel's description; it arrives in
+	/// [`crate::ChannelInfo::description`] with the next state.
+	RequestChannelDescription {
+		connection: ConnectionId,
+		channel: u64,
+	},
+	/// Download a client's avatar. Arrives as [`crate::Notification::Avatar`]; nothing
+	/// arrives when the client has none or the server refuses.
+	FetchAvatar {
+		connection: ConnectionId,
+		client: u16,
+	},
+	/// Download an image from the web, such as a server's host banner. Arrives as
+	/// [`crate::Notification::Image`]. Only http(s), at most a few megabytes.
+	FetchImage {
+		url: String,
+	},
 	/// Local per-user volume, 0.0..=4.0.
 	SetUserVolume {
 		connection: ConnectionId,

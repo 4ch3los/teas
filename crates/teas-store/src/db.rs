@@ -82,6 +82,11 @@ const MIGRATIONS: &[&str] = &[
 	ALTER TABLE bookmarks ADD COLUMN sync_uuid TEXT;
 	ALTER TABLE bookmarks ADD COLUMN folder TEXT NOT NULL DEFAULT '';
 	"#,
+	// 4 -> 5: server chat events (joins, leaves, channel switches). They are listed with the
+	// messages of their chat but left out of search.
+	r#"
+	ALTER TABLE messages ADD COLUMN event INTEGER NOT NULL DEFAULT 0;
+	"#,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -145,6 +150,8 @@ pub struct NewMessage<'a> {
 	pub body: &'a str,
 	/// Unix time in milliseconds.
 	pub sent_at: i64,
+	/// Something that happened rather than something someone wrote; `body` describes it.
+	pub event: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -157,6 +164,7 @@ pub struct MessageRecord {
 	pub sender_name: String,
 	pub body: String,
 	pub sent_at: i64,
+	pub event: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -377,8 +385,9 @@ impl Database {
 
 	pub fn insert_message(&self, m: &NewMessage<'_>) -> Result<i64> {
 		self.conn.execute(
-			"INSERT INTO messages (server_uid, kind, target, sender_uid, sender_name, body, sent_at)
-			 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+			"INSERT INTO messages
+			   (server_uid, kind, target, sender_uid, sender_name, body, sent_at, event)
+			 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
 			params![
 				m.server_uid,
 				m.kind as i64,
@@ -386,7 +395,8 @@ impl Database {
 				m.sender_uid,
 				m.sender_name,
 				m.body,
-				m.sent_at
+				m.sent_at,
+				m.event
 			],
 		)?;
 		Ok(self.conn.last_insert_rowid())
@@ -403,7 +413,7 @@ impl Database {
 		limit: usize,
 	) -> Result<Vec<MessageRecord>> {
 		let mut stmt = self.conn.prepare(
-			"SELECT id, server_uid, kind, target, sender_uid, sender_name, body, sent_at
+			"SELECT id, server_uid, kind, target, sender_uid, sender_name, body, sent_at, event
 			 FROM messages
 			 WHERE server_uid=?1 AND kind=?2 AND target=?3 AND id < ?4
 			 ORDER BY id DESC LIMIT ?5",
@@ -431,13 +441,13 @@ impl Database {
 		}
 		let mut stmt = self.conn.prepare(
 			"SELECT m.id, m.server_uid, m.kind, m.target, m.sender_uid, m.sender_name, m.body,
-			        m.sent_at, snippet(messages_fts, 0, '[', ']', '…', 12)
+			        m.sent_at, m.event, snippet(messages_fts, 0, '[', ']', '…', 12)
 			 FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid
-			 WHERE messages_fts MATCH ?1
+			 WHERE messages_fts MATCH ?1 AND m.event = 0
 			 ORDER BY rank LIMIT ?2",
 		)?;
 		let rows = stmt.query_map(params![fts_query, limit as i64], |r| {
-			Ok(SearchHit { message: message_from_row(r)?, snippet: r.get(8)? })
+			Ok(SearchHit { message: message_from_row(r)?, snippet: r.get(9)? })
 		})?;
 		Ok(rows.collect::<Result<_, _>>()?)
 	}
@@ -475,6 +485,7 @@ fn message_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MessageRecord> {
 		sender_name: r.get(5)?,
 		body: r.get(6)?,
 		sent_at: r.get(7)?,
+		event: r.get(8)?,
 	})
 }
 
@@ -491,6 +502,7 @@ mod tests {
 			sender_name: "Alice",
 			body,
 			sent_at: t,
+			event: false,
 		}
 	}
 
@@ -638,9 +650,14 @@ mod tests {
 		db.insert_message(&msg("1", "lazy dog", 2)).unwrap();
 		db.insert_message(&msg("1", "quickly now", 3)).unwrap();
 
+		db.insert_message(&NewMessage { event: true, ..msg("1", "Quick Bob connected", 4) })
+			.unwrap();
+
 		let hits = db.search_messages("quick", 10).unwrap();
-		assert_eq!(hits.len(), 2);
+		assert_eq!(hits.len(), 2, "events are not searched");
 		assert!(hits.iter().any(|h| h.snippet.contains("[quick]")));
+		let listed = db.messages("srv", ChatKind::Channel, "1", None, 10).unwrap();
+		assert!(listed.last().unwrap().event, "but they are listed with their chat");
 
 		// FTS operators in user input must not break the query.
 		assert!(db.search_messages("\"AND OR (", 10).is_ok());

@@ -61,6 +61,19 @@ pub enum Notification {
 		level: u8,
 	},
 	Voice(VoiceState),
+	/// A client's avatar was downloaded ([`crate::Action::FetchAvatar`]). `hash` is the
+	/// client's `avatar_hash` at the time, so front ends can cache by it.
+	Avatar {
+		connection: ConnectionId,
+		uid: String,
+		hash: String,
+		data: Arc<[u8]>,
+	},
+	/// An image from the web was downloaded ([`crate::Action::FetchImage`]).
+	Image {
+		url: String,
+		data: Arc<[u8]>,
+	},
 }
 
 impl Notification {
@@ -73,8 +86,11 @@ impl Notification {
 			| Notification::Talking { connection, .. }
 			| Notification::CommandFailed { connection, .. }
 			| Notification::IdentityCreated { connection, .. }
-			| Notification::IdentityUpgraded { connection, .. } => Some(*connection),
-			Notification::OwnTalking { .. } | Notification::Voice(_) => None,
+			| Notification::IdentityUpgraded { connection, .. }
+			| Notification::Avatar { connection, .. } => Some(*connection),
+			Notification::OwnTalking { .. }
+			| Notification::Voice(_)
+			| Notification::Image { .. } => None,
 		}
 	}
 }

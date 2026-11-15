@@ -13,6 +13,7 @@ mod identity;
 pub mod myteamspeak;
 mod notify;
 mod replay;
+mod server_log;
 mod state;
 pub mod teamspeak;
 mod voice;
@@ -26,8 +27,8 @@ pub use identity::{DEFAULT_LEVEL, Identities, IdentityError, IdentityInfo, Impor
 pub use notify::Notification;
 pub use replay::{RecordedLine, Recording, ReplayError, redact_command};
 pub use state::{
-	ChannelInfo, ChannelKind, ClientInfo, ConnectionId, ConnectionStatus, ServerState, SpacerAlign,
-	TreeRow, parse_spacer,
+	ChannelInfo, ChannelKind, ChannelLifetime, ClientDetails, ClientInfo, ConnectionId,
+	ConnectionStatus, GroupInfo, ServerInfo, ServerState, SpacerAlign, TreeRow, parse_spacer,
 };
 pub use voice::{VoiceIo, VoicePhase, VoiceState};
 

@@ -16,8 +16,8 @@ use tsclientlib::events::Event;
 use tsclientlib::messages::c2s;
 use tsclientlib::prelude::*;
 use tsclientlib::{
-	ChannelId, ClientId, DisconnectOptions, Identity, MessageHandle, MessageTarget as TsTarget,
-	StreamItem,
+	ChannelId, ClientId, DisconnectOptions, FiletransferHandle, Identity, MessageHandle,
+	MessageTarget as TsTarget, StreamItem,
 };
 use tsproto_packets::packets::AudioData;
 
@@ -25,6 +25,7 @@ use crate::action::{ConnectParams, MessageTarget};
 use crate::chat::{ChatBuffers, ChatKey, ChatMessage};
 use crate::client::Inner;
 use crate::notify::Notification;
+use crate::server_log;
 use crate::state::{ConnectionId, ConnectionStatus, ServerState};
 
 /// Give up after this many reconnect attempts in a row.
@@ -69,6 +70,9 @@ pub(crate) enum Command {
 		input: bool,
 		output: bool,
 	},
+	ClientDetails(u16),
+	ChannelDescription(u64),
+	FetchAvatar(u16),
 	Audio(OutPacket),
 }
 
@@ -79,6 +83,7 @@ pub(crate) struct Shared {
 	pub state: Arc<ServerState>,
 	pub chats: ChatBuffers,
 	pub params: ConnectParams,
+	pub out_of_view: server_log::OutOfView,
 }
 
 /// How a session with the server ended.
@@ -214,6 +219,9 @@ fn command_name(c: &Command) -> &'static str {
 		Command::Ban { .. } => "ban",
 		Command::SetAway(_) => "set away",
 		Command::SetMuted { .. } => "set mute",
+		Command::ClientDetails(_) => "get user details",
+		Command::ChannelDescription(_) => "get channel description",
+		Command::FetchAvatar(_) => "download avatar",
 		Command::Audio(_) => "audio",
 	}
 }
@@ -314,7 +322,9 @@ async fn session(
 	}
 
 	set_status(id, shared, ctx, ConnectionStatus::Connected);
+	subscribe_all(id, &mut con, ctx);
 	if let Ok(book) = con.get_state() {
+		session_started(id, book, shared, ctx);
 		publish_state(id, book, shared, ctx);
 		if let Some(store) = &ctx.store {
 			let _ = store.lock().unwrap().touch_recent_server(&params.address, now_ms());
@@ -326,6 +336,8 @@ async fn session(
 	let mut own_talking = false;
 	let mut talk_tick = tokio::time::interval(Duration::from_millis(100));
 	let mut pending: HashMap<MessageHandle, &'static str> = HashMap::new();
+	// Avatar downloads in flight: the client's uid and avatar hash.
+	let mut avatars: HashMap<FiletransferHandle, (String, String)> = HashMap::new();
 	let mut removed_by_server: Option<Removal> = None;
 
 	loop {
@@ -362,6 +374,21 @@ async fn session(
 			Step::Cmd(Some(Command::Audio(packet))) => {
 				if let Err(e) = con.send_audio(packet) {
 					debug!(%e, "failed to send audio");
+				}
+			}
+			Step::Cmd(Some(Command::FetchAvatar(client))) => {
+				let Some((uid, hash)) = con.get_state().ok().and_then(|book| {
+					let c = book.clients.get(&ClientId(client))?;
+					Some((c.uid.as_ref()?.as_ref().to_string(), c.avatar_hash.clone()))
+				}) else {
+					continue;
+				};
+				let Some(path) = avatar_path(&uid).filter(|_| !hash.is_empty()) else { continue };
+				match con.download_file(ChannelId(0), &path, None, None) {
+					Ok(handle) => {
+						avatars.insert(handle, (uid, hash));
+					}
+					Err(e) => debug!(%e, "cannot request avatar"),
 				}
 			}
 			Step::Cmd(Some(cmd)) => {
@@ -449,6 +476,29 @@ async fn session(
 						},
 					);
 				}
+				StreamItem::FileDownload(handle, download) => {
+					if let Some((uid, hash)) = avatars.remove(&handle) {
+						let notify = ctx.notifier();
+						tokio::spawn(async move {
+							match read_download(download).await {
+								Ok(data) => {
+									let _ = notify.send(Notification::Avatar {
+										connection: id,
+										uid,
+										hash,
+										data: data.into(),
+									});
+								}
+								Err(e) => debug!(%e, "avatar download failed"),
+							}
+						});
+					}
+				}
+				StreamItem::FiletransferFailed(handle, e) => {
+					if avatars.remove(&handle).is_some() {
+						debug!(%e, "server refused the avatar download");
+					}
+				}
 				StreamItem::MessageResult(handle, result) => {
 					if let Some(what) = pending.remove(&handle)
 						&& let Err(e) = result
@@ -470,8 +520,56 @@ async fn session(
 			&& con.can_send_audio() | con.can_receive_audio()
 		{
 			set_status(id, shared, ctx, ConnectionStatus::Connected);
+			// The server forgot our subscriptions along with the old session.
+			subscribe_all(id, &mut con, ctx);
 		}
 	}
+}
+
+/// Ask the server for the clients of every channel, as the official client does.
+///
+/// Servers only tell a client about the clients in channels it is subscribed to, which is
+/// just its own channel until it asks. Channels whose subscribe power we lack stay hidden.
+fn subscribe_all(id: ConnectionId, con: &mut tsclientlib::Connection, ctx: &Inner) {
+	if let Err(e) = c2s::OutChannelSubscribeAllMessage::new().send(con) {
+		ctx.publish(Notification::CommandFailed {
+			connection: id,
+			what: "subscribe to channels".into(),
+			error: e.to_string(),
+		});
+	}
+}
+
+/// Avatars bigger than this are not read.
+const MAX_AVATAR_BYTES: u64 = 4 << 20;
+
+/// Where the server keeps a client's avatar: `/avatar_` and the bytes of the uid as hex
+/// digits shifted from `0`..`f` to `a`..`p`, as the official client names it.
+pub(crate) fn avatar_path(uid: &str) -> Option<String> {
+	use base64::Engine;
+	let bytes = base64::engine::general_purpose::STANDARD.decode(uid).ok()?;
+	let mut path = String::from("/avatar_");
+	for b in bytes {
+		path.push(char::from(b'a' + (b >> 4)));
+		path.push(char::from(b'a' + (b & 0xf)));
+	}
+	Some(path)
+}
+
+async fn read_download(download: tsclientlib::FileDownloadResult) -> std::io::Result<Vec<u8>> {
+	use tokio::io::AsyncReadExt;
+	if download.size > MAX_AVATAR_BYTES {
+		return Err(std::io::Error::other("file too large"));
+	}
+	let mut data = Vec::with_capacity(download.size as usize);
+	let read = tokio::time::timeout(
+		Duration::from_secs(20),
+		download.stream.take(download.size).read_to_end(&mut data),
+	)
+	.await
+	.map_err(|_| std::io::Error::other("timed out"))?;
+	read?;
+	Ok(data)
 }
 
 async fn drain(con: &mut tsclientlib::Connection) {
@@ -565,9 +663,22 @@ fn apply_command(
 			msg.send(con)?;
 			Ok(None)
 		}
+		// Sent without waiting for the result: a refusal only means less to show, not
+		// something to tell the user about.
+		Command::ClientDetails(client) => {
+			let part = c2s::OutClientVariablesRequestPart { client_id: ClientId(client) };
+			c2s::OutClientVariablesRequestMessage::new(&mut iter::once(part)).send(con)?;
+			Ok(None)
+		}
+		Command::ChannelDescription(channel) => {
+			let part = c2s::OutChannelDescriptionRequestPart { channel_id: ChannelId(channel) };
+			c2s::OutChannelDescriptionRequestMessage::new(&mut iter::once(part)).send(con)?;
+			Ok(None)
+		}
 		Command::Disconnect(_)
 		| Command::Reconnect
 		| Command::ForceReconnect
+		| Command::FetchAvatar(_)
 		| Command::Audio(_) => Ok(None),
 	}
 }
@@ -585,6 +696,10 @@ pub(crate) fn apply_book_events(
 ) -> Option<Removal> {
 	let mut removed = None;
 	for ev in events {
+		let line = server_log::describe(book, ev, &mut shared.write().unwrap().out_of_view);
+		if let Some(line) = line {
+			log_event(id, book, line, shared, ctx);
+		}
 		match ev {
 			Event::Message { target, invoker, message } => {
 				handle_message(id, book, target, invoker, message, shared, ctx);
@@ -702,7 +817,7 @@ fn handle_message(
 	}
 	let state = ServerState::from_book(book);
 	let Some((chat, _)) = chat_for(&state, target, invoker.id.0) else { return };
-	let mut message = ChatMessage {
+	let message = ChatMessage {
 		sender_id: invoker.id.0,
 		sender_uid: invoker.uid.as_ref().map(|u| u.as_ref().to_string()).unwrap_or_default(),
 		sender_name: invoker.name.clone(),
@@ -710,8 +825,53 @@ fn handle_message(
 		sent_at: now_ms(),
 		own: invoker.id.0 == state.own_client,
 		history_id: None,
+		event: false,
 	};
+	deliver(id, &state.uid, chat, message, shared, ctx);
+}
 
+/// A new session with the server began (also after a reconnect): client ids start over.
+pub(crate) fn session_started(
+	id: ConnectionId,
+	book: &tsclientlib::data::Connection,
+	shared: &RwLock<Shared>,
+	ctx: &Inner,
+) {
+	shared.write().unwrap().out_of_view.clear();
+	log_event(id, book, server_log::connected(book), shared, ctx);
+}
+
+/// Add a line about something that happened to the server chat.
+fn log_event(
+	id: ConnectionId,
+	book: &tsclientlib::data::Connection,
+	body: String,
+	shared: &RwLock<Shared>,
+	ctx: &Inner,
+) {
+	let message = ChatMessage {
+		sender_id: 0,
+		sender_uid: String::new(),
+		sender_name: String::new(),
+		body,
+		sent_at: now_ms(),
+		own: false,
+		history_id: None,
+		event: true,
+	};
+	let uid = book.server.public_key.get_uid();
+	deliver(id, &uid, ChatKey::Server, message, shared, ctx);
+}
+
+/// Store a message in the history, add it to its chat buffer and tell the front ends.
+fn deliver(
+	id: ConnectionId,
+	server_uid: &str,
+	chat: ChatKey,
+	mut message: ChatMessage,
+	shared: &RwLock<Shared>,
+	ctx: &Inner,
+) {
 	if let Some(store) = &ctx.store {
 		let (kind, target_key) = match &chat {
 			ChatKey::Server => (teas_store::ChatKind::Server, String::new()),
@@ -719,13 +879,14 @@ fn handle_message(
 			ChatKey::Private { uid } => (teas_store::ChatKind::Private, uid.clone()),
 		};
 		let res = store.lock().unwrap().insert_message(&teas_store::NewMessage {
-			server_uid: &state.uid,
+			server_uid,
 			kind,
 			target: &target_key,
 			sender_uid: &message.sender_uid,
 			sender_name: &message.sender_name,
 			body: &message.body,
 			sent_at: message.sent_at,
+			event: message.event,
 		});
 		match res {
 			Ok(row) => message.history_id = Some(row),
@@ -802,5 +963,12 @@ mod tests {
 			ChatKey::Private { uid: "uid3".into() }
 		);
 		assert!(chat_for(&s, &TsTarget::Poke(ClientId(1)), 2).is_none());
+	}
+
+	#[test]
+	fn avatar_path_shifts_hex_digits_to_letters() {
+		// 0x00 0xff 0x1a
+		assert_eq!(avatar_path("AP8a").as_deref(), Some("/avatar_aappbk"));
+		assert_eq!(avatar_path("not base64!"), None);
 	}
 }

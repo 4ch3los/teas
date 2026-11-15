@@ -71,6 +71,11 @@ impl Inner {
 		}
 	}
 
+	/// For tasks that outlive the call that started them, such as downloads.
+	pub fn notifier(&self) -> broadcast::Sender<Notification> {
+		self.notify.clone()
+	}
+
 	fn send(&self, id: ConnectionId, cmd: Command) -> bool {
 		self.conns.lock().unwrap().get(&id).is_some_and(|c| c.tx.send(cmd).is_ok())
 	}
@@ -80,6 +85,29 @@ impl Inner {
 			let _ = c.tx.send(make());
 		}
 	}
+}
+
+/// Images bigger than this are not downloaded.
+const MAX_IMAGE_BYTES: usize = 4 << 20;
+
+async fn fetch_image(url: &str) -> Result<Vec<u8>, String> {
+	if !(url.starts_with("https://") || url.starts_with("http://")) {
+		return Err("not a web address".into());
+	}
+	let http = reqwest::Client::builder()
+		.timeout(std::time::Duration::from_secs(15))
+		.build()
+		.map_err(|e| e.to_string())?;
+	let mut response =
+		http.get(url).send().await.and_then(|r| r.error_for_status()).map_err(|e| e.to_string())?;
+	let mut data = Vec::new();
+	while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+		data.extend_from_slice(&chunk);
+		if data.len() > MAX_IMAGE_BYTES {
+			return Err("image too large".into());
+		}
+	}
+	Ok(data)
 }
 
 /// The headless client: all server connections, the voice session and notifications.
@@ -192,6 +220,26 @@ impl Client {
 					a.set_push_to_talk(pressed);
 				}
 			}
+			Action::RequestClientDetails { connection, client } => {
+				inner.send(connection, Command::ClientDetails(client));
+			}
+			Action::RequestChannelDescription { connection, channel } => {
+				inner.send(connection, Command::ChannelDescription(channel));
+			}
+			Action::FetchAvatar { connection, client } => {
+				inner.send(connection, Command::FetchAvatar(client));
+			}
+			Action::FetchImage { url } => {
+				let notify = inner.notifier();
+				self.runtime.spawn(async move {
+					match fetch_image(&url).await {
+						Ok(data) => {
+							let _ = notify.send(Notification::Image { url, data: data.into() });
+						}
+						Err(e) => tracing::debug!(%url, %e, "image download failed"),
+					}
+				});
+			}
 			Action::SetUserVolume { connection, client, volume } => {
 				if let Some(a) = &inner.audio {
 					a.set_user_volume(TalkerId { connection: connection.0, client }, volume);
@@ -235,6 +283,11 @@ impl Client {
 
 	pub fn state(&self, id: ConnectionId) -> Option<Arc<ServerState>> {
 		self.with_shared(id, |s| s.state.clone())
+	}
+
+	/// The address the connection was opened with, as the user typed it.
+	pub fn address(&self, id: ConnectionId) -> Option<String> {
+		self.with_shared(id, |s| s.params.address.clone())
 	}
 
 	pub fn voice(&self) -> VoiceState {
