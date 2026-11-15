@@ -26,6 +26,7 @@ use crate::admin;
 use crate::chat::{ChatBuffers, ChatKey, ChatMessage};
 use crate::client::Inner;
 use crate::files::{FileCommand, FileState};
+use crate::media::{MediaQueue, Wanted};
 use crate::notify::Notification;
 use crate::server_log;
 use crate::state::{ConnectionId, ConnectionStatus, ServerState};
@@ -91,6 +92,7 @@ pub(crate) enum Command {
 	ClientDetails(u16),
 	ChannelDescription(u64),
 	FetchAvatar(u16),
+	FetchIcon(u32),
 	Audio(OutPacket),
 }
 
@@ -258,6 +260,7 @@ fn command_name(c: &Command) -> &'static str {
 		Command::ClientDetails(_) => "get user details",
 		Command::ChannelDescription(_) => "get channel description",
 		Command::FetchAvatar(_) => "download avatar",
+		Command::FetchIcon(_) => "download icon",
 		Command::Audio(_) => "audio",
 	}
 }
@@ -373,8 +376,8 @@ async fn session(
 	let mut own_talking = false;
 	let mut talk_tick = tokio::time::interval(Duration::from_millis(100));
 	let mut pending: HashMap<MessageHandle, &'static str> = HashMap::new();
-	// Avatar downloads in flight: the client's uid and avatar hash.
-	let mut avatars: HashMap<FiletransferHandle, (String, String)> = HashMap::new();
+	// Avatars and icons, a few at a time.
+	let mut media = MediaQueue::new(id);
 	let mut removed_by_server: Option<Removal> = None;
 	// Our avatar on its way to the server, and the uploads that finished.
 	let mut avatar_upload: Option<(FiletransferHandle, Arc<[u8]>)> = None;
@@ -387,6 +390,7 @@ async fn session(
 			Tick,
 			AvatarUploaded(Result<String, String>),
 			TransferEnded(crate::files::TransferId, crate::files::Outcome),
+			MediaFreed,
 		}
 		let step = {
 			let mut events = con.events();
@@ -396,6 +400,7 @@ async fn session(
 				_ = talk_tick.tick() => Step::Tick,
 				Some(done) = uploaded_rx.recv() => Step::AvatarUploaded(done),
 				Some((t, outcome)) = files.done_rx.recv() => Step::TransferEnded(t, outcome),
+				Some(()) = media.freed_rx.recv() => Step::MediaFreed,
 			}
 		};
 
@@ -421,20 +426,17 @@ async fn session(
 				}
 			}
 			Step::Cmd(Some(Command::FetchAvatar(client))) => {
-				let Some((uid, hash)) = con.get_state().ok().and_then(|book| {
+				let wanted = con.get_state().ok().and_then(|book| {
 					let c = book.clients.get(&ClientId(client))?;
-					Some((c.uid.as_ref()?.as_ref().to_string(), c.avatar_hash.clone()))
-				}) else {
-					continue;
-				};
-				let Some(path) = avatar_path(&uid).filter(|_| !hash.is_empty()) else { continue };
-				match con.download_file(ChannelId(0), &path, None, None) {
-					Ok(handle) => {
-						avatars.insert(handle, (uid, hash));
-					}
-					Err(e) => debug!(%e, "cannot request avatar"),
+					let uid = c.uid.as_ref()?.as_ref().to_string();
+					Some(Wanted::Avatar { uid, hash: c.avatar_hash.clone() })
+				});
+				if let Some(wanted) = wanted {
+					media.want(wanted, &mut con);
 				}
 			}
+			Step::Cmd(Some(Command::FetchIcon(icon))) => media.want(Wanted::Icon(icon), &mut con),
+			Step::MediaFreed => media.freed(&mut con),
 			Step::Cmd(Some(Command::SetAvatar(Some(image)))) => {
 				match con.upload_file(
 					ChannelId(0),
@@ -558,23 +560,8 @@ async fn session(
 					);
 				}
 				StreamItem::FileDownload(handle, download) => {
-					if !avatars.contains_key(&handle) {
+					if let Some(download) = media.ready(handle, download, ctx) {
 						files.download_ready(handle, download, ctx);
-					} else if let Some((uid, hash)) = avatars.remove(&handle) {
-						let notify = ctx.notifier();
-						tokio::spawn(async move {
-							match read_download(download).await {
-								Ok(data) => {
-									let _ = notify.send(Notification::Avatar {
-										connection: id,
-										uid,
-										hash,
-										data: data.into(),
-									});
-								}
-								Err(e) => debug!(%e, "avatar download failed"),
-							}
-						});
 					}
 				}
 				StreamItem::FileUpload(handle, upload) => {
@@ -592,9 +579,7 @@ async fn session(
 					}
 				}
 				StreamItem::FiletransferFailed(handle, e) => {
-					if avatars.remove(&handle).is_some() {
-						debug!(%e, "server refused the avatar download");
-					}
+					media.failed(handle, &mut con);
 					if avatar_upload.take_if(|(h, _)| *h == handle).is_some() {
 						ctx.publish(Notification::CommandFailed {
 							connection: id,
@@ -649,9 +634,6 @@ fn subscribe_all(id: ConnectionId, con: &mut tsclientlib::Connection, ctx: &Inne
 	}
 }
 
-/// Avatars bigger than this are not read.
-const MAX_AVATAR_BYTES: u64 = 4 << 20;
-
 /// Where the server keeps a client's avatar: `/avatar_` and the bytes of the uid as hex
 /// digits shifted from `0`..`f` to `a`..`p`, as the official client names it.
 pub(crate) fn avatar_path(uid: &str) -> Option<String> {
@@ -663,22 +645,6 @@ pub(crate) fn avatar_path(uid: &str) -> Option<String> {
 		path.push(char::from(b'a' + (b & 0xf)));
 	}
 	Some(path)
-}
-
-async fn read_download(download: tsclientlib::FileDownloadResult) -> std::io::Result<Vec<u8>> {
-	use tokio::io::AsyncReadExt;
-	if download.size > MAX_AVATAR_BYTES {
-		return Err(std::io::Error::other("file too large"));
-	}
-	let mut data = Vec::with_capacity(download.size as usize);
-	let read = tokio::time::timeout(
-		Duration::from_secs(20),
-		download.stream.take(download.size).read_to_end(&mut data),
-	)
-	.await
-	.map_err(|_| std::io::Error::other("timed out"))?;
-	read?;
-	Ok(data)
 }
 
 /// The `clientupdate` that tells others about a new avatar; empty removes it.
@@ -849,6 +815,7 @@ fn apply_command(
 		| Command::Reconnect
 		| Command::ForceReconnect
 		| Command::FetchAvatar(_)
+		| Command::FetchIcon(_)
 		| Command::SetAvatar(Some(_))
 		| Command::Files(_)
 		| Command::Audio(_) => Ok(None),

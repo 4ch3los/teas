@@ -78,6 +78,8 @@ pub struct ChannelInfo {
 	pub codec_quality: Option<u8>,
 	pub needed_talk_power: i32,
 	pub lifetime: ChannelLifetime,
+	/// Icon id; 0 for none. See [`crate::Action::FetchIcon`].
+	pub icon: u32,
 }
 
 /// What the server tells about a client only when asked
@@ -117,6 +119,8 @@ pub struct ClientInfo {
 	pub description: String,
 	pub is_recording: bool,
 	pub details: Option<ClientDetails>,
+	/// Icon id set for this client; 0 for none.
+	pub icon: u32,
 }
 
 /// A server or channel group.
@@ -124,6 +128,10 @@ pub struct ClientInfo {
 pub struct GroupInfo {
 	pub name: String,
 	pub sort_id: i32,
+	/// Icon id; 0 for none. Ids below 1000 are drawn by clients themselves.
+	pub icon: u32,
+	/// Shown next to members' names (`namemode`): 0 not, 1 before, 2 after.
+	pub name_mode: u8,
 }
 
 /// Facts about the server itself.
@@ -138,6 +146,8 @@ pub struct ServerInfo {
 	pub banner_gfx_url: String,
 	pub banner_url: String,
 	pub host_message: String,
+	/// The server's icon id; 0 for none.
+	pub icon: u32,
 }
 
 /// A snapshot of one server, rebuilt after every batch of book events.
@@ -254,6 +264,7 @@ impl ServerState {
 					codec: codec_name(c.codec).into(),
 					codec_quality: c.codec_quality,
 					needed_talk_power: c.needed_talk_power.unwrap_or(0),
+					icon: c.icon.map_or(0, |i| i.0),
 					lifetime: match c.channel_type {
 						tsclientlib::ChannelType::Permanent => ChannelLifetime::Permanent,
 						tsclientlib::ChannelType::SemiPermanent => ChannelLifetime::SemiPermanent,
@@ -286,6 +297,7 @@ impl ServerState {
 				channel_group: c.channel_group.0,
 				description: c.description.clone(),
 				is_recording: c.is_recording,
+				icon: c.icon.0,
 				details: c.optional_data.as_ref().map(|d| ClientDetails {
 					version: d.version.clone(),
 					platform: d.platform.clone(),
@@ -309,6 +321,7 @@ impl ServerState {
 				banner_gfx_url: server.hostbanner_gfx_url.clone(),
 				banner_url: server.hostbanner_url.clone(),
 				host_message: server.hostmessage.clone(),
+				icon: server.icon.0,
 			},
 			own_client: book.own_client.0,
 			channels,
@@ -316,15 +329,30 @@ impl ServerState {
 			server_groups: book
 				.server_groups
 				.values()
-				.map(|g| (g.id.0, GroupInfo { name: g.name.clone(), sort_id: g.sort_id }))
+				.map(|g| (g.id.0, group(&g.name, g.sort_id, g.icon.0, g.naming_mode)))
 				.collect(),
 			channel_groups: book
 				.channel_groups
 				.values()
-				.map(|g| (g.id.0, GroupInfo { name: g.name.clone(), sort_id: g.sort_id }))
+				.map(|g| (g.id.0, group(&g.name, g.sort_id, g.icon.0, g.naming_mode)))
 				.collect(),
 		}
 	}
+}
+
+fn group(
+	name: &str,
+	sort_id: i32,
+	icon: u32,
+	name_mode: tsclientlib::GroupNamingMode,
+) -> GroupInfo {
+	use tsclientlib::GroupNamingMode as M;
+	let name_mode = match name_mode {
+		M::None => 0,
+		M::Before => 1,
+		M::After => 2,
+	};
+	GroupInfo { name: name.to_owned(), sort_id, icon, name_mode }
 }
 
 fn codec_name(codec: tsclientlib::Codec) -> &'static str {

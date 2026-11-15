@@ -14,7 +14,7 @@ Every v1 item of section 5 that phases 1–3 did not finish, checked against the
 | Server view | Context menus for user and channel actions: poke, kick, ban, move, mute | **Done** (below); move stays drag and drop |
 | Voice | Whisper to selected users and channels, in the UI | **Done** (below) |
 | Text chat | Poke send | **Done** (below) |
-| Server view | Channel and server group icons; server group names and badges; avatar images | Partly: group names as badges and avatar pictures in the details panel (commit `ba75685`); the tree still shows initials, no icons |
+| Server view | Channel and server group icons; server group names and badges; avatar images | **Done** (below): icons on channels, group and client icons in the tree and on the details badges, avatar pictures in the tree, group names where the group asks for it |
 | Text chat | Link preview cards and inline images from links, with a privacy toggle | Open |
 | Details and administration | Richer info views (server, channel, user: groups, versions, connection) | **Done** (commit `ba75685`: server card, user and channel facts, groups, descriptions) |
 | Details and administration | Create, edit and delete channels | **Done** (below) |
@@ -320,3 +320,35 @@ every state) on desktop and phone sizes, and of the live app listing the test se
 files. iOS type-checks. **Not yet checked by hand:** clicking a download, upload, rename and
 delete in the running app, dropping files from Finder, and transfers of large files over a
 real network.
+
+## Icons and avatars in the tree (15 November 2026)
+
+**Client.** Channels, clients, server and channel groups and the server carry their icon id
+(`icon`), groups also their `namemode`. `Action::FetchIcon` downloads `/icon_<id>` from the
+server's file store and answers with `Notification::Icon`. Ids below 1000 are not on the
+server: TeamSpeak's default groups use 100 (Channel Admin), 200 (Operator), 300 (Server
+Admin), 500 (Admin Server Query) and 600 (Voice), and clients draw those themselves.
+Avatars and icons now go through one queue ([`media.rs`](../crates/teas-client/src/media.rs)):
+each picture is asked for once per session and at most three downloads run at a time, so a
+full tree does not use up the server's transfer slots. A channel's icon is set through its
+`i_icon_id` permission; `channel_icon_id` follows from it.
+
+**UI.** [`icons.rs`](../crates/teas-ui/src/icons.rs). Tree rows show the avatar picture once
+it arrived (initials until then), the channel's icon after its name, and up to four badges
+after a client's name: their server groups with icons in sort order, their channel group,
+and an icon set for the client. Server icons are drawn as they are; for the ids below 1000
+Teas has its own line drawings (star, wrench, shield, terminal, microphone), tinted per group.
+The details panel's group badges carry the same icons. Groups with a name mode put their name
+before or after members' names (`[Clan] Ann`). Pictures are asked for the rows in view after
+every tree refresh; arriving pictures redraw the tree once they stop coming for 120 ms.
+Icons are cached per server (ids mean nothing elsewhere), avatars by hash for all tabs. The
+demo has icons on groups, generated "server" icons on some channels and a group, and avatars.
+
+**Checked.** Unit tests: badge order (server groups by sort id, channel group, client icon),
+built-in icons drawn without downloads, wanted ids, name modes, icon paths. Live against the
+test server: a 16 px icon uploaded as `/icon_1234567` and put on "Talk" through `i_icon_id`
+shows in the tree; a Server Admin who is Channel Admin shows the shield and the star; an
+avatar set with `/avatar` shows in the tree. `scripts/e2e-files.sh` passes again (downloads
+pass the picture queue first). Pictures of the demo. iOS type-checks. Note for live checks:
+`TEAS_SECRETS=file` keeps a test data folder's identity out of the keychain, so a rebuilt
+binary does not wait on a keychain prompt.

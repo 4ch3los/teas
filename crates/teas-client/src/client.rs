@@ -285,6 +285,9 @@ impl Client {
 			Action::FetchAvatar { connection, client } => {
 				inner.send(connection, Command::FetchAvatar(client));
 			}
+			Action::FetchIcon { connection, icon } => {
+				inner.send(connection, Command::FetchIcon(icon));
+			}
 			Action::FetchImage { url } => {
 				let notify = inner.notifier();
 				self.runtime.spawn(async move {

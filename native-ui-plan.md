@@ -87,7 +87,8 @@ Started 15 November 2026; inventory and details in `docs/phase-4.md`.
 | Channel administration | Create, edit and delete channels from the tree menu, the tree header and the details panel; own description and avatar; `scripts/e2e-admin.sh` passes |
 | Identities and account | Identity manager in settings, import from the official client, myTeamSpeak sign-in and sync |
 | Files | Channel file browser (folders, upload, download, rename, delete), transfer list with pause, resume and cancel, drop to upload; `scripts/e2e-files.sh` passes |
-| Open | Group and channel icons, avatars in the tree, link previews, privacy and spoken notifications, command palette, default channel picker |
+| Icons and avatars | Channel, group and client icons (server icons downloaded through a queue, default group ids drawn by Teas), avatar pictures in the tree |
+| Open | Link previews, privacy and spoken notifications, command palette, default channel picker |
 
 ### Next steps
 
@@ -99,7 +100,7 @@ Started 15 November 2026; inventory and details in `docs/phase-4.md`.
 
 - Advisory RUSTSEC-2026-0387 in `crypto-bigint` 0.5, which comes in through `tsclientlib` (`p256` 0.13) and needs an upstream update; documented exception in `deny.toml`.
 - `tsclientlib` comes from a fork, [4ch3los/tsclientlib](https://github.com/4ch3los/tsclientlib) at `cd44dda`: upstream `ee3bc6f` plus one commit so kick and ban messages reach the user (`docs/upstream/tsclientlib-reason-message.patch`). No upstream pull request yet; switch back once upstream has the change.
-- Icons are placeholders.
+- Icons are placeholders (the app's own line icons are drawn after Lucide; there is no app icon yet).
 
 ## 1. Goal
 

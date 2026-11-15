@@ -12,6 +12,7 @@ mod client;
 mod connection;
 pub mod files;
 mod identity;
+mod media;
 pub mod myteamspeak;
 mod notify;
 mod replay;
@@ -27,6 +28,7 @@ pub use chat::{ChatBuffers, ChatKey, ChatMessage};
 pub use client::{Client, ClientConfig};
 pub use files::{FileEntry, TransferId, TransferInfo, TransferKind, TransferState};
 pub use identity::{DEFAULT_LEVEL, Identities, IdentityError, IdentityInfo, ImportCandidate};
+pub use media::FIRST_SERVER_ICON;
 pub use notify::Notification;
 pub use replay::{RecordedLine, Recording, ReplayError, redact_command};
 pub use state::{

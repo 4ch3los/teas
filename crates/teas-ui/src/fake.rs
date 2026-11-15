@@ -96,22 +96,32 @@ pub fn server(rows: usize, rng: &mut Rng) -> ServerState {
 			banner_gfx_url: DEMO_BANNER.into(),
 			banner_url: "https://example.com".into(),
 			host_message: String::new(),
+			icon: 0,
 		},
 		own_client: 1,
+		// Icons: the built-in drawings, and generated "server" icons (`demo_icon`).
 		server_groups: [
-			(6, "Server Admin", 10),
-			(7, "Normal", 20),
-			(8, "Guest", 30),
-			(9, "Moderator", 15),
-			(10, "Streamer", 25),
+			(6, "Server Admin", 10, 300),
+			(7, "Normal", 20, 0),
+			(8, "Guest", 30, 0),
+			(9, "Moderator", 15, 200),
+			(10, "Streamer", 25, DEMO_ICONS),
 		]
 		.into_iter()
-		.map(|(id, name, sort_id)| (id, GroupInfo { name: name.into(), sort_id }))
+		.map(|(id, name, sort_id, icon)| {
+			(id, GroupInfo { name: name.into(), sort_id, icon, name_mode: 0 })
+		})
 		.collect(),
-		channel_groups: [(5, "Channel Admin", 10), (6, "Operator", 20), (8, "Guest", 30)]
-			.into_iter()
-			.map(|(id, name, sort_id)| (id, GroupInfo { name: name.into(), sort_id }))
-			.collect(),
+		channel_groups: [
+			(5, "Channel Admin", 10, 100),
+			(6, "Operator", 20, 200),
+			(8, "Guest", 30, 0),
+		]
+		.into_iter()
+		.map(|(id, name, sort_id, icon)| {
+			(id, GroupInfo { name: name.into(), sort_id, icon, name_mode: 0 })
+		})
+		.collect(),
 		..Default::default()
 	};
 	let channel_target = rows * 3 / 10;
@@ -133,6 +143,8 @@ pub fn server(rows: usize, rng: &mut Rng) -> ServerState {
 					teas_client::ChannelKind::Normal
 				},
 				topic: if id == 1 { "Say hi, then find a room".into() } else { String::new() },
+				// Every seventh channel has an icon.
+				icon: if id % 7 == 3 { DEMO_ICONS + 1 + (id % 3) as u32 } else { 0 },
 				description: Some(if id == 1 {
 					"Everyone lands here first.\n\n[b]Rules[/b]\n[list][*]No music bots\n[*]Push-to-talk after 22:00[/list]\nQuestions? Ask a [color=#2f5fe0]Moderator[/color].".into()
 				} else {
@@ -240,6 +252,7 @@ pub fn server(rows: usize, rng: &mut Rng) -> ServerState {
 					last_connected: 1_763_000_000 - i64::from(id) * 3_600,
 					connections: 12 + u32::from(id) * 7,
 				}),
+				icon: 0,
 			},
 		);
 	}
@@ -359,6 +372,29 @@ pub fn demo_banner() -> Image {
 }
 
 /// A picture for a demo client's `avatar_hash` (`demo-<id>`).
+/// Ids of the generated icons, as if the server had them.
+pub const DEMO_ICONS: u32 = 4_000_000_000;
+
+/// A 32 px icon for the demo: a coloured diamond.
+pub fn demo_icon(id: u32) -> Option<Image> {
+	let n = id.checked_sub(DEMO_ICONS)?;
+	let size = 32u32;
+	let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(size, size);
+	let c = hsl((n * 97 % 360) as f32, 0.7, 0.55);
+	for (i, px) in buf.make_mut_slice().iter_mut().enumerate() {
+		let x = (i as u32 % size) as f32 / size as f32 - 0.5;
+		let y = (i as u32 / size) as f32 / size as f32 - 0.5;
+		let inside = x.abs() + y.abs() < 0.45;
+		*px = Rgba8Pixel {
+			r: (c[0] * 255.0) as u8,
+			g: (c[1] * 255.0) as u8,
+			b: (c[2] * 255.0) as u8,
+			a: if inside { 255 } else { 0 },
+		};
+	}
+	Some(Image::from_rgba8(buf))
+}
+
 pub fn demo_avatar(hash: &str) -> Option<Image> {
 	let n: u32 = hash.strip_prefix("demo-")?.parse().ok()?;
 	let size = 96u32;

@@ -22,6 +22,7 @@ mod details;
 pub mod fake;
 mod files_ui;
 pub mod highlight;
+mod icons;
 mod identities_ui;
 mod prefs;
 mod settings_ui;
@@ -149,8 +150,10 @@ struct Ui {
 	/// The channel or user in the details panel; `none` for the server overview.
 	details_selection: std::cell::Cell<(DetailsKind, i32)>,
 	details_shown: RefCell<Option<details::Shown>>,
-	/// Avatars and banners, for all tabs.
+	/// Avatars, icons and banners, for all tabs.
 	media: RefCell<details::Media>,
+	/// A redraw for arrived pictures is scheduled.
+	redraw_pending: std::cell::Cell<bool>,
 	#[cfg(all(
 		feature = "desktop",
 		any(target_os = "macos", target_os = "windows", target_os = "linux")
@@ -261,6 +264,7 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 		details_selection: std::cell::Cell::new((DetailsKind::None, 0)),
 		details_shown: RefCell::default(),
 		media: RefCell::default(),
+		redraw_pending: std::cell::Cell::new(false),
 		#[cfg(all(
 			feature = "desktop",
 			any(target_os = "macos", target_os = "windows", target_os = "linux")
@@ -462,9 +466,14 @@ impl Ui {
 	}
 
 	fn refresh_tree(&self) {
-		let (items, rows) = tree_items(&self.state.borrow(), &self.view.borrow());
+		let (items, rows) = {
+			let state = self.state.borrow();
+			let media = self.media.borrow();
+			tree_items(&state, &self.view.borrow(), &media.for_server(&state.uid))
+		};
 		self.tree_model.set_vec(items);
 		*self.rows.borrow_mut() = rows;
+		self.want_pictures();
 
 		let (online, me) = {
 			let state = self.state.borrow();
@@ -1178,6 +1187,12 @@ impl Ui {
 			self.on_avatar(hash.clone(), data.clone());
 			return;
 		}
+		if let Notification::Icon { connection, icon, data } = &n {
+			if let Some(server) = self.server_uid(*connection) {
+				self.on_icon(server, *icon, data.clone());
+			}
+			return;
+		}
 		// Notifications for other tabs update their parked state; closed tabs are ignored.
 		if let Some(c) = n.connection()
 			&& let Backend::Live { connection, .. } = &*self.backend.borrow()
@@ -1278,6 +1293,7 @@ impl Ui {
 			Notification::IdentityCreated { .. }
 			| Notification::IdentityUpgraded { .. }
 			| Notification::Avatar { .. }
+			| Notification::Icon { .. }
 			| Notification::FileList { .. }
 			| Notification::FilesChanged { .. }
 			| Notification::Transfer(_) => {}

@@ -268,6 +268,12 @@ pub enum Action {
 		connection: ConnectionId,
 		client: u16,
 	},
+	/// Download an icon of the server (ids from 1000; smaller ones are drawn by clients).
+	/// Arrives as [`crate::Notification::Icon`]; each id is fetched once per session.
+	FetchIcon {
+		connection: ConnectionId,
+		icon: u32,
+	},
 	/// Download an image from the web, such as a server's host banner. Arrives as
 	/// [`crate::Notification::Image`]. Only http(s), at most a few megabytes.
 	FetchImage {

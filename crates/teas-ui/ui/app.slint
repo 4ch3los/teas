@@ -85,8 +85,18 @@ component TagRows inherits VerticalLayout {
             accessible-role: text;
             accessible-label: (t.kind == 0 ? "Server group " : "Channel group ") + t.text;
             HorizontalLayout {
-                padding-left: 9px;
+                padding-left: t.has-icon ? 6px : 9px;
                 padding-right: 9px;
+                spacing: 4px;
+                if t.has-icon: Image {
+                    width: 13px;
+                    height: 13px;
+                    y: (parent.height - self.height) / 2;
+                    source: t.icon.image;
+                    colorize: t.icon.tint;
+                    image-fit: contain;
+                    accessible-role: none;
+                }
                 Text {
                     text: t.text;
                     font-size: 11px;

@@ -1,9 +1,25 @@
 import { ListView } from "std-widgets.slint";
-import { TreeItem, RowKind, SpacerAlign, UserAction } from "types.slint";
+import { TreeItem, TreeBadge, RowKind, SpacerAlign, UserAction } from "types.slint";
 import { Theme, Icons } from "theme.slint";
 import { Avatar, Icon, ToolButton } from "widgets.slint";
 
 // A thin rule for spacer rows.
+// A group or client icon, 16 px.
+component Badge inherits Rectangle {
+    in property <TreeBadge> badge;
+    width: 16px;
+    accessible-role: image;
+    accessible-label: root.badge.label;
+    Image {
+        width: 16px;
+        height: 16px;
+        source: root.badge.image;
+        colorize: root.badge.tint;
+        image-fit: contain;
+        accessible-role: none;
+    }
+}
+
 component Rule inherits Rectangle {
     horizontal-stretch: 1;
     Rectangle { height: 1px; background: Theme.border; }
@@ -128,6 +144,7 @@ component TreeRow inherits Rectangle {
             overflow: elide;
             horizontal-stretch: 1;
         }
+        if item.has-icon: Badge { badge: item.icon; }
         if item.whispered: Rectangle {
             width: 14px;
             Icon { source: Icons.ear; size: 14px; colorize: Theme.accent; }
@@ -153,6 +170,8 @@ component TreeRow inherits Rectangle {
                 initial: item.initial;
                 fill: item.avatar-color;
                 talking: item.talking;
+                image: item.avatar;
+                has-image: item.has-avatar;
             }
         }
         Text {
@@ -182,6 +201,7 @@ component TreeRow inherits Rectangle {
             overflow: elide;
             horizontal-stretch: 1;
         }
+        for b in item.badges: Badge { badge: b; }
         if item.whispered: Rectangle {
             width: 15px;
             Icon { source: Icons.ear; size: 15px; colorize: Theme.accent; }

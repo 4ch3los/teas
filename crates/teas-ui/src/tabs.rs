@@ -93,6 +93,14 @@ impl Ui {
 		}
 	}
 
+	/// The unique id of the server a tab is on, on screen or parked.
+	pub(crate) fn server_uid(&self, id: ConnectionId) -> Option<String> {
+		if self.active_tab() == Some(id) {
+			return Some(self.state.borrow().uid.clone()).filter(|u| !u.is_empty());
+		}
+		self.parked.borrow().get(&id).map(|p| p.state.uid.clone()).filter(|u| !u.is_empty())
+	}
+
 	pub(crate) fn is_parked(&self, id: ConnectionId) -> bool {
 		self.parked.borrow().contains_key(&id)
 	}

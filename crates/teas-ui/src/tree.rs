@@ -4,8 +4,11 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use teas_client::{ChannelKind, ServerState, SpacerAlign as Align, TreeRow};
 
+use slint::{ModelRc, VecModel};
+
 use crate::chat_model::{avatar_color, initial};
-use crate::{RowKind, SpacerAlign, TreeItem};
+use crate::icons::{Pictures, badges, decorated_name};
+use crate::{RowKind, SpacerAlign, TreeBadge, TreeItem};
 
 /// Per-tab view state of the tree.
 #[derive(Default)]
@@ -80,7 +83,12 @@ impl TreeViewState {
 }
 
 /// Flatten the tree. Also returns the row identities so callbacks can map an index back.
-pub fn tree_items(state: &ServerState, view: &TreeViewState) -> (Vec<TreeItem>, Vec<TreeRow>) {
+/// `pics` has the avatars and icons that have arrived.
+pub fn tree_items(
+	state: &ServerState,
+	view: &TreeViewState,
+	pics: &dyn Pictures,
+) -> (Vec<TreeItem>, Vec<TreeRow>) {
 	let rows = state.tree_rows(|id| view.collapsed.contains(&id));
 	let own_channel = state.own_channel();
 	let items = rows
@@ -114,6 +122,11 @@ pub fn tree_items(state: &ServerState, view: &TreeViewState) -> (Vec<TreeItem>, 
 					}
 					ChannelKind::Normal => (RowKind::Channel, ch.name.clone(), SpacerAlign::Left),
 				};
+				let icon = pics.icon(ch.icon).map(|(image, tint)| TreeBadge {
+					image,
+					tint,
+					label: "Channel icon".into(),
+				});
 				TreeItem {
 					kind,
 					id: id as i32,
@@ -126,16 +139,23 @@ pub fn tree_items(state: &ServerState, view: &TreeViewState) -> (Vec<TreeItem>, 
 					client_count: client_count as i32,
 					align,
 					whispered: view.whisper.channels.contains(&id),
+					has_icon: icon.is_some(),
+					icon: icon.unwrap_or_default(),
 					..Default::default()
 				}
 			}
 			TreeRow::Client { id, depth } => {
 				let c = &state.clients[&id];
+				let avatar =
+					(!c.avatar_hash.is_empty()).then(|| pics.avatar(&c.avatar_hash)).flatten();
 				TreeItem {
 					kind: RowKind::Client,
 					id: i32::from(id),
 					depth: depth as i32,
-					name: c.name.as_str().into(),
+					name: decorated_name(state, c).into(),
+					has_avatar: avatar.is_some(),
+					avatar: avatar.unwrap_or_default(),
+					badges: ModelRc::new(VecModel::from(badges(state, c, pics))),
 					talking: view.talking.contains(&id)
 						|| (id == state.own_client && view.own_talking),
 					input_muted: c.input_muted || !c.input_hardware,
@@ -173,7 +193,12 @@ mod tests {
 		let state = crate::fake::server(40, &mut crate::fake::Rng::new(1));
 		let mut view = TreeViewState::default();
 		let talking = |view: &TreeViewState| -> Vec<i32> {
-			tree_items(&state, view).0.into_iter().filter(|i| i.talking).map(|i| i.id).collect()
+			tree_items(&state, view, &())
+				.0
+				.into_iter()
+				.filter(|i| i.talking)
+				.map(|i| i.id)
+				.collect()
 		};
 		assert!(talking(&view).is_empty());
 		view.own_talking = true;
@@ -190,7 +215,7 @@ mod tests {
 		view.whisper.channels.insert(channel);
 		view.local_muted.insert(other);
 
-		let items = tree_items(&state, &view).0;
+		let items = tree_items(&state, &view, &()).0;
 		let row = items.iter().find(|i| i.kind == RowKind::Client && i.id == i32::from(other));
 		assert!(row.is_some_and(|r| r.whispered && r.local_muted));
 		let ch = items.iter().find(|i| i.kind == RowKind::Channel && i.id == channel as i32);

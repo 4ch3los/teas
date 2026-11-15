@@ -70,6 +70,13 @@ pub enum Notification {
 		hash: String,
 		data: Arc<[u8]>,
 	},
+	/// An icon of the server was downloaded ([`crate::Action::FetchIcon`]). Icons belong
+	/// to the server; ids mean nothing elsewhere.
+	Icon {
+		connection: ConnectionId,
+		icon: u32,
+		data: Arc<[u8]>,
+	},
 	/// An image from the web was downloaded ([`crate::Action::FetchImage`]).
 	Image {
 		url: String,
@@ -105,6 +112,7 @@ impl Notification {
 			| Notification::IdentityCreated { connection, .. }
 			| Notification::IdentityUpgraded { connection, .. }
 			| Notification::Avatar { connection, .. }
+			| Notification::Icon { connection, .. }
 			| Notification::FileList { connection, .. }
 			| Notification::FilesChanged { connection, .. } => Some(*connection),
 			Notification::Transfer(t) => Some(t.connection),

@@ -983,6 +983,7 @@ async fn connect(paths: Paths, resolver: Resolver, opts: ConnectOpts) -> Result<
 					Notification::State { .. }
 					| Notification::Voice(_)
 					| Notification::Avatar { .. }
+					| Notification::Icon { .. }
 					| Notification::Image { .. } => {}
 				}
 			}

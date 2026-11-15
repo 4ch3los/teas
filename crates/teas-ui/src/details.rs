@@ -31,6 +31,23 @@ pub(crate) struct Media {
 	avatars: HashMap<String, Option<Image>>,
 	/// Web images by URL, with the same rule.
 	images: HashMap<String, Option<Image>>,
+	/// Server icons by server uid and icon id, with the same rule.
+	icons: HashMap<(String, u32), Option<Image>>,
+}
+
+/// The pictures of one server.
+pub(crate) struct ServerPictures<'a> {
+	media: &'a Media,
+	server: &'a str,
+}
+
+impl crate::icons::Pictures for ServerPictures<'_> {
+	fn avatar(&self, hash: &str) -> Option<Image> {
+		self.media.avatar(hash)
+	}
+	fn server_icon(&self, id: u32) -> Option<Image> {
+		self.media.icons.get(&(self.server.to_owned(), id)).cloned().flatten()
+	}
 }
 
 /// What the panel shows. Kept to skip redundant updates: Slint models never compare equal,
@@ -55,7 +72,7 @@ pub(crate) struct Shown {
 	description: String,
 	description_title: &'static str,
 	/// Text and kind (0 server group, 1 channel group).
-	tags: Vec<(String, i32)>,
+	tags: Vec<Tag>,
 	facts: Vec<(&'static str, String)>,
 	members: Vec<Member>,
 	volume: f32,
@@ -137,19 +154,29 @@ fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
 	ModelRc::new(VecModel::from(items))
 }
 
+/// A group badge: name, 0 server or 1 channel group, and its icon.
+type Tag = (String, i32, Option<(Image, slint::Color)>);
+
 /// Split badges into rows that fit the panel at its narrowest.
-fn tag_rows(tags: &[(String, i32)]) -> Vec<DetailTagRow> {
+fn tag_rows(tags: &[Tag]) -> Vec<DetailTagRow> {
 	let mut rows: Vec<Vec<DetailTag>> = Vec::new();
 	let mut used = 0;
-	for (text, kind) in tags {
-		let width = text.chars().count() + 4;
+	for (text, kind, icon) in tags {
+		let width = text.chars().count() + 4 + if icon.is_some() { 2 } else { 0 };
 		if rows.is_empty() || used + width > TAG_ROW_CHARS {
 			rows.push(Vec::new());
 			used = 0;
 		}
 		used += width;
 		if let Some(row) = rows.last_mut() {
-			row.push(DetailTag { text: text.as_str().into(), kind: *kind });
+			let (icon, has_icon) = match icon {
+				Some((image, tint)) => (
+					crate::TreeBadge { image: image.clone(), tint: *tint, label: text.into() },
+					true,
+				),
+				None => (Default::default(), false),
+			};
+			row.push(DetailTag { text: text.as_str().into(), kind: *kind, icon, has_icon });
 		}
 	}
 	rows.into_iter().map(|tags| DetailTagRow { tags: model(tags) }).collect()
@@ -326,9 +353,12 @@ fn client(state: &ServerState, view: &TreeViewState, media: &Media, id: u16) -> 
 	let mut groups: Vec<_> =
 		c.server_groups.iter().filter_map(|g| state.server_groups.get(g)).collect();
 	groups.sort_by(|a, b| a.sort_id.cmp(&b.sort_id).then_with(|| a.name.cmp(&b.name)));
-	let mut tags: Vec<(String, i32)> = groups.into_iter().map(|g| (g.name.clone(), 0)).collect();
+	use crate::icons::Pictures;
+	let pics = media.for_server(&state.uid);
+	let mut tags: Vec<Tag> =
+		groups.into_iter().map(|g| (g.name.clone(), 0, pics.icon(g.icon))).collect();
 	if let Some(g) = state.channel_groups.get(&c.channel_group) {
-		tags.push((g.name.clone(), 1));
+		tags.push((g.name.clone(), 1, pics.icon(g.icon)));
 	}
 
 	let mut facts = vec![("Channel", channel.to_string())];
@@ -383,6 +413,10 @@ fn client(state: &ServerState, view: &TreeViewState, media: &Media, id: u16) -> 
 }
 
 impl Media {
+	pub(crate) fn for_server<'a>(&'a self, server: &'a str) -> ServerPictures<'a> {
+		ServerPictures { media: self, server }
+	}
+
 	fn avatar(&self, hash: &str) -> Option<Image> {
 		if hash.is_empty() {
 			return None;
@@ -585,7 +619,77 @@ impl Ui {
 	pub(crate) fn on_avatar(&self, hash: String, data: Arc<[u8]>) {
 		let picture = decode(&data);
 		self.media.borrow_mut().avatars.insert(hash, picture);
-		self.refresh_details();
+		self.pictures_arrived();
+	}
+
+	pub(crate) fn on_icon(&self, server: String, id: u32, data: Arc<[u8]>) {
+		let picture = decode(&data);
+		self.media.borrow_mut().icons.insert((server, id), picture);
+		self.pictures_arrived();
+	}
+
+	/// Many pictures arrive in a row while a tree fills: redraw once they stop for a moment.
+	fn pictures_arrived(&self) {
+		if self.redraw_pending.replace(true) {
+			return;
+		}
+		slint::Timer::single_shot(std::time::Duration::from_millis(120), || {
+			crate::with_ui(|ui| {
+				ui.redraw_pending.set(false);
+				ui.refresh_tree();
+			});
+		});
+	}
+
+	/// Ask for the avatars and icons of what the tree shows, each once.
+	pub(crate) fn want_pictures(&self) {
+		let (avatars, icons, server) = {
+			let state = self.state.borrow();
+			let rows = self.rows.borrow();
+			let clients: Vec<&ClientInfo> = rows
+				.iter()
+				.filter_map(|r| match r {
+					teas_client::TreeRow::Client { id, .. } => state.clients.get(id),
+					_ => None,
+				})
+				.collect();
+			let channels = rows.iter().filter_map(|r| match r {
+				teas_client::TreeRow::Channel { id, .. } => Some(*id),
+				_ => None,
+			});
+			let icons = crate::icons::wanted_icons(&state, clients.iter().copied(), channels);
+			let avatars: Vec<(u16, String)> = clients
+				.iter()
+				.filter(|c| !c.avatar_hash.is_empty())
+				.map(|c| (c.id, c.avatar_hash.clone()))
+				.collect();
+			(avatars, icons, state.uid.clone())
+		};
+		let demo = matches!(*self.backend.borrow(), Backend::Demo { .. });
+		let connection = self.connection();
+		let mut media = self.media.borrow_mut();
+		for (client, hash) in avatars {
+			if media.avatars.contains_key(&hash) {
+				continue;
+			}
+			let picture = if demo { fake::demo_avatar(&hash) } else { None };
+			media.avatars.insert(hash, picture);
+			if !demo {
+				self.dispatch(Action::FetchAvatar { connection, client });
+			}
+		}
+		for icon in icons {
+			let key = (server.clone(), icon);
+			if media.icons.contains_key(&key) {
+				continue;
+			}
+			if demo {
+				media.icons.insert(key, fake::demo_icon(icon));
+				continue;
+			}
+			media.icons.insert(key, None);
+			self.dispatch(Action::FetchIcon { connection, icon });
+		}
 	}
 
 	pub(crate) fn on_image(&self, url: String, data: Arc<[u8]>) {
@@ -601,9 +705,9 @@ mod tests {
 
 	#[test]
 	fn badges_wrap_into_rows() {
-		let tags: Vec<(String, i32)> = ["Server Admin", "Moderator", "Normal", "Channel Admin"]
+		let tags: Vec<Tag> = ["Server Admin", "Moderator", "Normal", "Channel Admin"]
 			.iter()
-			.map(|t| (t.to_string(), 0))
+			.map(|t| (t.to_string(), 0, None))
 			.collect();
 		let rows = tag_rows(&tags);
 		let sizes: Vec<usize> = rows.iter().map(|r| slint::Model::row_count(&r.tags)).collect();

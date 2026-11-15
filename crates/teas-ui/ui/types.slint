@@ -3,6 +3,15 @@
 export enum RowKind { channel, client, spacer }
 export enum SpacerAlign { left, center, right, repeat }
 
+// A small icon next to a name: a group's, or one set for a client. Downloaded icons have a
+// transparent tint and are drawn as they are; Teas's own drawings are tinted.
+export struct TreeBadge {
+    image: image,
+    tint: color,
+    // The group's name, for screen readers.
+    label: string,
+}
+
 // One row of the flattened channel tree.
 export struct TreeItem {
     kind: RowKind,
@@ -31,6 +40,14 @@ export struct TreeItem {
     local-muted: bool,
     // In the whisper list (clients and channels).
     whispered: bool,
+    // The avatar picture, when downloaded (clients).
+    avatar: image,
+    has-avatar: bool,
+    // The channel's icon (channels).
+    icon: TreeBadge,
+    has-icon: bool,
+    // Group and client icons (clients).
+    badges: [TreeBadge],
 }
 
 // What can be done to a user or channel, from the tree's context menu or the details panel.
@@ -143,6 +160,8 @@ export struct DetailFact {
 export struct DetailTag {
     text: string,
     kind: int,
+    icon: TreeBadge,
+    has-icon: bool,
 }
 
 // Badges laid out in rows by Rust (Slint has no wrapping layout).
