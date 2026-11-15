@@ -44,13 +44,23 @@ component TreeRow inherits Rectangle {
         background: Theme.accent;
     }
 
-    ta := TouchArea {
-        clicked => { root.clicked(); }
-        double-clicked => { root.double-clicked(); }
-        pointer-event(e) => {
-            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
-                // In window coordinates; the tree places its menu from there.
-                root.menu({ x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y });
+    // Clients can be dragged onto channels. The DragArea wraps the row's TouchArea: it hands
+    // presses on to it and only takes over once the pointer moves far enough to start a drag.
+    // Placed beside the TouchArea instead, it would swallow every press and clicks would
+    // never select the user.
+    DragArea {
+        enabled: root.is-client;
+        allow-move: true;
+        data: root.drag-data(item.id);
+
+        ta := TouchArea {
+            clicked => { root.clicked(); }
+            double-clicked => { root.double-clicked(); }
+            pointer-event(e) => {
+                if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
+                    // In window coordinates; the tree places its menu from there.
+                    root.menu({ x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y });
+                }
             }
         }
     }
@@ -62,11 +72,6 @@ component TreeRow inherits Rectangle {
             root.client-dropped(e.data, item.id);
             return DragAction.move;
         }
-    }
-
-    if root.is-client: DragArea {
-        allow-move: true;
-        data: root.drag-data(item.id);
     }
 
     // ---- Spacer: a labelled rule, aligned like the server asks ------------------------
