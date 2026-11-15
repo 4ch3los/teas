@@ -15,14 +15,14 @@ Every v1 item of section 5 that phases 1–3 did not finish, checked against the
 | Voice | Whisper to selected users and channels, in the UI | **Done** (below) |
 | Text chat | Poke send | **Done** (below) |
 | Server view | Channel and server group icons; server group names and badges; avatar images | **Done** (below): icons on channels, group and client icons in the tree and on the details badges, avatar pictures in the tree, group names where the group asks for it |
-| Text chat | Link preview cards and inline images from links, with a privacy toggle | Open |
+| Text chat | Link preview cards and inline images from links, with a privacy toggle | **Done** (below) |
 | Details and administration | Richer info views (server, channel, user: groups, versions, connection) | **Done** (commit `ba75685`: server card, user and channel facts, groups, descriptions) |
 | Details and administration | Create, edit and delete channels | **Done** (below) |
 | Details and administration | Edit own description and avatar | **Done** (below); choosing an avatar on phones open (no file picker there yet) |
 | Files | Channel file browser: list, upload, download, rename, delete, create folder | **Done** (below) |
 | Files | Transfer list with progress, pause and resume; drag and drop upload | **Done** (below); uploading on phones open (no file picker there yet) |
 | Connecting / Application | Identities in settings (create, import, export, rename, delete, raise level); bookmark identity and default channel pickers | **Done** for identities and the bookmark identity picker (below); default channel picker open |
-| Application | Privacy settings (link previews, history); spoken notifications (`tts`) | Open |
+| Application | Privacy settings (link previews, history); spoken notifications (`tts`) | Privacy **done** (below); spoken notifications open |
 | Application | Command palette | Open |
 | Connecting | myTeamSpeak account: sign in, sync identities and bookmarks (with folders) to the start screen | **Done** (below), read-only |
 
@@ -352,3 +352,40 @@ avatar set with `/avatar` shows in the tree. `scripts/e2e-files.sh` passes again
 pass the picture queue first). Pictures of the demo. iOS type-checks. Note for live checks:
 `TEAS_SECRETS=file` keeps a test data folder's identity out of the keychain, so a rebuilt
 binary does not wait on a keychain prompt.
+
+## Link previews and privacy (15 November 2026)
+
+**Client.** [`preview.rs`](../crates/teas-client/src/preview.rs): `Action::FetchLinkPreview`
+answers with `Notification::LinkPreview`: a page's title, description, site name and
+picture (Open Graph, then Twitter cards, then `<title>` and the plain description), or the
+picture itself when the link points at one (PNG, JPEG, GIF, WebP). Limits: http(s) only,
+10 s, pages read up to `</head>` and at most 512 KB, pictures up to 4 MB, five redirects.
+Addresses on this device or a private network are never fetched (loopback, private,
+link-local, carrier-grade NAT, unique-local IPv6, `localhost`, `.local`); every redirect is
+checked again after resolving its host, so a link in a chat cannot make Teas talk to a
+router or a local service. The user agent is a plain "Teas link preview". CLI:
+`teas-cli preview <url>`.
+
+**UI.** Messages are scanned for links (`[url]`, `[url=…]`, bare addresses; not code or
+`[img]`), at most two per message. When previews are on and a message comes into view, its
+links are asked for once; when one arrives, a card row is added under every message with that
+link (site, title, three lines of description, the page's picture on the right; clicking
+opens the link), and a link that is a picture shows it inline instead. `[img]` pictures from
+the web now load too (until now only the demo's did), fitted into 320 × 240 at their own
+aspect ratio and clickable. Links with nothing to show add nothing.
+
+Settings gain a **Privacy** page: "Show link previews" (off by default; the hint says the
+sites see your address and local addresses are never loaded), "Keep message history" (moved
+from General) and "Delete history…", which asks first and then deletes every stored message
+with its search index (`Database::delete_all_messages`, then `VACUUM`). Host banners are not
+covered by the switch: like the official client, Teas shows the banner a server sets.
+
+**Checked.** Unit tests: head parsing (Open Graph first, fallbacks, entities, long text cut),
+local addresses and hosts refused, link extraction, preview rows (nothing fetched while off,
+each link once, the card ends its message, nothing for links without a preview, hidden when
+turned off, new messages with a known link get the card at once), deleting the history.
+`teas-cli preview` against rust-lang.org and GitHub (title, description, picture), a direct
+`.jpg` (the picture), and `localhost` and `192.168.1.1` (refused). Live: a message with two
+links sent on the test server shows both cards in the app, and an `[img]` from the web shows
+scaled. Pictures of the demo chat and the Privacy page. iOS type-checks. **Not yet checked by
+hand:** clicking cards, the delete question, and turning the switch while chats are open.

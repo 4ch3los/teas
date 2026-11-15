@@ -283,6 +283,14 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 	ui.connect_identity_callbacks(&window);
 	ui.connect_account_callbacks(&window);
 	ui.connect_files_callbacks(&window);
+	ui.chat.set_preview_requester(Box::new(|url| {
+		// Rows render while the model is borrowed: ask from the event loop.
+		let url = url.to_string();
+		Timer::single_shot(Duration::ZERO, move || with_ui(|ui| ui.request_preview(url)));
+	}));
+	if opts.demo {
+		ui.chat.set_previews_enabled(true);
+	}
 	ui.init_files();
 	ui.refresh_tree();
 	ui.set_status(|s| {
@@ -503,6 +511,16 @@ impl Ui {
 		}
 		self.refresh_details();
 		self.refresh_channel_editor();
+	}
+
+	fn request_preview(&self, url: String) {
+		tracing::debug!(%url, "link preview requested");
+		if self.is_live() {
+			self.dispatch(Action::FetchLinkPreview { url });
+		} else {
+			let preview = fake::preview(&url);
+			self.chat.preview_ready(&url, preview);
+		}
 	}
 
 	fn dispatch(&self, action: Action) {
@@ -1290,6 +1308,19 @@ impl Ui {
 				});
 			}
 			Notification::Image { url, data } => self.on_image(url, data),
+			Notification::LinkPreview { url, preview } => {
+				tracing::debug!(%url, ok = preview.is_ok(), "link preview arrived");
+				let preview = preview.ok().map(|p| chat_model::Preview {
+					title: p.title,
+					description: p.description,
+					site: p.site,
+					image: p.image.as_deref().and_then(details::decode),
+					is_image: p.is_image,
+				});
+				// A picture that cannot be read shows nothing rather than an empty card.
+				let preview = preview.filter(|p| !p.is_image || p.image.is_some());
+				self.chat.preview_ready(&url, preview);
+			}
 			Notification::IdentityCreated { .. }
 			| Notification::IdentityUpgraded { .. }
 			| Notification::Avatar { .. }

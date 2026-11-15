@@ -274,6 +274,12 @@ pub enum Action {
 		connection: ConnectionId,
 		icon: u32,
 	},
+	/// Fetch what a link shows: a page's title, description and picture, or the picture
+	/// itself. Arrives as [`crate::Notification::LinkPreview`]. Local addresses are refused.
+	/// Front ends ask only when the user allowed it (it tells the site the user's address).
+	FetchLinkPreview {
+		url: String,
+	},
 	/// Download an image from the web, such as a server's host banner. Arrives as
 	/// [`crate::Notification::Image`]. Only http(s), at most a few megabytes.
 	FetchImage {

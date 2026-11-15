@@ -254,12 +254,15 @@ export component SettingsView inherits Rectangle {
     callback account-sync();
     callback account-sign-out();
     callback account-sync-on-start(bool);
+    callback delete-history();
+    // What deleting the history did, shown under the button.
+    in property <string> history-note;
 
     background: Theme.pane;
     accessible-role: groupbox;
     accessible-label: "Settings";
 
-    property <[string]> pages: ["General", "Audio", "Hotkeys", "Notifications", "Identities", "Account"];
+    property <[string]> pages: ["General", "Audio", "Hotkeys", "Notifications", "Identities", "Account", "Privacy"];
 
     HorizontalLayout {
         // Sections: a sidebar on desktop.
@@ -401,17 +404,43 @@ export component SettingsView inherits Rectangle {
                             }
                         }
                     }
-                    if root.page == 0: Group {
-                        title: "PRIVACY";
+                    // ---- Privacy ------------------------------------------------------
+                    if root.page == 6: Group {
+                        title: "LINKS";
+                        Row {
+                            label: "Show link previews";
+                            hint: "Loads linked pages and pictures to show their title and picture under messages. The sites see your address. Addresses on this device or your network are never loaded.";
+                            Switch {
+                                checked: root.data.link-previews;
+                                toggled => {
+                                    root.data.link-previews = self.checked;
+                                    root.changed();
+                                }
+                            }
+                        }
+                    }
+                    if root.page == 6: Group {
+                        title: "HISTORY";
                         Row {
                             label: "Keep message history";
-                            hint: "Stored on this device only. Applies from the next start.";
+                            hint: "Stored on this device only, and searchable. Applies from the next start.";
                             Switch {
                                 checked: root.data.store-history;
                                 toggled => {
                                     root.data.store-history = self.checked;
                                     root.changed();
                                 }
+                            }
+                        }
+                        Line { }
+                        Row {
+                            label: "Delete history";
+                            hint: root.history-note != "" ? root.history-note : "Every stored message of every server. Chats open now keep what they show until you close them.";
+                            PushButton {
+                                text: "Delete…";
+                                danger: true;
+                                touch: root.touch;
+                                clicked => { root.delete-history(); }
                             }
                         }
                     }

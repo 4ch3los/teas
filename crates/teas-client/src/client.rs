@@ -285,6 +285,16 @@ impl Client {
 			Action::FetchAvatar { connection, client } => {
 				inner.send(connection, Command::FetchAvatar(client));
 			}
+			Action::FetchLinkPreview { url } => {
+				let notify = inner.notifier();
+				self.runtime.spawn(async move {
+					let preview = crate::preview::fetch(&url).await;
+					if let Err(e) = &preview {
+						tracing::debug!(%url, %e, "no link preview");
+					}
+					let _ = notify.send(Notification::LinkPreview { url, preview });
+				});
+			}
 			Action::FetchIcon { connection, icon } => {
 				inner.send(connection, Command::FetchIcon(icon));
 			}

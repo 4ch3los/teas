@@ -127,6 +127,8 @@ enum Command {
 		#[command(subcommand)]
 		action: AccountAction,
 	},
+	/// Show what a link preview would show for a web address.
+	Preview { url: String },
 }
 
 #[derive(Subcommand)]
@@ -280,6 +282,21 @@ fn main() -> Result<()> {
 			Ok(())
 		}
 		Command::Account { action } => account_command(&paths, cli.data_dir.as_deref(), action),
+		Command::Preview { url } => {
+			let runtime = tokio::runtime::Runtime::new()?;
+			let p = runtime
+				.block_on(teas_client::fetch_link_preview(&url))
+				.map_err(anyhow::Error::msg)?;
+			println!("site:        {}", p.site);
+			println!("title:       {}", p.title);
+			println!("description: {}", p.description);
+			let image = p.image.as_ref().map_or(0, |i| i.len());
+			println!(
+				"image:       {image} bytes{}",
+				if p.is_image { " (the link is a picture)" } else { "" }
+			);
+			Ok(())
+		}
 		Command::Search { query } => {
 			let db = Database::open(&paths.database_file())?;
 			for hit in db.search_messages(&query, 50)? {
@@ -984,6 +1001,7 @@ async fn connect(paths: Paths, resolver: Resolver, opts: ConnectOpts) -> Result<
 					| Notification::Voice(_)
 					| Notification::Avatar { .. }
 					| Notification::Icon { .. }
+					| Notification::LinkPreview { .. }
 					| Notification::Image { .. } => {}
 				}
 			}

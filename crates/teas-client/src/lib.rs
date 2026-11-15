@@ -15,6 +15,7 @@ mod identity;
 mod media;
 pub mod myteamspeak;
 mod notify;
+mod preview;
 mod replay;
 mod server_log;
 mod state;
@@ -30,6 +31,7 @@ pub use files::{FileEntry, TransferId, TransferInfo, TransferKind, TransferState
 pub use identity::{DEFAULT_LEVEL, Identities, IdentityError, IdentityInfo, ImportCandidate};
 pub use media::FIRST_SERVER_ICON;
 pub use notify::Notification;
+pub use preview::{LinkPreview, fetch as fetch_link_preview};
 pub use replay::{RecordedLine, Recording, ReplayError, redact_command};
 pub use state::{
 	ChannelInfo, ChannelKind, ChannelLifetime, ClientDetails, ClientInfo, ConnectionId,

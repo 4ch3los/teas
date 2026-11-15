@@ -77,6 +77,11 @@ pub enum Notification {
 		icon: u32,
 		data: Arc<[u8]>,
 	},
+	/// What a link shows ([`crate::Action::FetchLinkPreview`]), or why there is nothing.
+	LinkPreview {
+		url: String,
+		preview: Result<crate::LinkPreview, String>,
+	},
 	/// An image from the web was downloaded ([`crate::Action::FetchImage`]).
 	Image {
 		url: String,
@@ -118,7 +123,8 @@ impl Notification {
 			Notification::Transfer(t) => Some(t.connection),
 			Notification::OwnTalking { .. }
 			| Notification::Voice(_)
-			| Notification::Image { .. } => None,
+			| Notification::Image { .. }
+			| Notification::LinkPreview { .. } => None,
 		}
 	}
 }

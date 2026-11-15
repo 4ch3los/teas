@@ -842,6 +842,8 @@ export component AppWindow inherits Window {
     callback account-sync();
     callback account-sign-out();
     callback account-sync-on-start(bool);
+    callback delete-history();
+    in property <string> history-note;
     in property <[string]> recent-servers;
     in property <string> start-notice;
     in-out property <string> quick-address;
@@ -1588,6 +1590,8 @@ export component AppWindow inherits Window {
                 account-sync => { root.account-sync(); }
                 account-sign-out => { root.account-sign-out(); }
                 account-sync-on-start(on) => { root.account-sync-on-start(on); }
+                delete-history => { root.user-action(UserAction.delete-history, 0); }
+                history-note: root.history-note;
                 identity-create => { root.identity-create(); }
                 identity-import => { root.import-open(); }
                 identity-save(id, name, nickname) => { root.identity-save(id, name, nickname); }

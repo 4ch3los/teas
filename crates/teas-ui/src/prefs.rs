@@ -36,6 +36,7 @@ pub fn to_data(s: &Settings) -> SettingsData {
 		notify_private: s.notifications.private_messages,
 		notify_mentions: s.notifications.mentions,
 		store_history: s.privacy.store_history,
+		link_previews: s.privacy.load_remote_content,
 	}
 }
 
@@ -66,6 +67,7 @@ pub fn apply_data(d: &SettingsData, s: &mut Settings) {
 	s.notifications.private_messages = d.notify_private;
 	s.notifications.mentions = d.notify_mentions;
 	s.privacy.store_history = d.store_history;
+	s.privacy.load_remote_content = d.link_previews;
 }
 
 /// Name a key press as a shortcut, like `Alt+Space` or `Cmd+Shift+M`, in the form the

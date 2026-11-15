@@ -9,7 +9,7 @@
 //! the results are cached.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use slint::{Color, Image, Model, ModelNotify, ModelTracker, SharedString, StyledText};
@@ -35,6 +35,23 @@ pub struct RawMessage {
 /// (for example while remote content is disabled in the privacy settings).
 pub type ImageResolver = Box<dyn Fn(&str) -> Option<Image>>;
 
+/// Asks for a link's preview (the UI passes it on to the client).
+pub type PreviewRequester = Box<dyn Fn(&str)>;
+
+/// What a link shows, decoded for the view.
+#[derive(Clone, Debug, Default)]
+pub struct Preview {
+	pub title: String,
+	pub description: String,
+	pub site: String,
+	pub image: Option<Image>,
+	/// The link is a picture: shown inline instead of as a card.
+	pub is_image: bool,
+}
+
+/// Links previewed per message, at most.
+const PREVIEWS_PER_MESSAGE: usize = 2;
+
 /// Messages closer together than this from the same sender share one header.
 const GROUP_GAP_MS: i64 = 5 * 60 * 1000;
 const CACHE_LIMIT: usize = 4000;
@@ -42,6 +59,8 @@ const CACHE_LIMIT: usize = 4000;
 struct Entry {
 	msg: RawMessage,
 	parts: Vec<Part>,
+	/// Links that may get a preview row.
+	links: Vec<String>,
 }
 
 impl Entry {
@@ -50,23 +69,47 @@ impl Entry {
 		if parts.is_empty() {
 			parts.push(Part::Text(String::new()));
 		}
-		Self { msg, parts }
+		let links =
+			if msg.event { Vec::new() } else { bbcode::links(&msg.body, PREVIEWS_PER_MESSAGE) };
+		Self { msg, parts, links }
 	}
 }
 
 #[derive(Default)]
 struct Data {
 	entries: Vec<Entry>,
-	/// (entry index, part index) per list row.
+	/// (entry index, part index) per list row. Part indexes past the message's parts are
+	/// its link previews, in the order of `shown_links`.
 	rows: Vec<(u32, u16)>,
+	/// Arrived previews; `None` when a link has nothing to show.
+	previews: HashMap<String, Option<Preview>>,
+	/// Link previews are allowed (privacy settings).
+	enabled: bool,
 }
 
 impl Data {
+	/// The links of an entry that have a preview to show.
+	fn shown_links<'a>(&'a self, e: &'a Entry) -> impl Iterator<Item = &'a String> + 'a {
+		e.links
+			.iter()
+			.filter(move |l| self.enabled && matches!(self.previews.get(*l), Some(Some(_))))
+	}
+
+	fn row_count_of(&self, e: &Entry) -> usize {
+		e.parts.len() + self.shown_links(e).count()
+	}
+
 	fn rebuild_rows(&mut self) {
-		self.rows.clear();
+		let mut rows = Vec::with_capacity(self.rows.len());
 		for (i, e) in self.entries.iter().enumerate() {
-			self.rows.extend((0..e.parts.len()).map(|p| (i as u32, p as u16)));
+			rows.extend((0..self.row_count_of(e)).map(|p| (i as u32, p as u16)));
 		}
+		self.rows = rows;
+	}
+
+	fn rows_of_entry(&self, entry: &Entry, index: u32) -> std::ops::Range<usize> {
+		let start = self.rows.partition_point(|(e, _)| *e < index);
+		start..start + self.row_count_of(entry)
 	}
 }
 
@@ -76,6 +119,9 @@ pub struct ChatModel {
 	notify: ModelNotify,
 	dark: Cell<bool>,
 	resolve_image: ImageResolver,
+	request_preview: RefCell<Option<PreviewRequester>>,
+	/// Links asked for, to ask once.
+	requested: RefCell<HashSet<String>>,
 }
 
 impl ChatModel {
@@ -86,7 +132,92 @@ impl ChatModel {
 			notify: ModelNotify::default(),
 			dark: Cell::new(false),
 			resolve_image,
+			request_preview: RefCell::new(None),
+			requested: RefCell::new(HashSet::new()),
 		})
+	}
+
+	/// Where to ask for previews of links that come into view.
+	pub fn set_preview_requester(&self, request: PreviewRequester) {
+		*self.request_preview.borrow_mut() = Some(request);
+	}
+
+	/// Turn link previews on or off (privacy settings).
+	pub fn set_previews_enabled(&self, enabled: bool) {
+		{
+			let mut d = self.data.borrow_mut();
+			if d.enabled == enabled {
+				return;
+			}
+			d.enabled = enabled;
+			d.rebuild_rows();
+		}
+		self.cache.borrow_mut().clear();
+		self.notify.reset();
+	}
+
+	/// A preview arrived (or there is none): add its row under the messages with the link,
+	/// and show it in place of `[img]` links to it.
+	pub fn preview_ready(&self, url: &str, preview: Option<Preview>) {
+		let mut changes: Vec<(usize, bool)> = Vec::new();
+		{
+			let mut d = self.data.borrow_mut();
+			d.previews.insert(url.to_string(), preview);
+			if !d.enabled {
+				return;
+			}
+			d.rebuild_rows();
+			let d = &*d;
+			let mut cache = self.cache.borrow_mut();
+			for (i, e) in d.entries.iter().enumerate() {
+				let card = e.links.iter().position(|l| l == url);
+				let picture =
+					e.parts.iter().position(|p| matches!(p, Part::Image { url: u } if u == url));
+				if card.is_none() && picture.is_none() {
+					continue;
+				}
+				// Rows of this message shift and its last row changes: render it again.
+				let rows = d.rows_of_entry(e, i as u32);
+				for p in 0..rows.len() as u16 + 1 {
+					cache.remove(&(e.msg.id, p));
+				}
+				if let Some(k) = card {
+					let shown = d.shown_links(e).position(|l| *l == e.links[k]);
+					if let Some(shown) = shown {
+						let row = rows.start + e.parts.len() + shown;
+						changes.extend((rows.start..row).map(|r| (r, false)));
+						changes.push((row, true));
+						changes.extend((row + 1..rows.end).map(|r| (r, false)));
+						continue;
+					}
+				}
+				changes.extend(rows.map(|r| (r, false)));
+			}
+		}
+		for (row, added) in changes {
+			if added {
+				self.notify.row_added(row, 1);
+			} else {
+				self.notify.row_changed(row);
+			}
+		}
+	}
+
+	/// Ask for previews of a message's links and pictures that are not known yet.
+	fn want_previews(&self, d: &Data, e: &Entry) {
+		if !d.enabled {
+			return;
+		}
+		let Some(request) = &*self.request_preview.borrow() else { return };
+		let pictures = e.parts.iter().filter_map(|p| match p {
+			Part::Image { url } => Some(url),
+			_ => None,
+		});
+		for url in e.links.iter().chain(pictures) {
+			if !d.previews.contains_key(url) && self.requested.borrow_mut().insert(url.clone()) {
+				request(url);
+			}
+		}
 	}
 
 	/// Re-render code highlighting for a light or dark theme.
@@ -131,7 +262,7 @@ impl ChatModel {
 			let entry = Entry::new(message);
 			let index = d.entries.len() as u32;
 			let first_row = d.rows.len();
-			let count = entry.parts.len();
+			let count = d.row_count_of(&entry);
 			d.rows.extend((0..count).map(|p| (index, p as u16)));
 			d.entries.push(entry);
 			(first_row, count)
@@ -165,6 +296,9 @@ impl ChatModel {
 	fn render(&self, d: &Data, entry_index: usize, part_index: usize) -> MessageItem {
 		let entry = &d.entries[entry_index];
 		let m = &entry.msg;
+		if part_index == 0 {
+			self.want_previews(d, entry);
+		}
 		let show_header = part_index == 0
 			&& !m.event
 			&& (entry_index == 0 || {
@@ -179,12 +313,36 @@ impl ChatModel {
 			avatar_color: avatar_color(&m.sender),
 			time: format_time(m.sent_at).into(),
 			show_header,
-			last: part_index + 1 == entry.parts.len(),
+			last: part_index + 1 == d.row_count_of(entry),
 			own: m.own,
 			event: m.event,
 			..Default::default()
 		};
-		match &entry.parts[part_index] {
+		let Some(part) = entry.parts.get(part_index) else {
+			// A link preview.
+			let shown: Vec<&String> = d.shown_links(entry).collect();
+			let Some(url) = shown.get(part_index - entry.parts.len()) else { return item };
+			let Some(Some(p)) = d.previews.get(*url) else { return item };
+			item.link = url.as_str().into();
+			match (&p.image, p.is_image) {
+				(Some(image), true) => {
+					item.kind = SegmentKind::Image;
+					item.image = image.clone();
+					item.plain = format!("picture from {}", p.site).into();
+				}
+				_ => {
+					item.kind = SegmentKind::Preview;
+					item.title = p.title.as_str().into();
+					item.description = p.description.as_str().into();
+					item.site = p.site.as_str().into();
+					item.has_image = p.image.is_some();
+					item.image = p.image.clone().unwrap_or_default();
+					item.plain = format!("{}: {}", p.site, p.title).into();
+				}
+			}
+			return item;
+		};
+		match part {
 			Part::Text(md) => set_text(&mut item, md),
 			Part::Code { language, code } => {
 				item.kind = SegmentKind::Code;
@@ -193,8 +351,12 @@ impl ChatModel {
 				item.plain = code.as_str().into();
 				item.language = language.as_str().into();
 			}
-			Part::Image { url } => match (self.resolve_image)(url) {
+			Part::Image { url } => match (self.resolve_image)(url).or_else(|| {
+				let p = d.previews.get(url)?.as_ref()?;
+				p.image.clone().filter(|_| d.enabled && p.is_image)
+			}) {
 				Some(image) => {
+					item.link = url.as_str().into();
 					item.kind = SegmentKind::Image;
 					item.image = image;
 					item.plain = "image".into();
@@ -378,5 +540,44 @@ mod tests {
 		let m = ChatModel::new(Box::new(|_| None));
 		m.replace(vec![RawMessage { body: "[img]https://x/y.png[/img]".into(), ..msg(1, "a", 0) }]);
 		assert_eq!(m.row_data(0).unwrap().kind, SegmentKind::Text);
+	}
+
+	#[test]
+	fn previews_add_rows_when_allowed() {
+		let asked = Rc::new(RefCell::new(Vec::new()));
+		let m = ChatModel::new(Box::new(|_| None));
+		let log = asked.clone();
+		m.set_preview_requester(Box::new(move |u| log.borrow_mut().push(u.to_string())));
+		let body = "see https://a.example/x and [img]https://b.example/p.png[/img]";
+		m.replace(vec![RawMessage { body: body.into(), ..msg(1, "a", 0) }, msg(2, "a", 1)]);
+		let _ = rows(&m);
+		assert!(asked.borrow().is_empty(), "nothing is fetched while previews are off");
+
+		m.set_previews_enabled(true);
+		let before = m.row_count();
+		let _ = rows(&m);
+		assert_eq!(*asked.borrow(), ["https://a.example/x", "https://b.example/p.png"]);
+		let _ = rows(&m);
+		assert_eq!(asked.borrow().len(), 2, "each link is asked for once");
+
+		let card =
+			Preview { title: "A page".into(), site: "a.example".into(), ..Default::default() };
+		m.preview_ready("https://a.example/x", Some(card));
+		assert_eq!(m.row_count(), before + 1);
+		let r = rows(&m);
+		let i = r.iter().position(|r| r.kind == SegmentKind::Preview).unwrap();
+		assert_eq!((r[i].title.as_str(), r[i].link.as_str()), ("A page", "https://a.example/x"));
+		assert!(r[i].last && !r[i - 1].last, "the card ends the message");
+
+		// A link with nothing to show adds nothing; turning previews off hides the card.
+		m.preview_ready("https://b.example/p.png", None);
+		assert_eq!(m.row_count(), before + 1);
+		m.set_previews_enabled(false);
+		assert_eq!(m.row_count(), before);
+
+		// New messages with a known link get the card right away.
+		m.set_previews_enabled(true);
+		m.push(RawMessage { body: "again https://a.example/x".into(), ..msg(3, "b", 2) });
+		assert_eq!(m.row_count(), before + 3);
 	}
 }

@@ -76,6 +76,8 @@ export enum UserAction {
     new-folder,
     rename-file,
     delete-file,
+    // Settings → Privacy.
+    delete-history,
     // Our own profile.
     edit-description,
     choose-avatar,
@@ -102,7 +104,7 @@ export struct PromptInfo {
     choice: int,
 }
 
-export enum SegmentKind { text, code, image }
+export enum SegmentKind { text, code, image, preview }
 
 // One row of the chat list: one piece of a message (formatted text, a highlighted code
 // block or an inline image). A message with several pieces spans several rows; only the
@@ -127,6 +129,14 @@ export struct MessageItem {
     // A line about something that happened (a client connected, switched channels, ...):
     // drawn small and dim, with its time, and without a sender.
     event: bool,
+    // Pictures and link previews: where clicking leads.
+    link: string,
+    // Link previews: the page's title, description and site, and whether `image` holds
+    // its picture.
+    title: string,
+    description: string,
+    site: string,
+    has-image: bool,
 }
 
 export enum LinkState { connecting, connected, reconnecting, failed, offline }
@@ -391,6 +401,8 @@ export struct SettingsData {
     notify-private: bool,
     notify-mentions: bool,
     store-history: bool,
+    // Load link previews and pictures from links.
+    link-previews: bool,
 }
 
 // One row of the file browser.

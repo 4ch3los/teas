@@ -88,7 +88,8 @@ Started 15 November 2026; inventory and details in `docs/phase-4.md`.
 | Identities and account | Identity manager in settings, import from the official client, myTeamSpeak sign-in and sync |
 | Files | Channel file browser (folders, upload, download, rename, delete), transfer list with pause, resume and cancel, drop to upload; `scripts/e2e-files.sh` passes |
 | Icons and avatars | Channel, group and client icons (server icons downloaded through a queue, default group ids drawn by Teas), avatar pictures in the tree |
-| Open | Link previews, privacy and spoken notifications, command palette, default channel picker |
+| Link previews and privacy | Preview cards and pictures from links (opt-in, local addresses refused), a Privacy page with the history switch and deleting the history |
+| Open | Spoken notifications, command palette, default channel picker |
 
 ### Next steps
 

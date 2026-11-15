@@ -429,7 +429,11 @@ impl Ui {
 			return;
 		}
 		self.open_settings();
-		w.set_settings_page(if what == "account" { 5 } else { 4 });
+		w.set_settings_page(match what {
+			"account" => 5,
+			"privacy" => 6,
+			_ => 4,
+		});
 		match what {
 			"import" => self.import_open(),
 			// Imports everything the import sheet finds.

@@ -24,6 +24,7 @@ impl Ui {
 			w.set_audio_error("Voice is off (started with --no-audio).".into());
 		}
 		self.apply_hotkeys();
+		self.chat.set_previews_enabled(settings.privacy.load_remote_content);
 		if may_show_first_run && !settings.first_run_done {
 			w.set_first_run(true);
 		}
@@ -97,9 +98,46 @@ impl Ui {
 		if after.hotkeys != before.hotkeys {
 			self.apply_hotkeys();
 		}
+		if after.privacy.load_remote_content != before.privacy.load_remote_content {
+			self.chat.set_previews_enabled(after.privacy.load_remote_content);
+		}
 		if after.nickname != before.nickname && !after.nickname.is_empty() {
 			w.set_quick_nickname(after.nickname.as_str().into());
 		}
+	}
+
+	pub(crate) fn confirm_delete_history(&self) {
+		let Some(w) = self.window() else { return };
+		w.set_prompt(crate::PromptInfo {
+			action: crate::UserAction::DeleteHistory,
+			title: "Delete the message history?".into(),
+			message: "Every stored message of every server is deleted from this device. This cannot be undone.".into(),
+			no_field: true,
+			confirm: "Delete".into(),
+			danger: true,
+			..Default::default()
+		});
+		w.set_prompting(true);
+	}
+
+	pub(crate) fn delete_history(&self) {
+		if let Some(w) = self.window() {
+			w.set_history_note("Deleting…".into());
+		}
+		self.store_in_background(
+			|s| s.db.lock().unwrap().delete_all_messages(),
+			|ui, result| {
+				let note = match result {
+					Ok(0) => "There was no stored history.".to_string(),
+					Ok(1) => "Deleted 1 message.".to_string(),
+					Ok(n) => format!("Deleted {n} messages."),
+					Err(e) => format!("Cannot delete the history: {e}"),
+				};
+				if let Some(w) = ui.window() {
+					w.set_history_note(note.into());
+				}
+			},
+		);
 	}
 
 	pub(crate) fn finish_first_run(&self) {

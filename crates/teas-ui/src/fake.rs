@@ -481,6 +481,25 @@ pub fn files(path: &str) -> Vec<teas_client::FileEntry> {
 	}
 }
 
+/// What the demo's links show.
+pub fn preview(url: &str) -> Option<crate::chat_model::Preview> {
+	let host = url.split("://").nth(1)?.split('/').next()?.trim_start_matches("www.");
+	let n = url.bytes().map(u32::from).sum::<u32>();
+	Some(crate::chat_model::Preview {
+		title: match n % 3 {
+			0 => "Patch notes: the raid season starts Friday".into(),
+			1 => "How we keep voice latency under 40 ms".into(),
+			_ => "Map pack v3 — download and install guide".into(),
+		},
+		description: "Everything that changed, what it means for your team, and the three \
+			settings worth checking before you log in tonight."
+			.into(),
+		site: host.to_string(),
+		image: demo_image(&format!("teas-demo://image/{n}")),
+		is_image: false,
+	})
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;

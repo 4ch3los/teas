@@ -63,6 +63,7 @@ impl Ui {
 				self.refresh_tree();
 			}
 			UserAction::BrowseFiles => self.browse_files(channel),
+			UserAction::DeleteHistory => self.confirm_delete_history(),
 			UserAction::NewFolder => self.file_prompt(UserAction::NewFolder, &Default::default()),
 			UserAction::RenameFile | UserAction::DeleteFile => {}
 			UserAction::CreateChannel => self.new_channel(channel),
@@ -139,6 +140,7 @@ impl Ui {
 		match action {
 			UserAction::DeleteChannel => return self.delete_channel(id as u64),
 			UserAction::EditDescription => return self.set_description(text),
+			UserAction::DeleteHistory => return self.delete_history(),
 			UserAction::NewFolder | UserAction::RenameFile | UserAction::DeleteFile => {
 				return self.file_prompt_confirmed(action, text);
 			}

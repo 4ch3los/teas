@@ -426,7 +426,7 @@ impl Media {
 }
 
 /// Decode a PNG or JPEG picture.
-fn decode(data: &[u8]) -> Option<Image> {
+pub(crate) fn decode(data: &[u8]) -> Option<Image> {
 	let picture = image::load_from_memory(data)
 		.map_err(|e| tracing::debug!(%e, "cannot read picture"))
 		.ok()?;

@@ -102,15 +102,93 @@ component MessageRow inherits HorizontalLayout {
         if msg.kind == SegmentKind.image: HorizontalLayout {
             alignment: start;
             Rectangle {
+                // Fit 320 × 240 at the picture's own aspect ratio, never larger than it is.
+                property <float> ratio: msg.image.height / max(1, msg.image.width);
+                width: min(320px, max(1, msg.image.width) * 1px, 240px / max(0.01, self.ratio));
+                height: self.width * self.ratio;
                 border-radius: 8px;
                 clip: true;
-                max-width: 320px;
-                max-height: 240px;
                 Image {
+                    width: parent.width;
+                    height: parent.height;
                     source: msg.image;
                     image-fit: contain;
                     accessible-role: image;
                     accessible-label: "Image from " + root.msg.sender;
+                }
+                if msg.link != "": TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.link-clicked(msg.link); }
+                }
+            }
+        }
+
+        // What a link shows: site, title, description and the page's picture.
+        if msg.kind == SegmentKind.preview: HorizontalLayout {
+            alignment: start;
+            padding-top: 2px;
+            card := Rectangle {
+                preferred-width: 460px;
+                max-width: 460px;
+                border-radius: 8px;
+                clip: true;
+                background: card-ta.has-hover ? Theme.hover : Theme.raised;
+                border-width: 1px;
+                border-color: Theme.border;
+                accessible-role: button;
+                accessible-label: msg.site + ": " + msg.title;
+                accessible-description: msg.description;
+                accessible-action-default => { root.link-clicked(msg.link); }
+                card-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.link-clicked(msg.link); }
+                }
+                HorizontalLayout {
+                    Rectangle { width: 3px; background: Theme.accent-line; }
+                    VerticalLayout {
+                        padding: 10px;
+                        padding-left: 11px;
+                        spacing: 3px;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: msg.site;
+                            color: Theme.dim-text;
+                            font-size: 11.5px;
+                            overflow: elide;
+                        }
+                        if msg.title != "": Text {
+                            text: msg.title;
+                            color: Theme.link;
+                            font-weight: 600;
+                            wrap: word-wrap;
+                        }
+                        // At most about three lines.
+                        if msg.description != "": Rectangle {
+                            height: min(52px, description.preferred-height);
+                            clip: true;
+                            description := Text {
+                                y: 0;
+                                height: self.preferred-height;
+                                width: parent.width;
+                                text: msg.description;
+                                color: Theme.muted-text;
+                                font-size: 12.5px;
+                                wrap: word-wrap;
+                                vertical-alignment: top;
+                            }
+                        }
+                    }
+                    if msg.has-image: Rectangle {
+                        width: 88px;
+                        clip: true;
+                        Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: msg.image;
+                            image-fit: cover;
+                            accessible-role: none;
+                        }
+                    }
                 }
             }
         }

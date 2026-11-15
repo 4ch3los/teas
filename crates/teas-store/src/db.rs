@@ -402,6 +402,16 @@ impl Database {
 		Ok(self.conn.last_insert_rowid())
 	}
 
+	/// Delete the whole message history, with its search index. Returns how many messages
+	/// went.
+	pub fn delete_all_messages(&self) -> Result<usize> {
+		let n = self.conn.execute("DELETE FROM messages", [])?;
+		// Rebuild the external-content index from the now empty table and give the space back.
+		self.conn.execute("INSERT INTO messages_fts(messages_fts) VALUES ('rebuild')", [])?;
+		self.conn.execute_batch("VACUUM")?;
+		Ok(n)
+	}
+
 	/// The newest `limit` messages of a chat older than `before_id` (all if `None`),
 	/// returned oldest first. Used to load older history on demand while scrolling up.
 	pub fn messages(
@@ -662,6 +672,10 @@ mod tests {
 		// FTS operators in user input must not break the query.
 		assert!(db.search_messages("\"AND OR (", 10).is_ok());
 		assert!(db.search_messages("   ", 10).unwrap().is_empty());
+
+		assert_eq!(db.delete_all_messages().unwrap(), 4);
+		assert!(db.search_messages("quick", 10).unwrap().is_empty());
+		assert!(db.messages("srv", ChatKind::Channel, "1", None, 10).unwrap().is_empty());
 	}
 
 	#[test]
