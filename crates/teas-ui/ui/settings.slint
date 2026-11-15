@@ -1,5 +1,5 @@
 import { ComboBox, Slider, Switch, ScrollView } from "std-widgets.slint";
-import { SettingsData, IdentityItem, AccountState } from "types.slint";
+import { SettingsData, IdentityItem, AccountState, SoundEventItem } from "types.slint";
 import { IdentitiesPage } from "identities.slint";
 import { AccountPage } from "account.slint";
 import { Theme, Icons } from "theme.slint";
@@ -255,6 +255,14 @@ export component SettingsView inherits Rectangle {
     callback account-sign-out();
     callback account-sync-on-start(bool);
     callback delete-history();
+    // Sounds: the packs to choose from, a note about the chosen one, and the events.
+    in property <[string]> sound-packs;
+    in property <string> sound-note;
+    in property <[SoundEventItem]> sound-events;
+    in property <bool> can-pick-files;
+    callback sound-test();
+    callback sound-add-pack();
+    callback sound-event-toggled(string, bool);
     // What deleting the history did, shown under the button.
     in property <string> history-note;
 
@@ -628,6 +636,62 @@ export component SettingsView inherits Rectangle {
                                 toggled => {
                                     root.data.notify-mentions = self.checked;
                                     root.changed();
+                                }
+                            }
+                        }
+                    }
+                    if root.page == 3: Group {
+                        title: "SOUNDS";
+                        Row {
+                            label: "Sound pack";
+                            hint: root.sound-note != "" ? root.sound-note : "Teas sounds, spoken lines, a TeamSpeak 3 pack or a sound theme.";
+                            ComboBox {
+                                width: root.touch ? 170px : 260px;
+                                model: root.sound-packs;
+                                current-index: root.data.sound-pack;
+                                selected => {
+                                    root.data.sound-pack = self.current-index;
+                                    root.changed();
+                                }
+                            }
+                        }
+                        Line { }
+                        Row {
+                            label: "Volume";
+                            Slider {
+                                width: root.touch ? 140px : 200px;
+                                minimum: 0;
+                                maximum: 100;
+                                value: root.data.sound-volume;
+                                released => { root.changed(); }
+                                changed(v) => { root.data.sound-volume = v; }
+                            }
+                            PushButton {
+                                text: "Test";
+                                touch: root.touch;
+                                clicked => { root.sound-test(); }
+                            }
+                        }
+                        if root.can-pick-files: Line { }
+                        if root.can-pick-files: Row {
+                            label: "Other pack";
+                            hint: "A folder with a TeamSpeak 3 settings.ini or a freedesktop.org index.theme.";
+                            PushButton {
+                                text: "Choose folder…";
+                                touch: root.touch;
+                                clicked => { root.sound-add-pack(); }
+                            }
+                        }
+                    }
+                    if root.page == 3: Group {
+                        title: "PLAY FOR";
+                        for e[i] in root.sound-events: VerticalLayout {
+                            if i > 0: Line { }
+                            Row {
+                                label: e.label;
+                                Switch {
+                                    checked: e.on;
+                                    toggled => { root.sound-event-toggled(e.name, self.checked); }
                                 }
                             }
                         }

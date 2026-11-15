@@ -440,6 +440,7 @@ impl Ui {
 		w.set_settings_page(match what {
 			"account" => 5,
 			"privacy" => 6,
+			"notifications" => 3,
 			_ => 4,
 		});
 		match what {

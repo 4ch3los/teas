@@ -258,6 +258,58 @@ async fn server_chat_logs_what_happens() {
 	r.client.chats(r.id, |c| assert_eq!(c.unread(&ChatKey::Server), 0)).unwrap();
 }
 
+impl Replayed {
+	/// The sound events, by their TeamSpeak 3 sound pack names.
+	fn sounds(&self) -> Vec<&'static str> {
+		self.notifications
+			.iter()
+			.filter_map(|n| match n {
+				Notification::Sound(e) => Some(e.name),
+				_ => None,
+			})
+			.collect()
+	}
+}
+
+#[tokio::test]
+async fn sound_events_match_teamspeak_packs() {
+	let sounds = replay(CHAT).sounds();
+	// Same story as the server chat above, plus the chat messages and the poke.
+	for expected in [
+		"CONNECTION_CONNECTED",
+		"CLIENT_CONNECTION_CONNECTED_CURRENT_CHANNEL",
+		"YOU_SWITCHED_CHANNEL",
+		// Alice had already left Bob's channel when he went out of view.
+		"CLIENT_SWITCHED_TO_OTHER_CHANNEL_DISAPPEARS",
+		"CHAT_RECEIVED_MESSAGE_CHANNEL",
+		"OTHER_RECEIVED_POKE",
+	] {
+		assert!(sounds.contains(&expected), "{expected} missing from {sounds:?}");
+	}
+	let r = replay(CHAT);
+	let joined = r
+		.notifications
+		.iter()
+		.find_map(|n| match n {
+			Notification::Sound(e) if e.name == "CLIENT_CONNECTION_CONNECTED_CURRENT_CHANNEL" => {
+				Some(e.clone())
+			}
+			_ => None,
+		})
+		.unwrap();
+	assert_eq!((joined.client.as_str(), joined.server.as_str()), ("Bob", "TeamSpeak ]I[ Server"));
+	assert_eq!(joined.connection, Some(r.id));
+	assert!(
+		!sounds.contains(&"CHANNEL_CREATED_BY_OTHER"),
+		"channels listed at connect were not created"
+	);
+
+	assert!(replay(ADMIN).sounds().contains(&"YOU_WERE_MOVED_TO_DIFFERENT_CHANNEL"));
+	assert!(replay(KICKED).sounds().contains(&"YOU_WERE_KICKED_FROM_SERVER"));
+	assert!(replay(BANNED).sounds().contains(&"YOU_WERE_BANNED"));
+	assert!(replay(SHUTDOWN).sounds().contains(&"CONNECTION_LOST_CONNECTION"));
+}
+
 #[tokio::test]
 async fn poke_and_rejected_password() {
 	let r = replay(CHAT);

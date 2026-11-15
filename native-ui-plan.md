@@ -90,7 +90,8 @@ Started 15 November 2026; inventory and details in `docs/phase-4.md`.
 | Icons and avatars | Channel, group and client icons (server icons downloaded through a queue, default group ids drawn by Teas), avatar pictures in the tree |
 | Link previews and privacy | Preview cards and pictures from links (opt-in, local addresses refused), a Privacy page with the history switch and deleting the history |
 | Command palette | ⌘K: actions, settings pages, channels, users, chats, tabs and bookmarks, narrowed as you type |
-| Open | Spoken notifications, default channel picker |
+| Sounds and speech | Sound packs (Teas's own chimes and spoken lines, TeamSpeak 3 packs, freedesktop.org sound themes), per-event switches, system speech |
+| Open | Default channel picker |
 
 ### Next steps
 

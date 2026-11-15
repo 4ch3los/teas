@@ -25,6 +25,27 @@ pub struct Settings {
 	pub hotkeys: HotkeySettings,
 	pub notifications: NotificationSettings,
 	pub account: AccountSettings,
+	pub sounds: SoundSettings,
+}
+
+/// Notification sounds and spoken lines.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SoundSettings {
+	/// `teas` (Teas's own sounds), `teas-speech` (spoken lines), `off`, or the folder of a
+	/// sound pack: a TeamSpeak 3 pack (`settings.ini`) or a freedesktop.org sound theme
+	/// (`index.theme`).
+	pub pack: String,
+	/// 0.0..=1.0.
+	pub volume: f32,
+	/// Events (by their TeamSpeak 3 names) that stay quiet whatever the pack says.
+	pub muted_events: Vec<String>,
+}
+
+impl Default for SoundSettings {
+	fn default() -> Self {
+		Self { pack: "teas".into(), volume: 0.7, muted_events: Vec::new() }
+	}
 }
 
 /// The myTeamSpeak account, as far as it can be shown without the keychain. Its keys and
@@ -162,6 +183,7 @@ impl Default for Settings {
 			hotkeys: HotkeySettings::default(),
 			notifications: NotificationSettings::default(),
 			account: AccountSettings::default(),
+			sounds: SoundSettings::default(),
 		}
 	}
 }

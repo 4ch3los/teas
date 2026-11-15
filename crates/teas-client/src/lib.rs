@@ -18,6 +18,7 @@ mod notify;
 mod preview;
 mod replay;
 mod server_log;
+mod sound_event;
 mod state;
 pub mod teamspeak;
 mod voice;
@@ -33,6 +34,7 @@ pub use media::FIRST_SERVER_ICON;
 pub use notify::Notification;
 pub use preview::{LinkPreview, fetch as fetch_link_preview};
 pub use replay::{RecordedLine, Recording, ReplayError, redact_command};
+pub use sound_event::SoundEvent;
 pub use state::{
 	ChannelInfo, ChannelKind, ChannelLifetime, ClientDetails, ClientInfo, ConnectionId,
 	ConnectionStatus, GroupInfo, ServerInfo, ServerState, SpacerAlign, TreeRow, parse_spacer,

@@ -1002,6 +1002,7 @@ async fn connect(paths: Paths, resolver: Resolver, opts: ConnectOpts) -> Result<
 					| Notification::Avatar { .. }
 					| Notification::Icon { .. }
 					| Notification::LinkPreview { .. }
+					| Notification::Sound(_)
 					| Notification::Image { .. } => {}
 				}
 			}

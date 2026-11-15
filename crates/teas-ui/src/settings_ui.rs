@@ -79,9 +79,16 @@ impl Ui {
 		let Some(w) = self.window() else { return };
 		let before = self.settings.borrow().clone();
 		let mut after = before.clone();
-		prefs::apply_data(&w.get_settings(), &mut after);
+		let data = w.get_settings();
+		prefs::apply_data(&data, &mut after);
+		if let Some(id) = self.sound_pack_id(data.sound_pack) {
+			after.sounds.pack = id;
+		}
 		if after == before {
 			return;
+		}
+		if after.sounds.pack != before.sounds.pack {
+			self.load_sound_pack(after.sounds.pack.clone());
 		}
 		*self.settings.borrow_mut() = after.clone();
 		self.with_store(|s| s.save_settings(&after));

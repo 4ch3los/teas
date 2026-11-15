@@ -96,6 +96,11 @@ impl AudioEngine {
 		self.mixer.lock().unwrap().push(id, packet)
 	}
 
+	/// Play a notification sound.
+	pub fn play_cue(&self, cue: crate::Cue, gain: f32) {
+		self.mixer.lock().unwrap().play_cue(cue, gain);
+	}
+
 	pub fn mixer(&self) -> MutexGuard<'_, Mixer> {
 		self.mixer.lock().unwrap()
 	}

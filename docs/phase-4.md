@@ -22,7 +22,7 @@ Every v1 item of section 5 that phases 1–3 did not finish, checked against the
 | Files | Channel file browser: list, upload, download, rename, delete, create folder | **Done** (below) |
 | Files | Transfer list with progress, pause and resume; drag and drop upload | **Done** (below); uploading on phones open (no file picker there yet) |
 | Connecting / Application | Identities in settings (create, import, export, rename, delete, raise level); bookmark identity and default channel pickers | **Done** for identities and the bookmark identity picker (below); default channel picker open |
-| Application | Privacy settings (link previews, history); spoken notifications (`tts`) | Privacy **done** (below); spoken notifications open |
+| Application | Privacy settings (link previews, history); spoken notifications (`tts`) | **Done** (below): privacy, and sound packs with spoken lines |
 | Application | Command palette | **Done** (below) |
 | Connecting | myTeamSpeak account: sign in, sync identities and bookmarks (with folders) to the start screen | **Done** (below), read-only |
 
@@ -412,3 +412,69 @@ through the same callbacks as the buttons, so they behave the same.
 `jo ar` (channels), and `mute` on a phone (only "Mute microphone"). iOS type-checks.
 **Not yet checked by hand:** the keyboard in the running app (⌘K from the message field,
 arrows, Return).
+
+## Sound packs and spoken notifications (15 November 2026)
+
+Every event can play a sound, be spoken, or stay quiet, as the chosen pack says. Events
+carry the names TeamSpeak 3 sound packs use (`OTHER_RECEIVED_POKE`,
+`CLIENT_SWITCHED_TO_CURRENT_CHANNEL_APPEARS` …; "current channel" is ours, "appears" and
+"disappears" mean coming from or going to a channel we cannot see), so TeamSpeak's own
+`settings.ini` packs work as they are.
+
+**Client.** [`sound_event.rs`](../crates/teas-client/src/sound_event.rs) names book events
+next to the server-chat lines: clients connecting, leaving, losing the connection,
+switching, being moved, kicked or banned (relative to our channel), our own switches,
+moves, kicks and bans, channels created or deleted (not those listed while connecting);
+the connection adds connected, disconnected and connection lost, and chat messages
+(received and sent, per kind) and pokes. They arrive as `Notification::Sound` with the
+client, channel and server names for spoken lines.
+
+**Audio.** [`cue.rs`](../crates/teas-audio/src/cue.rs) decodes WAV (`hound`) and Ogg Vorbis
+(`lewton`), any channel count and rate, to stereo 48 kHz (linear resampling; at most 12 s),
+and makes Teas's own sounds: eight short sine chimes (up, down, pop, poke, alert, click,
+done, whisper) computed in code, so they carry no one else's licence. The mixer plays up
+to four sounds over the voices, also while the speakers are muted (muting is about voices,
+and "sound muted" is itself a notification). [`speech.rs`](../crates/teas-audio/src/speech.rs)
+speaks with AVSpeechSynthesizer on macOS and iOS (queued), `spd-say` or `espeak-ng` on
+Linux and System.Speech through PowerShell on Windows (no build-time dependencies; silent
+when the tool is missing; the last two are compile-checked by CI only).
+
+**Packs.** [`sound_packs.rs`](../crates/teas-ui/src/sound_packs.rs):
+- Teas's own: "Teas sounds" (the default), "Teas speech" (spoken lines written for Teas,
+  with `${clientname}`, `${channelname}`, `${servername}`), "Off". Busy events (channel and
+  server messages) stay quiet in both.
+- TeamSpeak 3 packs: `[info] name` and `[soundfiles]` with `play("file.wav")`,
+  `say("text")` or nothing per event; `${clientType}` in file names is `neutral` (Teas has
+  no contacts). Found in the installed client (macOS `/Applications/TeamSpeak 3
+  Client.app/…/sound`, Windows `Program Files`, Linux `/opt/teamspeak3-client`) and the
+  user's TeamSpeak folder; Teas ships none of them, it only reads what is installed.
+- freedesktop.org sound themes (the open Sound Theme Specification): `index.theme` with
+  `Directories`, `Inherits` and stereo profiles, files `.oga`, `.ogg`, `.wav` or
+  `.disabled` (silent on purpose), names shortened at dashes when missing, as the spec
+  says. Teas looks up names of the Sound Naming Specification (`service-login`,
+  `service-logout`, `message-new-instant`, `phone-incoming-call`, `bell`, `complete`,
+  `dialog-warning`, `dialog-error` …) and names of its own a theme may add:
+  `teas-client-joined`, `teas-client-left`, `teas-poke`, `teas-kicked`, `teas-muted`,
+  `teas-unmuted`. Found in `~/.local/share/sounds` and the `XDG_DATA_DIRS` on Linux.
+- Any folder holding either kind (Choose folder…, desktop), and the `sounds` folder next
+  to Teas's settings file for packs put there by hand.
+
+**UI.** [`sounds_ui.rs`](../crates/teas-ui/src/sounds_ui.rs). Settings → Notifications →
+Sounds: the pack (Teas's and every pack found, with its kind), volume, Test (a poke as the
+pack has it), Choose folder…, and "Play for" with a switch per kind of event (switching
+one switches its partners: mute and unmute, joins and moves into the channel …). Packs load
+on a worker thread. Events of every tab sound; the same event again within 400 ms, or more
+than five in three seconds, stay quiet, so a burst of joins after a server restart is one
+sound. Teas adds its own: microphone and sound muted or on, away and back, transfers done
+or failed, and refusals (insufficient permissions or an error).
+
+**Checked.** Unit tests: decoding (mono 44.1 kHz WAV to stereo 48 kHz keeps the length,
+stereo keeps its sides, other data refused), Teas's sounds short and unclipped, the mixer
+plays a sound once over muted voices, TeamSpeak packs (play, say, empty, missing files,
+`${clientType}`), sound themes (fallback at dashes, inheritance, `.disabled`), lines filled
+in, the burst limit; replay tests: the recorded sessions raise the expected events
+(connect, join, switches, messages, poke, moved, kicked, banned, connection lost; no
+"created" for channels listed at connect). The packs of the installed TeamSpeak 3 client
+load (female and male: 69 sounds each in about 60 ms; its speech pack: 86 lines). Picture
+of the settings page. iOS type-checks. **Not yet checked by hand:** listening to the
+sounds and the speech in the running app, and the speech fallbacks on Linux and Windows.

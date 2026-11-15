@@ -403,6 +403,16 @@ export struct SettingsData {
     store-history: bool,
     // Load link previews and pictures from links.
     link-previews: bool,
+    // Row of the sound pack list; volume of sounds and speech in percent.
+    sound-pack: int,
+    sound-volume: float,
+}
+
+// One event in the sound settings, by its TeamSpeak 3 name.
+export struct SoundEventItem {
+    name: string,
+    label: string,
+    on: bool,
 }
 
 // One row of the file browser.

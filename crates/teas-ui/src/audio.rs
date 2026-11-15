@@ -197,6 +197,14 @@ impl Audio {
 	pub fn set_push_to_talk(&self, pressed: bool) {
 		self.switch.set_push_to_talk(pressed);
 	}
+
+	/// Play a notification sound at `volume` (0.0..=1.0); nothing while no device is open.
+	pub fn play_cue(&self, cue: teas_audio::Cue, volume: f32) {
+		if let Some(engine) = self.switch.engine() {
+			engine.mixer().set_cue_volume(1.0);
+			engine.play_cue(cue, volume);
+		}
+	}
 }
 
 /// Mute, volumes and whisper from before a device change.

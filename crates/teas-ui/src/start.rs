@@ -36,6 +36,11 @@ pub struct Store {
 }
 
 impl Store {
+	/// Where the user may put sound packs by hand: `sounds` next to the settings file.
+	pub fn sounds_dir(&self) -> Option<PathBuf> {
+		Some(self.settings_file.as_ref()?.parent()?.join("sounds"))
+	}
+
 	/// Open the database, keychain and settings below `data_dir` (or the per-user default).
 	/// Falls back to memory, so the UI still starts when the disk is not usable.
 	pub fn open(data_dir: Option<&Path>) -> Self {

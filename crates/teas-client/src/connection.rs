@@ -228,12 +228,27 @@ pub(crate) fn set_status(
 	ctx: &Inner,
 	status: ConnectionStatus,
 ) {
-	{
+	let (was_connected, server) = {
 		let mut shared = shared.write().unwrap();
 		if shared.status.as_ref() == Some(&status) {
 			return;
 		}
+		let was = shared.status.as_ref().is_some_and(ConnectionStatus::is_connected);
 		shared.status = Some(status.clone());
+		(was, shared.state.name.clone())
+	};
+	let sound = match &status {
+		ConnectionStatus::Reconnecting { .. } if was_connected => {
+			Some("CONNECTION_LOST_CONNECTION")
+		}
+		ConnectionStatus::Disconnected if was_connected => Some("CONNECTION_DISCONNECTED"),
+		_ => None,
+	};
+	if let Some(name) = sound {
+		let mut sound = crate::SoundEvent::new(name);
+		sound.connection = Some(id);
+		sound.server = server;
+		ctx.publish(Notification::Sound(sound));
 	}
 	ctx.publish(Notification::Status { connection: id, status });
 }
@@ -835,6 +850,12 @@ pub(crate) fn apply_book_events(
 ) -> Option<Removal> {
 	let mut removed = None;
 	for ev in events {
+		let sound =
+			crate::sound_event::for_book_event(book, ev, &shared.read().unwrap().out_of_view);
+		if let Some(mut sound) = sound {
+			sound.connection = Some(id);
+			ctx.publish(Notification::Sound(sound));
+		}
 		let line = server_log::describe(book, ev, &mut shared.write().unwrap().out_of_view);
 		if let Some(line) = line {
 			log_event(id, book, line, shared, ctx);
@@ -849,6 +870,16 @@ pub(crate) fn apply_book_events(
 				extra,
 				..
 			} if *c == book.own_client => {
+				let name = match extra.reason {
+					Some(tsclientlib::Reason::KickServerBan) => Some("YOU_WERE_BANNED"),
+					Some(tsclientlib::Reason::KickServer) => Some("YOU_WERE_KICKED_FROM_SERVER"),
+					_ => None,
+				};
+				if let Some(name) = name {
+					let mut sound = own_sound(id, book, name);
+					sound.client = invoker.as_ref().map(|i| i.name.clone()).unwrap_or_default();
+					ctx.publish(Notification::Sound(sound));
+				}
 				removed = Some(Removal::new(
 					invoker.as_ref().map(|i| i.name.as_str()),
 					extra.reason,
@@ -945,6 +976,20 @@ fn handle_message(
 	shared: &RwLock<Shared>,
 	ctx: &Inner,
 ) {
+	let chat_sound = match target {
+		TsTarget::Poke(_) => "OTHER_RECEIVED_POKE",
+		_ if invoker.id == book.own_client => match target {
+			TsTarget::Server => "CHAT_SENT_MESSAGE_SERVER",
+			TsTarget::Channel => "CHAT_SENT_MESSAGE_CHANNEL",
+			_ => "CHAT_SENT_MESSAGE_CLIENT",
+		},
+		TsTarget::Server => "CHAT_RECEIVED_MESSAGE_SERVER",
+		TsTarget::Channel => "CHAT_RECEIVED_MESSAGE_CHANNEL",
+		TsTarget::Client(_) => "CHAT_RECEIVED_MESSAGE_CLIENT",
+	};
+	let mut sound = own_sound(id, book, chat_sound);
+	sound.client = invoker.name.clone();
+	ctx.publish(Notification::Sound(sound));
 	if let TsTarget::Poke(_) = target {
 		ctx.publish(Notification::Poke {
 			connection: id,
@@ -978,6 +1023,26 @@ pub(crate) fn session_started(
 ) {
 	shared.write().unwrap().out_of_view.clear();
 	log_event(id, book, server_log::connected(book), shared, ctx);
+	ctx.publish(Notification::Sound(own_sound(id, book, "CONNECTION_CONNECTED")));
+}
+
+/// A sound event about ourselves on this server.
+fn own_sound(
+	id: ConnectionId,
+	book: &tsclientlib::data::Connection,
+	name: &'static str,
+) -> crate::SoundEvent {
+	let own = book.clients.get(&book.own_client);
+	crate::SoundEvent {
+		connection: Some(id),
+		name,
+		client: own.map(|c| c.name.clone()).unwrap_or_default(),
+		channel: own
+			.and_then(|c| book.channels.get(&c.channel))
+			.map(|c| c.name.clone())
+			.unwrap_or_default(),
+		server: book.server.name.clone(),
+	}
 }
 
 /// Add a line about something that happened to the server chat.

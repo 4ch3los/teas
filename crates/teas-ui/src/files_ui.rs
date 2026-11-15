@@ -302,6 +302,20 @@ impl Ui {
 						.transfers
 						.get(&info.id)
 						.is_some_and(|t| t.state != TransferState::Done);
+				let ended = self
+					.files
+					.borrow()
+					.transfers
+					.get(&info.id)
+					.is_some_and(|t| t.state != info.state)
+					|| !self.files.borrow().transfers.contains_key(&info.id);
+				if ended {
+					match info.state {
+						TransferState::Done => self.local_sound("OTHER_FILETRANSFER_COMPLETE"),
+						TransferState::Failed(_) => self.local_sound("OTHER_FILETRANSFER_FAILED"),
+						_ => {}
+					}
+				}
 				self.files().transfers.insert(info.id, info.clone());
 				self.refresh_transfers();
 				if finished_download {

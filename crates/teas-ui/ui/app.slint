@@ -1,5 +1,5 @@
 import { Button, AboutSlint, Slider, Palette, ComboBox, ScrollView } from "std-widgets.slint";
-import { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, DetailFact, DetailTag, DetailTagRow, DetailMember, ServerHeader, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UserAction, PromptInfo, IdentityItem, ImportItem, BookmarkSection, AccountState, ChannelDraft, FileItem, TransferItem, PaletteItem } from "types.slint";
+import { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, DetailFact, DetailTag, DetailTagRow, DetailMember, ServerHeader, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UserAction, PromptInfo, IdentityItem, ImportItem, BookmarkSection, AccountState, ChannelDraft, FileItem, TransferItem, PaletteItem, SoundEventItem } from "types.slint";
 import { Theme, Icons } from "theme.slint";
 import { Avatar, Icon, ToolButton, Field, PushButton, Sheet } from "widgets.slint";
 import { StartScreen, BookmarkEditor } from "start.slint";
@@ -845,6 +845,12 @@ export component AppWindow inherits Window {
     callback account-sync-on-start(bool);
     callback delete-history();
     in property <string> history-note;
+    in property <[string]> sound-packs;
+    in property <string> sound-note;
+    in property <[SoundEventItem]> sound-events;
+    callback sound-test();
+    callback sound-add-pack();
+    callback sound-event-toggled(string, bool);
     in property <[string]> recent-servers;
     in property <string> start-notice;
     in-out property <string> quick-address;
@@ -1628,6 +1634,13 @@ export component AppWindow inherits Window {
                 account-sync-on-start(on) => { root.account-sync-on-start(on); }
                 delete-history => { root.user-action(UserAction.delete-history, 0); }
                 history-note: root.history-note;
+                sound-packs: root.sound-packs;
+                sound-note: root.sound-note;
+                sound-events: root.sound-events;
+                can-pick-files: root.can-pick-files;
+                sound-test => { root.sound-test(); }
+                sound-add-pack => { root.sound-add-pack(); }
+                sound-event-toggled(name, on) => { root.sound-event-toggled(name, on); }
                 identity-create => { root.identity-create(); }
                 identity-import => { root.import-open(); }
                 identity-save(id, name, nickname) => { root.identity-save(id, name, nickname); }

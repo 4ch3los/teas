@@ -44,6 +44,10 @@ notify-rust = { version = "4", optional = true }
 # Native open and save dialogs (identity import and export).
 rfd = { version = "0.15", optional = true, default-features = false, features = ["xdg-portal", "tokio"] }
 
+[dev-dependencies]
+hound = "3"
+tempfile.workspace = true
+
 [build-dependencies]
 slint-build.workspace = true
 

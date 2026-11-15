@@ -7,20 +7,25 @@
 //! - [`Mixer`]: per-talker jitter buffers (from `tsclientlib`), per-user and master volume.
 //! - [`AudioEngine`]: owns the `cpal` streams on a dedicated thread and connects them to
 //!   the two parts above.
+//! - [`Cue`] and [`Speaker`]: notification sounds (mixed into playback) and spoken lines.
 //! - [`AudioSession`]: hides the platform audio session (iOS categories, route changes,
 //!   interruptions) from the pipeline.
 
 mod capture;
+mod cue;
 mod devices;
 mod engine;
 mod mixer;
 mod session;
+mod speech;
 
 pub use capture::{CaptureProcessor, Level, TransmitMode, WhisperTarget};
+pub use cue::{Cue, CueError, Tone, decode as decode_cue};
 pub use devices::{DeviceInfo, input_devices, output_devices};
 pub use engine::{AudioEngine, EngineConfig};
 pub use mixer::{Mixer, TalkerId};
 pub use session::{AudioSession, NoopSession, SessionEvent, platform_session};
+pub use speech::Speaker;
 pub use tsproto_packets::packets::{InAudioBuf, OutPacket};
 
 /// TeamSpeak uses 48 kHz Opus.

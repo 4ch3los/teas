@@ -103,6 +103,8 @@ pub enum Notification {
 	},
 	/// A transfer started, moved on, or ended.
 	Transfer(TransferInfo),
+	/// Something worth a sound or a spoken line, named like TeamSpeak 3 sound pack events.
+	Sound(crate::SoundEvent),
 }
 
 impl Notification {
@@ -121,6 +123,7 @@ impl Notification {
 			| Notification::FileList { connection, .. }
 			| Notification::FilesChanged { connection, .. } => Some(*connection),
 			Notification::Transfer(t) => Some(t.connection),
+			Notification::Sound(e) => e.connection,
 			Notification::OwnTalking { .. }
 			| Notification::Voice(_)
 			| Notification::Image { .. }

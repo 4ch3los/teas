@@ -37,6 +37,9 @@ pub fn to_data(s: &Settings) -> SettingsData {
 		notify_mentions: s.notifications.mentions,
 		store_history: s.privacy.store_history,
 		link_previews: s.privacy.load_remote_content,
+		// The pack's row is set once the packs are found (`Ui::init_sounds`).
+		sound_pack: 0,
+		sound_volume: (s.sounds.volume * 100.0).round(),
 	}
 }
 
@@ -68,6 +71,7 @@ pub fn apply_data(d: &SettingsData, s: &mut Settings) {
 	s.notifications.mentions = d.notify_mentions;
 	s.privacy.store_history = d.store_history;
 	s.privacy.load_remote_content = d.link_previews;
+	s.sounds.volume = (d.sound_volume / 100.0).clamp(0.0, 1.0);
 }
 
 /// Name a key press as a shortcut, like `Alt+Space` or `Cmd+Shift+M`, in the form the

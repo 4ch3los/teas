@@ -27,6 +27,8 @@ mod identities_ui;
 mod palette;
 mod prefs;
 mod settings_ui;
+mod sound_packs;
+mod sounds_ui;
 mod start;
 mod tabs;
 #[cfg(all(
@@ -144,6 +146,8 @@ struct Ui {
 	account_view: RefCell<account_ui::AccountView>,
 	/// What the import sheet offers, and its rows (with the selection).
 	import: RefCell<(Vec<teas_client::ImportCandidate>, Rc<VecModel<ImportItem>>)>,
+	/// The sound pack in use, the packs to choose from, and the speech voice.
+	sounds: RefCell<sounds_ui::Sounds>,
 	/// The palette's commands and the rows shown (indexes into them).
 	palette: RefCell<(Vec<palette::Entry>, Vec<usize>)>,
 	/// The file browser and the transfers of all tabs.
@@ -262,6 +266,7 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 		preparing: std::cell::Cell::new(false),
 		account_view: RefCell::default(),
 		import: RefCell::new((Vec::new(), Rc::new(VecModel::default()))),
+		sounds: RefCell::default(),
 		palette: RefCell::default(),
 		files: RefCell::default(),
 		channel_editing: std::cell::Cell::new(0),
@@ -311,6 +316,8 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 		ui.refresh_identities();
 		ui.fill_identity_levels();
 		ui.init_account();
+		ui.init_sounds();
+		ui.refresh_sound_events();
 	}
 	if opts.demo {
 		let own = ui.state.borrow().own_channel();
@@ -589,12 +596,14 @@ impl Ui {
 			let muted = !ui.window().map(|w| w.get_status().input_muted).unwrap_or(false);
 			ui.set_status(|s| s.input_muted = muted);
 			ui.dispatch(Action::SetInputMuted(muted));
+			ui.local_sound(if muted { "SOUND_CAPTURE_MUTED" } else { "SOUND_CAPTURE_UNMUTED" });
 			ui.sync_tray();
 		}));
 		w.on_toggle_speakers(cb!(|ui| {
 			let muted = !ui.window().map(|w| w.get_status().output_muted).unwrap_or(false);
 			ui.set_status(|s| s.output_muted = muted);
 			ui.dispatch(Action::SetOutputMuted(muted));
+			ui.local_sound(if muted { "SOUND_PLAYBACK_MUTED" } else { "SOUND_PLAYBACK_UNMUTED" });
 		}));
 		w.on_toggle_away(cb!(|ui| {
 			let away = !ui.window().map(|w| w.get_status().away).unwrap_or(false);
@@ -715,6 +724,9 @@ impl Ui {
 		w.on_user_action(cb!(|ui, action, id| ui.user_action(action, id)));
 		w.on_save_channel(cb!(|ui, draft| ui.save_channel(draft)));
 		w.on_open_palette(cb!(|ui| ui.open_palette()));
+		w.on_sound_test(cb!(|ui| ui.sound_test()));
+		w.on_sound_add_pack(cb!(|ui| ui.add_sound_pack()));
+		w.on_sound_event_toggled(cb!(|ui, name, on| ui.set_sound_event_muted(&name, !on)));
 		w.on_palette_filter(cb!(|ui, query| ui.palette_filter(&query)));
 		w.on_palette_run(cb!(|ui, row| ui.palette_run(row)));
 		w.on_prompt_confirmed(cb!(|ui, action, id, text, choice| {
@@ -724,6 +736,7 @@ impl Ui {
 	}
 
 	fn set_away(&self, away: bool) {
+		self.local_sound(if away { "STATUS_SET_AWAY" } else { "STATUS_SET_PRESENT" });
 		let message = away.then(String::new);
 		if matches!(*self.backend.borrow(), Backend::Live { .. }) {
 			self.dispatch(Action::SetAway { connection: self.connection(), message });
@@ -1203,6 +1216,11 @@ impl Ui {
 			}
 			_ => {}
 		}
+		// Sounds are for every tab.
+		if let Notification::Sound(event) = &n {
+			self.sound(event);
+			return;
+		}
 		// File lists and transfers know their tab themselves.
 		if self.on_files_notification(&n) {
 			return;
@@ -1297,6 +1315,11 @@ impl Ui {
 				}
 			}
 			Notification::CommandFailed { what, error, .. } => {
+				self.local_sound(if error.contains("Permission") {
+					"SERVER_INSUFFICIENT_PERMISSIONS"
+				} else {
+					"SERVER_ERROR"
+				});
 				let text = if error.contains("Permission") {
 					format!("Could not {what}: you do not have the permission on this server.")
 				} else {
@@ -1334,7 +1357,8 @@ impl Ui {
 			| Notification::Icon { .. }
 			| Notification::FileList { .. }
 			| Notification::FilesChanged { .. }
-			| Notification::Transfer(_) => {}
+			| Notification::Transfer(_)
+			| Notification::Sound(_) => {}
 		}
 	}
 }
