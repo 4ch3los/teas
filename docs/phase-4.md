@@ -478,3 +478,22 @@ in, the burst limit; replay tests: the recorded sessions raise the expected even
 load (female and male: 69 sounds each in about 60 ms; its speech pack: 86 lines). Picture
 of the settings page. iOS type-checks. **Not yet checked by hand:** listening to the
 sounds and the speech in the running app, and the speech fallbacks on Linux and Windows.
+
+## Audio devices at their own rate (15 November 2026)
+
+Found while listening to the sounds: with AirPods Max as microphone and speakers Teas could
+not open audio at all ("Sample rate update timed out"). A Bluetooth headset with its
+microphone in use runs at 16 or 24 kHz; the engine asked for 48 kHz, cpal then sets the
+device's nominal rate (for every app on the Mac) and waits for it, and the AirPods never
+switch. Now [`engine.rs`](../crates/teas-audio/src/engine.rs) opens each device at the rate
+and channel count it runs at, and [`resample.rs`](../crates/teas-audio/src/resample.rs)
+converts: playback is mixed in 10 ms blocks at 48 kHz stereo, converted to the device's
+rate and mapped to its channels (mono averaged, extra channels silent); the microphone is
+mixed to mono and converted to 48 kHz before Opus. Linear interpolation, carried across
+blocks so block sizes do not matter. A device at 48 kHz stereo keeps the direct path.
+
+**Checked.** Unit tests: 48 → 48 unchanged, 24 → 48 kHz gives the same in blocks of 37 as in
+one block and keeps a 440 Hz tone, 48 ↔ 44.1, 48 → 24, 16 → 48 and 48 → 96 kHz keep length
+and level, channel mapping. On this Mac: AirPods Max as both microphone and speakers open
+at 24 kHz (they failed before), and AirPods Max output at 24 kHz with a Shure MV7 at 48 kHz.
+**Not yet checked:** how voice sounds through a converted device in a real conversation.

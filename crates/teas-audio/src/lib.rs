@@ -16,6 +16,7 @@ mod cue;
 mod devices;
 mod engine;
 mod mixer;
+mod resample;
 mod session;
 mod speech;
 
@@ -24,6 +25,7 @@ pub use cue::{Cue, CueError, Tone, decode as decode_cue};
 pub use devices::{DeviceInfo, input_devices, output_devices};
 pub use engine::{AudioEngine, EngineConfig};
 pub use mixer::{Mixer, TalkerId};
+pub use resample::Resampler;
 pub use session::{AudioSession, NoopSession, SessionEvent, platform_session};
 pub use speech::Speaker;
 pub use tsproto_packets::packets::{InAudioBuf, OutPacket};

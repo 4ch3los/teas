@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::sync::mpsc as std_mpsc;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -9,6 +10,7 @@ use tokio::sync::mpsc;
 use tsproto_packets::packets::{InAudioBuf, OutPacket};
 
 use crate::devices::{find_input, find_output};
+use crate::resample::{Resampler, stereo_to};
 use crate::{AudioSession, CaptureProcessor, Error, Mixer, Result, SAMPLE_RATE, TalkerId};
 
 /// Which devices to open.
@@ -128,15 +130,53 @@ fn device_err(e: impl std::fmt::Display) -> Error {
 	Error::Device(e.to_string())
 }
 
+/// The rate and channels a device runs at now. Opening it at another rate would make the
+/// system switch the device for every app, which can time out (Bluetooth headsets).
+fn current_format<E>(
+	config: std::result::Result<cpal::SupportedStreamConfig, E>,
+	fallback_channels: u16,
+) -> (u32, u16) {
+	match config {
+		Ok(c) => (c.sample_rate(), c.channels().max(1)),
+		Err(_) => (SAMPLE_RATE, fallback_channels),
+	}
+}
+
 fn open_output(config: &EngineConfig, mixer: Arc<Mutex<Mixer>>) -> Result<cpal::Stream> {
 	let device = find_output(config.output_device.as_deref())?;
+	let (rate, channels) = current_format(device.default_output_config(), 2);
+	tracing::info!(device = ?crate::devices::device_name(&device), rate, channels, "opening output");
 	let stream_config =
-		StreamConfig { channels: 2, sample_rate: SAMPLE_RATE, buffer_size: BufferSize::Default };
+		StreamConfig { channels, sample_rate: rate, buffer_size: BufferSize::Default };
+	let direct = rate == SAMPLE_RATE && channels == 2;
+	// Mixed in 10 ms blocks at 48 kHz stereo, converted, and handed out as the device asks.
+	let mut resampler = Resampler::new(SAMPLE_RATE, rate, 2);
+	let mut block = vec![0.0f32; SAMPLE_RATE as usize / 100 * 2];
+	let mut converted = Vec::new();
+	let mut pending: VecDeque<f32> = VecDeque::new();
 	let stream = device
 		.build_output_stream(
 			stream_config,
 			move |buf: &mut [f32], _| {
-				mixer.lock().unwrap().fill(buf);
+				if direct {
+					mixer.lock().unwrap().fill(buf);
+					return;
+				}
+				while pending.len() < buf.len() {
+					mixer.lock().unwrap().fill(&mut block);
+					converted.clear();
+					resampler.process(&block, &mut converted);
+					let before = pending.len();
+					let mut mapped = Vec::with_capacity(converted.len() / 2 * channels as usize);
+					stereo_to(channels as usize, &converted, &mut mapped);
+					pending.extend(mapped);
+					if pending.len() == before {
+						break;
+					}
+				}
+				for s in buf.iter_mut() {
+					*s = pending.pop_front().unwrap_or(0.0);
+				}
 			},
 			|error| tracing::error!(%error, "playback error"),
 			Some(Duration::from_secs(5)),
@@ -152,13 +192,14 @@ fn open_input(
 	packets: mpsc::Sender<OutPacket>,
 ) -> Result<cpal::Stream> {
 	let device = find_input(config.input_device.as_deref())?;
-	// Prefer mono; many built-in microphones only offer their native channel count.
-	let default = device.default_input_config();
-	tracing::info!(device = ?crate::devices::device_name(&device), ?default, "opening input");
-	let channels = default.map(|c| c.channels()).unwrap_or(1).max(1);
+	// The device's own rate and channels; mixed down to mono and converted to 48 kHz here.
+	let (rate, channels) = current_format(device.default_input_config(), 1);
+	tracing::info!(device = ?crate::devices::device_name(&device), rate, channels, "opening input");
 	let stream_config =
-		StreamConfig { channels, sample_rate: SAMPLE_RATE, buffer_size: BufferSize::Default };
+		StreamConfig { channels, sample_rate: rate, buffer_size: BufferSize::Default };
 	let mut mono = Vec::new();
+	let mut resampler = Resampler::new(rate, SAMPLE_RATE, 1);
+	let mut at_48k = Vec::new();
 	let stream = device
 		.build_input_stream(
 			stream_config,
@@ -172,6 +213,13 @@ fn open_input(
 							.map(|f| f.iter().sum::<f32>() / f.len() as f32),
 					);
 					&mono
+				};
+				let samples: &[f32] = if resampler.is_identity() {
+					samples
+				} else {
+					at_48k.clear();
+					resampler.process(samples, &mut at_48k);
+					&at_48k
 				};
 				capture.lock().unwrap().push(samples, |packet| {
 					// Dropping a packet beats blocking the audio thread.
