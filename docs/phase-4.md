@@ -23,7 +23,7 @@ Every v1 item of section 5 that phases 1–3 did not finish, checked against the
 | Files | Transfer list with progress, pause and resume; drag and drop upload | **Done** (below); uploading on phones open (no file picker there yet) |
 | Connecting / Application | Identities in settings (create, import, export, rename, delete, raise level); bookmark identity and default channel pickers | **Done** for identities and the bookmark identity picker (below); default channel picker open |
 | Application | Privacy settings (link previews, history); spoken notifications (`tts`) | Privacy **done** (below); spoken notifications open |
-| Application | Command palette | Open |
+| Application | Command palette | **Done** (below) |
 | Connecting | myTeamSpeak account: sign in, sync identities and bookmarks (with folders) to the start screen | **Done** (below), read-only |
 
 ## Moderation and whisper (15 November 2026)
@@ -389,3 +389,26 @@ turned off, new messages with a known link get the card at once), deleting the h
 links sent on the test server shows both cards in the app, and an `[img]` from the web shows
 scaled. Pictures of the demo chat and the Privacy page. iOS type-checks. **Not yet checked by
 hand:** clicking cards, the delete question, and turning the switch while chats are open.
+
+## Command palette (15 November 2026)
+
+[`palette.rs`](../crates/teas-ui/src/palette.rs), [`palette.slint`](../crates/teas-ui/ui/palette.slint).
+⌘K (Ctrl+K elsewhere), the search button in the toolbar, or on phones the search button in
+the header opens one list of everything: actions (mute, sound, away, stop whispering,
+browse this channel's files, create a channel, edit my description, disconnect, show
+transfers, connect to a server), each settings page, "Join …" for every channel, "Message …"
+for every user, the other chats and server tabs, and "Connect to …" for every bookmark
+(also from the start screen). Actions show their shortcut. Typing narrows the list:
+every typed character must continue the previous match or start a word (a capital or a
+digit counts as a start; the first character may sit inside a word, for less), so `jo ar`
+finds "Join Area 1" and `mm` "Mute microphone", while `mute` does not match letters strewn
+over "Message Uma". Runs and word starts score most; equal scores keep the list's own order
+(actions, then channels, users, chats, tabs, bookmarks); hidden keywords help too
+(`deafen` finds "Turn sound off", an address finds its bookmark). Arrows or Tab move,
+Return runs, Escape or a click outside closes; the chosen row stays in view. Commands run
+through the same callbacks as the buttons, so they behave the same.
+
+**Checked.** Unit tests for the matching and the order. Pictures of the demo: the whole list,
+`jo ar` (channels), and `mute` on a phone (only "Mute microphone"). iOS type-checks.
+**Not yet checked by hand:** the keyboard in the running app (⌘K from the message field,
+arrows, Return).

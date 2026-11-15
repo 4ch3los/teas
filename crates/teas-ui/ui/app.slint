@@ -1,17 +1,18 @@
 import { Button, AboutSlint, Slider, Palette, ComboBox, ScrollView } from "std-widgets.slint";
-import { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, DetailFact, DetailTag, DetailTagRow, DetailMember, ServerHeader, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UserAction, PromptInfo, IdentityItem, ImportItem, BookmarkSection, AccountState, ChannelDraft, FileItem, TransferItem } from "types.slint";
+import { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, DetailFact, DetailTag, DetailTagRow, DetailMember, ServerHeader, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UserAction, PromptInfo, IdentityItem, ImportItem, BookmarkSection, AccountState, ChannelDraft, FileItem, TransferItem, PaletteItem } from "types.slint";
 import { Theme, Icons } from "theme.slint";
 import { Avatar, Icon, ToolButton, Field, PushButton, Sheet } from "widgets.slint";
 import { StartScreen, BookmarkEditor } from "start.slint";
 import { ChannelEditor } from "channel.slint";
 import { FilesView } from "files.slint";
+import { CommandPalette } from "palette.slint";
 import { SettingsView, FirstRun } from "settings.slint";
 import { ImportIdentities, ExportIdentity } from "identities.slint";
 import { ChannelTree } from "tree.slint";
 import { ChatView } from "chat.slint";
 import { StatusBar } from "status.slint";
 
-export { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, DetailFact, DetailTag, DetailTagRow, DetailMember, ServerHeader, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UserAction, PromptInfo, BookmarkSection, AccountState, ChannelDraft, FileItem, TransferItem }
+export { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, DetailFact, DetailTag, DetailTagRow, DetailMember, ServerHeader, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UserAction, PromptInfo, BookmarkSection, AccountState, ChannelDraft, FileItem, TransferItem, PaletteItem }
 
 // Small caps heading over a section of the details panel.
 component SectionTitle inherits Text {
@@ -854,6 +855,15 @@ export component AppWindow inherits Window {
     callback reconnect();
     callback back-to-start();
 
+    // Command palette. Rust fills the items for the query.
+    in-out property <bool> showing-palette;
+    in-out property <string> palette-query;
+    in property <[PaletteItem]> palette-items;
+    in-out property <int> palette-index;
+    callback open-palette();
+    callback palette-filter(string);
+    callback palette-run(int);
+
     // File browser and transfers. Rust fills them and sets `showing-files`.
     in-out property <bool> showing-files;
     in-out property <int> files-tab;
@@ -1000,6 +1010,7 @@ export component AppWindow inherits Window {
             }
             if (e.modifiers.control || e.modifiers.meta) && !e.modifiers.shift {
                 if (e.text == ",") { root.open-settings(); return accept; }
+                if (e.text == "k" || e.text == "K") { root.open-palette(); return accept; }
                 if (e.text == "t") { root.new-tab(); return accept; }
                 if (e.text == "w" && root.screen == Screen.server) { root.close-active-tab(); return accept; }
             }
@@ -1104,6 +1115,13 @@ export component AppWindow inherits Window {
                         }
                     }
                     Rectangle { horizontal-stretch: 1; }
+                    ToolButton {
+                        icon: Icons.search;
+                        label: "Commands";
+                        show-label: false;
+                        tooltip: "Everything Teas can do, channels, users and bookmarks (⌘K)";
+                        clicked => { root.open-palette(); }
+                    }
                     ToolButton {
                         icon: Icons.settings;
                         label: "Settings";
@@ -1227,6 +1245,14 @@ export component AppWindow inherits Window {
                                 accessible-action-default => { root.page -= 1; }
                                 Icon { source: Icons.chevron-left; size: 22px; colorize: Theme.accent; }
                                 TouchArea { clicked => { root.page -= 1; } }
+                            }
+                            // The command palette; phones have no ⌘K.
+                            if root.page == 0: Rectangle {
+                                accessible-role: button;
+                                accessible-label: "Commands";
+                                accessible-action-default => { root.open-palette(); }
+                                Icon { source: Icons.search; size: 20px; colorize: Theme.accent; }
+                                TouchArea { clicked => { root.open-palette(); } }
                             }
                         }
                         VerticalLayout {
@@ -1498,6 +1524,16 @@ export component AppWindow inherits Window {
                 clicked => { root.join-with-password(root.password-channel-id, pw.text); }
             }
         }
+    }
+
+    if root.showing-palette: CommandPalette {
+        items: root.palette-items;
+        index <=> root.palette-index;
+        query <=> root.palette-query;
+        touch: root.compact;
+        filter(q) => { root.palette-filter(q); }
+        run(i) => { root.palette-run(i); }
+        close => { root.showing-palette = false; }
     }
 
     if root.prompting: Sheet {

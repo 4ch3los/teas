@@ -428,6 +428,14 @@ impl Ui {
 		if what == "start" {
 			return;
 		}
+		// palette or palette:<query>
+		if let Some(rest) = what.strip_prefix("palette") {
+			self.open_palette();
+			let query = rest.trim_start_matches(':');
+			w.set_palette_query(query.into());
+			self.palette_filter(query);
+			return;
+		}
 		self.open_settings();
 		w.set_settings_page(match what {
 			"account" => 5,

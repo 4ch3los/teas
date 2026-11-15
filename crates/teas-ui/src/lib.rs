@@ -24,6 +24,7 @@ mod files_ui;
 pub mod highlight;
 mod icons;
 mod identities_ui;
+mod palette;
 mod prefs;
 mod settings_ui;
 mod start;
@@ -143,6 +144,8 @@ struct Ui {
 	account_view: RefCell<account_ui::AccountView>,
 	/// What the import sheet offers, and its rows (with the selection).
 	import: RefCell<(Vec<teas_client::ImportCandidate>, Rc<VecModel<ImportItem>>)>,
+	/// The palette's commands and the rows shown (indexes into them).
+	palette: RefCell<(Vec<palette::Entry>, Vec<usize>)>,
 	/// The file browser and the transfers of all tabs.
 	files: RefCell<files_ui::Files>,
 	/// The channel open in the channel editor; 0 for none or a new one.
@@ -259,6 +262,7 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 		preparing: std::cell::Cell::new(false),
 		account_view: RefCell::default(),
 		import: RefCell::new((Vec::new(), Rc::new(VecModel::default()))),
+		palette: RefCell::default(),
 		files: RefCell::default(),
 		channel_editing: std::cell::Cell::new(0),
 		details_selection: std::cell::Cell::new((DetailsKind::None, 0)),
@@ -710,6 +714,9 @@ impl Ui {
 		});
 		w.on_user_action(cb!(|ui, action, id| ui.user_action(action, id)));
 		w.on_save_channel(cb!(|ui, draft| ui.save_channel(draft)));
+		w.on_open_palette(cb!(|ui| ui.open_palette()));
+		w.on_palette_filter(cb!(|ui, query| ui.palette_filter(&query)));
+		w.on_palette_run(cb!(|ui, row| ui.palette_run(row)));
 		w.on_prompt_confirmed(cb!(|ui, action, id, text, choice| {
 			ui.prompt_confirmed(action, id, &text, choice)
 		}));

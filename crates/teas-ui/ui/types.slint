@@ -431,3 +431,14 @@ export struct TransferItem {
     done: bool,
     failed: bool,
 }
+
+// One row of the command palette.
+export struct PaletteItem {
+    title: string,
+    // "Action", "Channel", "User", "Chat", "Server", "Bookmark", "Settings".
+    kind: string,
+    // Like "⌘⇧M"; empty for none.
+    shortcut: string,
+    // 0 action, 1 channel, 2 user, 3 chat, 4 server tab, 5 bookmark, 6 settings.
+    icon: int,
+}

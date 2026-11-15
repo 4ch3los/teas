@@ -1,0 +1,184 @@
+// The command palette: type to narrow, arrows to move, Return to run, Escape to close.
+import { ListView } from "std-widgets.slint";
+import { PaletteItem } from "types.slint";
+import { Theme, Icons } from "theme.slint";
+import { Icon } from "widgets.slint";
+
+export component CommandPalette inherits Rectangle {
+    in property <[PaletteItem]> items;
+    in-out property <int> index;
+    in-out property <string> query;
+    in property <bool> touch;
+    callback filter(string);
+    callback run(int);
+    callback close();
+
+    property <length> row-height: root.touch ? 48px : 38px;
+
+    // Keep the chosen row in view.
+    function reveal() {
+        if (root.index * root.row-height < -list.content-y) {
+            list.content-y = -root.index * root.row-height;
+        }
+        if ((root.index + 1) * root.row-height > -list.content-y + list.visible-height) {
+            list.content-y = list.visible-height - (root.index + 1) * root.row-height;
+        }
+    }
+    function step(by: int) {
+        if (root.items.length == 0) { return; }
+        root.index = Math.mod(root.index + by + root.items.length, root.items.length);
+        root.reveal();
+    }
+
+    background: #0008;
+    TouchArea { clicked => { root.close(); } }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: root.touch ? 12px : min(96px, parent.height / 8);
+        width: min(620px, parent.width - 24px);
+        height: min(layout.preferred-height, parent.height - self.y - 24px);
+        border-radius: 14px;
+        background: Theme.pane;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 30px;
+        drop-shadow-color: #0008;
+        clip: true;
+        accessible-role: groupbox;
+        accessible-label: "Command palette";
+        TouchArea { }
+
+        FocusScope {
+            // Seen before the text field, so it keeps typing and we keep the arrows.
+            capture-key-pressed(e) => {
+                if (e.text == Key.Escape) { root.close(); return accept; }
+                if (e.text == Key.UpArrow) { root.step(-1); return accept; }
+                if (e.text == Key.DownArrow) { root.step(1); return accept; }
+                if (e.text == Key.Tab) { root.step(e.modifiers.shift ? -1 : 1); return accept; }
+                if (e.text == Key.Return) {
+                    if (root.items.length > 0) { root.run(root.index); }
+                    return accept;
+                }
+                return reject;
+            }
+
+            layout := VerticalLayout {
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    height: root.touch ? 56px : 50px;
+                    spacing: 10px;
+                    Rectangle {
+                        width: 17px;
+                        Icon { source: Icons.search; size: 17px; colorize: Theme.muted-text; }
+                    }
+                    Rectangle {
+                        if input.text == "": Text {
+                            x: 0;
+                            width: parent.width;
+                            text: "Type a command, channel, user or bookmark";
+                            color: Theme.dim-text;
+                            font-size: root.touch ? 16px : 15px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            accessible-role: none;
+                        }
+                        input := TextInput {
+                            text <=> root.query;
+                            single-line: true;
+                            vertical-alignment: center;
+                            color: Theme.text;
+                            font-size: root.touch ? 16px : 15px;
+                            accessible-role: text-input;
+                            accessible-label: "Search commands";
+                            init => { self.focus(); }
+                            edited => {
+                                root.filter(self.text);
+                                list.content-y = 0;
+                            }
+                        }
+                    }
+                }
+                Rectangle { height: 1px; background: Theme.border; }
+
+                list := ListView {
+                    height: min(root.items.length * root.row-height, 9.5 * root.row-height);
+                    for item[i] in root.items: Rectangle {
+                        height: root.row-height;
+                        background: i == root.index ? Theme.selection : transparent;
+                        accessible-role: list-item;
+                        accessible-label: item.title;
+                        accessible-description: item.kind;
+                        accessible-item-selected: i == root.index;
+                        accessible-action-default => { root.run(i); }
+                        ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.run(i); }
+                            moved => { root.index = i; }
+                        }
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            spacing: 12px;
+                            Rectangle {
+                                width: 16px;
+                                Icon {
+                                    source: item.icon == 1 ? Icons.channel
+                                        : item.icon == 2 ? Icons.chat
+                                        : item.icon == 3 ? Icons.chat
+                                        : item.icon == 4 ? Icons.server
+                                        : item.icon == 5 ? Icons.server
+                                        : item.icon == 6 ? Icons.settings
+                                        : Icons.zap;
+                                    size: 16px;
+                                    colorize: i == root.index ? Theme.accent : Theme.muted-text;
+                                }
+                            }
+                            Text {
+                                text: item.title;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                                font-weight: i == root.index ? 600 : 400;
+                            }
+                            if item.shortcut != "" && !root.touch: Text {
+                                text: item.shortcut;
+                                color: Theme.dim-text;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: item.kind;
+                                color: Theme.dim-text;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                                min-width: 64px;
+                                horizontal-alignment: right;
+                            }
+                        }
+                    }
+                }
+                if root.items.length == 0: Text {
+                    text: "Nothing matches.";
+                    color: Theme.dim-text;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    height: 64px;
+                }
+                if !root.touch: Rectangle { height: 1px; background: Theme.border; }
+                if !root.touch: HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    height: 32px;
+                    Text {
+                        text: "↑ ↓ to choose · Return to run · Esc to close";
+                        color: Theme.dim-text;
+                        font-size: 11.5px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}
