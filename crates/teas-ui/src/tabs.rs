@@ -132,14 +132,11 @@ impl Ui {
 	/// Show the start screen, keeping open servers in their tabs.
 	pub(crate) fn show_start(&self, notice: Option<String>) {
 		let Some(w) = self.window() else { return };
-		let Some((items, recent, nickname)) =
-			self.with_store(|s| (s.items(), s.recent(), s.nickname()))
-		else {
+		let Some(nickname) = self.with_store(|s| s.nickname()) else {
 			return;
 		};
 		self.park_active();
-		w.set_bookmarks(ModelRc::new(VecModel::from(items)));
-		w.set_recent_servers(ModelRc::new(VecModel::from(recent)));
+		self.refresh_start();
 		if w.get_quick_nickname().is_empty() {
 			w.set_quick_nickname(nickname.into());
 		}
@@ -173,16 +170,9 @@ impl Ui {
 			if params.nickname.is_empty() {
 				params.nickname = store.nickname();
 			}
-			let mut identity = identity;
-			if params.identity.is_none() {
-				match store.default_identity() {
-					Ok((key, id)) => {
-						params.identity = Some(key);
-						identity = Some(id);
-					}
-					Err(e) => tracing::warn!(%e, "no saved identity, the server gets a new one"),
-				}
-			}
+			// Callers fill in the identity on a worker thread (`start_connecting`): reading the
+			// key may wait on the keychain. Without one the client creates an identity and
+			// `Notification::IdentityCreated` saves it.
 			let id = client.connect(params.clone());
 			self.tabs.borrow_mut().push(TabMeta { id, label: label.clone(), identity });
 			id

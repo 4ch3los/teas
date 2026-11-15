@@ -21,8 +21,8 @@ pub use paths::Paths;
 pub use secret_file::EncryptedFileSecrets;
 pub use secrets::{MemorySecrets, SecretKey, SecretStore, default_secret_store, secret_store};
 pub use settings::{
-	ActivationMode, Appearance, AudioSettings, HotkeySettings, NotificationSettings,
-	PrivacySettings, Settings, Theme,
+	AccountSettings, ActivationMode, Appearance, AudioSettings, HotkeySettings,
+	NotificationSettings, PrivacySettings, Settings, Theme,
 };
 
 /// Errors produced by the store.

@@ -19,7 +19,7 @@ path = "src/main.rs"
 [features]
 default = ["desktop"]
 # Tray icon and other pieces that only exist on desktop platforms.
-desktop = ["dep:tray-icon", "dep:global-hotkey", "dep:notify-rust"]
+desktop = ["dep:tray-icon", "dep:global-hotkey", "dep:notify-rust", "dep:rfd"]
 
 [dependencies]
 anyhow.workspace = true
@@ -37,6 +37,8 @@ tracing-subscriber.workspace = true
 tray-icon = { version = "0.26", optional = true }
 global-hotkey = { version = "0.10", optional = true }
 notify-rust = { version = "4", optional = true }
+# Native open and save dialogs (identity import and export).
+rfd = { version = "0.15", optional = true, default-features = false, features = ["xdg-portal", "tokio"] }
 
 [build-dependencies]
 slint-build.workspace = true

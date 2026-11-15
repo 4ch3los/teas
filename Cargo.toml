@@ -29,7 +29,15 @@ teas-store = { path = "crates/teas-store" }
 tsclientlib = { git = "https://github.com/4ch3los/tsclientlib", rev = "cd44dda6a662161b173385474433524e015258cc", default-features = false, features = ["audio", "default-tls"] }
 tsproto-packets = { git = "https://github.com/4ch3los/tsclientlib", rev = "cd44dda6a662161b173385474433524e015258cc" }
 
+aes = "0.8"
+aes-gcm = "0.10"
 anyhow = "1"
+base64 = "0.22"
+ctr = "0.9"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+prost = "0.14"
+reqwest = { version = "0.13", default-features = false, features = ["default-tls", "http2"] }
+sha2 = "0.10"
 audiopus = "0.3.0-rc.0"
 chacha20poly1305 = "0.10"
 clap = { version = "4", features = ["derive"] }

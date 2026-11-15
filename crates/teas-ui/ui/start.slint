@@ -1,5 +1,5 @@
-import { ScrollView, CheckBox } from "std-widgets.slint";
-import { BookmarkItem } from "types.slint";
+import { ScrollView, CheckBox, ComboBox } from "std-widgets.slint";
+import { BookmarkItem, BookmarkSection, AccountState } from "types.slint";
 import { Theme, Icons } from "theme.slint";
 import { Icon, Field, PushButton } from "widgets.slint";
 
@@ -42,6 +42,16 @@ component BookmarkCard inherits Rectangle {
                 Text { text: item.name; font-weight: 600; font-size: 14.5px; overflow: elide; }
                 Text { text: item.address; font-family: Theme.mono-font; font-size: 11.5px; color: Theme.muted-text; overflow: elide; }
             }
+            if item.synced: VerticalLayout {
+                alignment: start;
+                Rectangle {
+                    width: 16px;
+                    height: 16px;
+                    accessible-role: image;
+                    accessible-label: "Synced with myTeamSpeak";
+                    Icon { source: Icons.cloud; size: 15px; colorize: Theme.dim-text; }
+                }
+            }
         }
         GridLayout {
             spacing-horizontal: 12px;
@@ -76,7 +86,10 @@ component BookmarkCard inherits Rectangle {
 // The start screen: quick connect, bookmarks and recent servers (plan, section 7:
 // "Bookmarks first").
 export component StartScreen inherits Rectangle {
-    in property <[BookmarkItem]> bookmarks;
+    // Bookmarks by folder; those in no folder first.
+    in property <[BookmarkSection]> sections;
+    in property <int> bookmark-count;
+    in property <AccountState> account;
     in property <[string]> recent;
     in property <bool> touch;
     // Why the last connection ended, shown under quick connect.
@@ -89,6 +102,8 @@ export component StartScreen inherits Rectangle {
     callback new-bookmark(string);
     callback connect-recent(string);
     callback open-settings();
+    callback open-account();
+    callback sync-account();
 
     property <bool> with-password;
     property <length> gap: 14px;
@@ -96,7 +111,6 @@ export component StartScreen inherits Rectangle {
     property <int> columns: root.touch ? 1 : Math.max(1, Math.floor((root.column-width + root.gap) / (300px + root.gap)));
     property <length> card-width: (root.column-width - (root.columns - 1) * root.gap) / root.columns;
     property <length> card-height: 176px;
-    property <int> rows: Math.ceil(root.bookmarks.length / root.columns);
 
     function submit() {
         if (root.address != "") {
@@ -234,7 +248,53 @@ export component StartScreen inherits Rectangle {
                             clicked => { root.new-bookmark(""); }
                         }
                     }
-                    if root.bookmarks.length == 0: Rectangle {
+                    // myTeamSpeak: sync state, or an offer to sign in.
+                    if root.account.signed-in || root.bookmark-count == 0: Rectangle {
+                        border-radius: 10px;
+                        background: root.account.failed ? Theme.danger-soft : Theme.pane;
+                        border-width: 1px;
+                        border-color: root.account.failed ? transparent : Theme.border;
+                        accessible-role: groupbox;
+                        accessible-label: "myTeamSpeak";
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 8px;
+                            padding-top: 6px;
+                            padding-bottom: 6px;
+                            spacing: 10px;
+                            Rectangle {
+                                width: 16px;
+                                Icon { source: Icons.cloud; size: 16px; colorize: root.account.failed ? Theme.danger : Theme.accent; }
+                            }
+                            Text {
+                                text: root.account.signed-in
+                                    ? (root.account.busy ? "Syncing with myTeamSpeak…" : root.account.status != "" ? root.account.status : "Signed in to myTeamSpeak as " + (root.account.username != "" ? root.account.username : root.account.email))
+                                    : "Use TeamSpeak's bookmarks and identities: sign in with your myTeamSpeak account.";
+                                color: root.account.failed ? Theme.danger : Theme.muted-text;
+                                font-size: 12.5px;
+                                wrap: word-wrap;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                if root.account.signed-in: PushButton {
+                                    height: root.touch ? 40px : 30px;
+                                    text: root.account.busy ? "Syncing…" : "Sync now";
+                                    enabled: !root.account.busy;
+                                    touch: root.touch;
+                                    clicked => { root.sync-account(); }
+                                }
+                                if !root.account.signed-in: PushButton {
+                                    height: root.touch ? 40px : 30px;
+                                    text: "Sign in";
+                                    touch: root.touch;
+                                    clicked => { root.open-account(); }
+                                }
+                            }
+                        }
+                    }
+                    if root.bookmark-count == 0: Rectangle {
                         height: 96px;
                         border-radius: 12px;
                         border-width: 1.5px;
@@ -247,17 +307,30 @@ export component StartScreen inherits Rectangle {
                             horizontal-alignment: center;
                         }
                     }
-                    if root.bookmarks.length > 0: Rectangle {
-                        height: root.rows * root.card-height + Math.max(0, root.rows - 1) * root.gap;
-                        for b[i] in root.bookmarks: BookmarkCard {
-                            x: Math.mod(i, root.columns) * (root.card-width + root.gap);
-                            y: Math.floor(i / root.columns) * (root.card-height + root.gap);
-                            width: root.card-width;
-                            height: root.card-height;
-                            item: b;
-                            touch: root.touch;
-                            connect => { root.connect-bookmark(b.id); }
-                            edit => { root.edit-bookmark(b.id); }
+                    for section in root.sections: VerticalLayout {
+                        spacing: 10px;
+                        if section.folder != "": HorizontalLayout {
+                            spacing: 7px;
+                            padding-top: 6px;
+                            Rectangle {
+                                width: 14px;
+                                Icon { source: Icons.folder; size: 14px; colorize: Theme.dim-text; }
+                            }
+                            SectionLabel { text: section.folder; vertical-alignment: center; }
+                        }
+                        Rectangle {
+                            property <int> rows: Math.ceil(section.items.length / root.columns);
+                            height: self.rows * root.card-height + Math.max(0, self.rows - 1) * root.gap;
+                            for b[i] in section.items: BookmarkCard {
+                                x: Math.mod(i, root.columns) * (root.card-width + root.gap);
+                                y: Math.floor(i / root.columns) * (root.card-height + root.gap);
+                                width: root.card-width;
+                                height: root.card-height;
+                                item: b;
+                                touch: root.touch;
+                                connect => { root.connect-bookmark(b.id); }
+                                edit => { root.edit-bookmark(b.id); }
+                            }
                         }
                     }
                 }
@@ -323,6 +396,7 @@ export component StartScreen inherits Rectangle {
 // Add or edit a bookmark.
 export component BookmarkEditor inherits VerticalLayout {
     in property <bool> is-new;
+    in property <bool> synced;
     in property <bool> has-password;
     in property <bool> touch;
     in-out property <string> name;
@@ -331,6 +405,8 @@ export component BookmarkEditor inherits VerticalLayout {
     in-out property <string> channel;
     in-out property <string> password;
     in-out property <bool> clear-password;
+    in property <[string]> identity-choices;
+    in-out property <int> identity-index;
     property <bool> tried;
     callback save();
     callback cancel();
@@ -346,6 +422,20 @@ export component BookmarkEditor inherits VerticalLayout {
         text: root.is-new ? "New bookmark" : "Edit bookmark";
         font-size: 17px;
         font-weight: 700;
+    }
+    if root.synced: HorizontalLayout {
+        spacing: 8px;
+        Rectangle {
+            width: 15px;
+            Icon { source: Icons.cloud; size: 15px; colorize: Theme.accent; }
+        }
+        Text {
+            text: "From your myTeamSpeak account. The next sync replaces changes made here; edit it in TeamSpeak to keep them.";
+            color: Theme.muted-text;
+            font-size: 12.5px;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
     }
     Field {
         label: "Address";
@@ -377,6 +467,15 @@ export component BookmarkEditor inherits VerticalLayout {
             touch: root.touch;
             text <=> root.channel;
             accepted => { root.try-save(); }
+        }
+    }
+    if root.identity-choices.length > 1: VerticalLayout {
+        spacing: 6px;
+        Text { text: "Identity"; font-weight: 600; }
+        ComboBox {
+            model: root.identity-choices;
+            current-index <=> root.identity-index;
+            accessible-label: "Identity";
         }
     }
     Field {

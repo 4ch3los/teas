@@ -1,5 +1,7 @@
 import { ComboBox, Slider, Switch, ScrollView } from "std-widgets.slint";
-import { SettingsData } from "types.slint";
+import { SettingsData, IdentityItem, AccountState } from "types.slint";
+import { IdentitiesPage } from "identities.slint";
+import { AccountPage } from "account.slint";
 import { Theme, Icons } from "theme.slint";
 import { Field, PushButton, Icon } from "widgets.slint";
 
@@ -221,7 +223,8 @@ export component MicTest inherits VerticalLayout {
     }
 }
 
-// Settings: general, audio, hotkeys, notifications. Changes apply and save right away.
+// Settings: general, audio, hotkeys, notifications, identities. Changes apply and save right
+// away.
 export component SettingsView inherits Rectangle {
     in-out property <SettingsData> data;
     in property <[string]> input-devices;
@@ -233,15 +236,30 @@ export component SettingsView inherits Rectangle {
     in property <bool> hotkeys-available: true;
     in property <bool> touch;
     in-out property <int> page: 1;
+    in property <[IdentityItem]> identities;
+    in-out property <int> identity-open-id: -1;
+    in property <bool> identity-busy;
     pure callback describe-key(string, bool, bool, bool, bool) -> string;
     callback changed();
     callback close();
+    callback identity-create();
+    callback identity-import();
+    callback identity-save(int, string, string);
+    callback identity-default(int);
+    callback identity-raise(int, int);
+    callback identity-export(int);
+    callback identity-delete(int, string);
+    in property <AccountState> account;
+    callback account-sign-in(string, string);
+    callback account-sync();
+    callback account-sign-out();
+    callback account-sync-on-start(bool);
 
     background: Theme.pane;
     accessible-role: groupbox;
     accessible-label: "Settings";
 
-    property <[string]> pages: ["General", "Audio", "Hotkeys", "Notifications"];
+    property <[string]> pages: ["General", "Audio", "Hotkeys", "Notifications", "Identities", "Account"];
 
     HorizontalLayout {
         // Sections: a sidebar on desktop.
@@ -292,6 +310,15 @@ export component SettingsView inherits Rectangle {
             if root.touch: HorizontalLayout {
                 padding: 12px;
                 spacing: 6px;
+                // Scrolls sideways when the chips do not fit.
+                Flickable {
+                    horizontal-stretch: 1;
+                    height: 36px;
+                    content-width: max(self.width, chips.preferred-width);
+                    content-height: 36px;
+                    chips := HorizontalLayout {
+                alignment: start;
+                spacing: 6px;
                 for p[i] in root.pages: Rectangle {
                     height: 36px;
                     border-radius: 18px;
@@ -312,7 +339,8 @@ export component SettingsView inherits Rectangle {
                         }
                     }
                 }
-                Rectangle { horizontal-stretch: 1; }
+                    }
+                }
                 PushButton {
                     touch: true;
                     text: "Done";
@@ -510,6 +538,31 @@ export component SettingsView inherits Rectangle {
                         color: Theme.muted-text;
                         font-size: 12px;
                         wrap: word-wrap;
+                    }
+
+                    // ---- Identities ---------------------------------------------------
+                    if root.page == 4: IdentitiesPage {
+                        items: root.identities;
+                        touch: root.touch;
+                        open-id <=> root.identity-open-id;
+                        busy: root.identity-busy;
+                        create => { root.identity-create(); }
+                        import => { root.identity-import(); }
+                        save(id, name, nickname) => { root.identity-save(id, name, nickname); }
+                        make-default(id) => { root.identity-default(id); }
+                        raise(id, level) => { root.identity-raise(id, level); }
+                        export(id) => { root.identity-export(id); }
+                        delete(id, name) => { root.identity-delete(id, name); }
+                    }
+
+                    // ---- myTeamSpeak account ------------------------------------------
+                    if root.page == 5: AccountPage {
+                        account: root.account;
+                        touch: root.touch;
+                        sign-in(e, p) => { root.account-sign-in(e, p); }
+                        sync => { root.account-sync(); }
+                        sign-out => { root.account-sign-out(); }
+                        sync-on-start(on) => { root.account-sync-on-start(on); }
                     }
 
                     // ---- Notifications ------------------------------------------------

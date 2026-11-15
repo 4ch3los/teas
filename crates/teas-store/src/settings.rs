@@ -16,11 +16,42 @@ pub struct Settings {
 	pub nickname: String,
 	/// Set once the first-run setup has been completed.
 	pub first_run_done: bool,
+	/// Identity (database id) for quick connect and bookmarks without one; `None` (or one
+	/// that no longer exists) means the oldest.
+	pub default_identity: Option<i64>,
 	pub audio: AudioSettings,
 	pub appearance: Appearance,
 	pub privacy: PrivacySettings,
 	pub hotkeys: HotkeySettings,
 	pub notifications: NotificationSettings,
+	pub account: AccountSettings,
+}
+
+/// The myTeamSpeak account, as far as it can be shown without the keychain. Its keys and
+/// session are in the secret store (`SecretKey::MyTeamSpeak`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AccountSettings {
+	/// E-mail address signed in with; empty when signed out.
+	pub email: String,
+	/// The account's user name, as myTeamSpeak reports it.
+	pub username: String,
+	/// Sync identities and bookmarks when Teas starts.
+	pub sync_on_start: bool,
+	/// Unix time in milliseconds of the last successful sync.
+	pub last_sync: Option<i64>,
+}
+
+impl Default for AccountSettings {
+	fn default() -> Self {
+		Self { email: String::new(), username: String::new(), sync_on_start: true, last_sync: None }
+	}
+}
+
+impl AccountSettings {
+	pub fn signed_in(&self) -> bool {
+		!self.email.is_empty()
+	}
 }
 
 /// Global keyboard shortcuts, working while another app is in front (desktop only).
@@ -124,11 +155,13 @@ impl Default for Settings {
 			version: Self::CURRENT_VERSION,
 			nickname: String::new(),
 			first_run_done: false,
+			default_identity: None,
 			audio: AudioSettings::default(),
 			appearance: Appearance::default(),
 			privacy: PrivacySettings::default(),
 			hotkeys: HotkeySettings::default(),
 			notifications: NotificationSettings::default(),
+			account: AccountSettings::default(),
 		}
 	}
 }

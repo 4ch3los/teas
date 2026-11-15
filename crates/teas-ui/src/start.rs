@@ -1,27 +1,38 @@
 //! The start screen's data: bookmarks, recent servers, the default nickname and the
 //! identity to connect with.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::Context;
 use slint::SharedString;
-use teas_client::{Bookmarks, ConnectParams, Identities, PasswordChange};
+use teas_client::{Account, Bookmarks, ConnectParams, Identities, IdentityInfo, PasswordChange};
 use teas_store::{
 	Bookmark, BookmarkId, Database, IdentityId, MemorySecrets, Paths, SecretStore, Settings,
 };
 
 use crate::chat_model::{avatar_color, initial};
-use crate::{BookmarkDraft, BookmarkItem};
+use crate::{BookmarkDraft, BookmarkItem, BookmarkSection, IdentityItem};
 
 /// How many recent servers the start screen lists.
 const RECENT: usize = 5;
 
+/// The start screen's data. Cheap to clone, so work that may wait on the keychain can take
+/// a copy to a worker thread (see `Ui::store_in_background`). Of the methods here, the ones
+/// that read or write keys are `default_identity`, `quick_params`, `bookmark_params`, `save`,
+/// `delete` and `load_password_flags`; never call them on the UI thread.
+#[derive(Clone)]
 pub struct Store {
 	pub db: Arc<Mutex<Database>>,
 	pub bookmarks: Bookmarks,
 	pub identities: Identities,
+	/// The myTeamSpeak account; signing in and syncing use the network and the keychain.
+	pub account: Arc<Account>,
 	settings_file: Option<PathBuf>,
+	/// Which bookmarks have a saved server password, as far as known: kept up to date by
+	/// `save` and `delete`, filled from the keychain by `load_password_flags`.
+	passwords: Arc<Mutex<HashMap<BookmarkId, bool>>>,
 }
 
 impl Store {
@@ -64,8 +75,10 @@ impl Store {
 	) -> Self {
 		let db = Arc::new(Mutex::new(db));
 		let identities = Identities::new(db.clone(), secrets.clone());
-		let bookmarks = Bookmarks::new(db.clone(), secrets, identities.clone());
-		Self { db, bookmarks, identities, settings_file }
+		let bookmarks = Bookmarks::new(db.clone(), secrets.clone(), identities.clone());
+		let account =
+			Arc::new(Account::new(db.clone(), secrets, identities.clone(), bookmarks.clone()));
+		Self { db, bookmarks, identities, account, settings_file, passwords: Arc::default() }
 	}
 
 	pub fn items(&self) -> Vec<BookmarkItem> {
@@ -85,7 +98,9 @@ impl Store {
 					address: b.address.as_str().into(),
 					nickname: b.nickname.as_str().into(),
 					channel: b.default_channel.as_str().into(),
-					has_password: self.bookmarks.has_password(id).unwrap_or(false),
+					has_password: self.has_password(id),
+					synced: b.sync_uuid.is_some(),
+					folder: b.folder.as_str().into(),
 				})
 			})
 			.collect()
@@ -108,17 +123,20 @@ impl Store {
 		match found {
 			Some(b) => BookmarkDraft {
 				id: b.id.map_or(-1, |i| i.0 as i32),
-				has_password: b.id.is_some_and(|i| self.bookmarks.has_password(i).unwrap_or(false)),
+				has_password: b.id.is_some_and(|i| self.has_password(i)),
 				name: b.name.into(),
 				address: b.address.into(),
 				nickname: b.nickname.into(),
 				channel: b.default_channel.into(),
+				identity_id: b.identity.map_or(-1, |i| i.0 as i32),
+				synced: b.sync_uuid.is_some(),
 				..Default::default()
 			},
 			None => BookmarkDraft {
 				id: -1,
 				address: address.into(),
 				nickname: self.nickname().into(),
+				identity_id: -1,
 				..Default::default()
 			},
 		}
@@ -126,16 +144,11 @@ impl Store {
 
 	pub fn save(&self, d: &BookmarkDraft) -> anyhow::Result<()> {
 		let id = (d.id >= 0).then_some(BookmarkId(i64::from(d.id)));
-		// Keep the identity an existing bookmark already uses.
-		let identity = match id {
-			Some(id) => self
-				.bookmarks
-				.list()?
-				.into_iter()
-				.find(|b| b.id == Some(id))
-				.and_then(|b| b.identity),
-			None => None,
-		};
+		// Folder and link to the account are not edited here; keep them.
+		let existing =
+			id.and_then(|id| self.bookmarks.list().ok()?.into_iter().find(|b| b.id == Some(id)));
+		// Database ids start at 1; -1 (and a zeroed draft) mean the default identity.
+		let identity = (d.identity_id > 0).then_some(IdentityId(i64::from(d.identity_id)));
 		let address = d.address.trim().to_string();
 		let name = match d.name.trim() {
 			"" => address.clone(),
@@ -148,6 +161,8 @@ impl Store {
 			nickname: d.nickname.trim().to_string(),
 			identity,
 			default_channel: d.channel.trim().to_string(),
+			folder: existing.as_ref().map(|b| b.folder.clone()).unwrap_or_default(),
+			sync_uuid: existing.and_then(|b| b.sync_uuid),
 		};
 		let password = if !d.password.is_empty() {
 			PasswordChange::Set(&d.password)
@@ -156,13 +171,43 @@ impl Store {
 		} else {
 			PasswordChange::Keep
 		};
-		self.bookmarks.save(&bookmark, password)?;
+		let id = self.bookmarks.save(&bookmark, password)?;
+		let mut passwords = self.passwords.lock().unwrap();
+		match password {
+			PasswordChange::Set(_) => drop(passwords.insert(id, true)),
+			PasswordChange::Clear => drop(passwords.insert(id, false)),
+			PasswordChange::Keep => {}
+		}
 		Ok(())
 	}
 
 	pub fn delete(&self, id: i64) -> anyhow::Result<()> {
 		self.bookmarks.delete(BookmarkId(id))?;
+		self.passwords.lock().unwrap().remove(&BookmarkId(id));
 		Ok(())
+	}
+
+	/// Whether the bookmark has a saved server password, from what is known so far.
+	fn has_password(&self, id: BookmarkId) -> bool {
+		self.passwords.lock().unwrap().get(&id).copied().unwrap_or(false)
+	}
+
+	/// Look up in the keychain which bookmarks have a saved server password. Returns whether
+	/// that changed what the start screen shows. May wait on the keychain.
+	pub fn load_password_flags(&self) -> bool {
+		let Ok(list) = self.bookmarks.list() else { return false };
+		let mut changed = false;
+		for id in list.into_iter().filter_map(|b| b.id) {
+			let has = match self.bookmarks.has_password(id) {
+				Ok(h) => h,
+				Err(e) => {
+					tracing::warn!(%e, "cannot read a saved server password");
+					continue;
+				}
+			};
+			changed |= self.passwords.lock().unwrap().insert(id, has) != Some(has);
+		}
+		changed
 	}
 
 	/// Everything to connect to a bookmark, and the identity it uses.
@@ -183,7 +228,7 @@ impl Store {
 			}
 		};
 		if params.nickname.is_empty() {
-			params.nickname = self.nickname();
+			params.nickname = self.nickname_for(identity);
 		}
 		Ok((params, identity, display_name(&b)))
 	}
@@ -195,14 +240,14 @@ impl Store {
 		nickname: &str,
 		password: &str,
 	) -> anyhow::Result<(ConnectParams, IdentityId)> {
+		let (key, identity) = self.default_identity()?;
 		let nickname = match nickname.trim() {
-			"" => self.nickname(),
+			"" => self.nickname_for(identity),
 			n => {
 				self.remember_nickname(n);
 				n.to_string()
 			}
 		};
-		let (key, identity) = self.default_identity()?;
 		let params = ConnectParams {
 			address: address.trim().to_string(),
 			nickname,
@@ -213,13 +258,51 @@ impl Store {
 		Ok((params, identity))
 	}
 
-	/// The first saved identity, or a new one called "Default".
+	/// The identity chosen as default in settings, else the oldest saved one, else a new one
+	/// called "Default".
 	pub fn default_identity(&self) -> anyhow::Result<(String, IdentityId)> {
-		let info = match self.identities.list()?.into_iter().next() {
-			Some(i) => i,
+		let list = self.identities.list()?;
+		let chosen = self.settings().and_then(|s| s.default_identity);
+		let info = match pick_default(&list, chosen) {
+			Some(i) => i.clone(),
 			None => self.identities.create("Default")?,
 		};
 		Ok((self.identities.export(info.id)?, info.id))
+	}
+
+	/// The saved identities for settings, the default one marked.
+	pub fn identity_items(&self, raising: &dyn Fn(IdentityId) -> Option<u8>) -> Vec<IdentityItem> {
+		let list = self.identities.list().unwrap_or_else(|e| {
+			tracing::warn!(%e, "cannot read identities");
+			Vec::new()
+		});
+		let chosen = self.settings().and_then(|s| s.default_identity);
+		let default = pick_default(&list, chosen).map(|i| i.id);
+		list.iter()
+			.map(|i| IdentityItem {
+				id: i.id.0 as i32,
+				name: i.name.as_str().into(),
+				nickname: i.nickname.as_str().into(),
+				uid: i.uid.as_str().into(),
+				// 0 while not known yet.
+				level: i.level.map_or(0, i32::from),
+				is_default: Some(i.id) == default,
+				raising: raising(i.id).is_some(),
+				raising_to: raising(i.id).map_or(0, i32::from),
+				initial: initial(&i.name),
+				color: avatar_color(&i.name),
+				synced: i.sync_uuid.is_some(),
+			})
+			.collect()
+	}
+
+	/// Nickname for a connection with `identity` when none is given: the identity's, else
+	/// the one from settings.
+	pub fn nickname_for(&self, identity: IdentityId) -> String {
+		match self.identities.get(identity) {
+			Ok(i) if !i.nickname.is_empty() => i.nickname,
+			_ => self.nickname(),
+		}
 	}
 
 	/// Nickname used when none is given: the saved one, else a neutral default.
@@ -260,6 +343,41 @@ impl Store {
 			tracing::warn!(%e, "cannot save the settings");
 		}
 	}
+}
+
+/// Bookmarks by folder for the start screen: those in no folder first, then the folders in
+/// the order their first bookmark comes.
+pub fn sections(items: &[BookmarkItem]) -> Vec<BookmarkSection> {
+	let mut out: Vec<(SharedString, Vec<BookmarkItem>)> = vec![(SharedString::new(), Vec::new())];
+	for item in items {
+		match out.iter_mut().find(|(f, _)| *f == item.folder) {
+			Some((_, list)) => list.push(item.clone()),
+			None => out.push((item.folder.clone(), vec![item.clone()])),
+		}
+	}
+	out.into_iter()
+		.filter(|(_, list)| !list.is_empty())
+		.map(|(folder, list)| BookmarkSection {
+			folder,
+			items: slint::ModelRc::new(slint::VecModel::from(list)),
+		})
+		.collect()
+}
+
+/// The identity settings chose if it still exists, else the oldest.
+fn pick_default(list: &[IdentityInfo], chosen: Option<i64>) -> Option<&IdentityInfo> {
+	chosen.and_then(|c| list.iter().find(|i| i.id.0 == c)).or_else(|| list.first())
+}
+
+/// `base`, or `base (2)`, `base (3)`, … if that name is taken.
+pub fn unique_name(base: &str, taken: &[String]) -> String {
+	let mut name = base.to_string();
+	let mut n = 2;
+	while taken.contains(&name) {
+		name = format!("{base} ({n})");
+		n += 1;
+	}
+	name
 }
 
 fn display_name(b: &Bookmark) -> String {
@@ -362,6 +480,64 @@ mod tests {
 		assert_eq!(idc, ida);
 		assert_eq!(p.nickname, "Kai");
 		assert_eq!(name, "three.example");
+	}
+
+	#[test]
+	fn default_identity_follows_settings_and_bookmarks_keep_theirs() {
+		let (_dir, s) = store();
+		let a = s.identities.create("A").unwrap();
+		let b = s.identities.create("B").unwrap();
+		s.identities.set_nickname(b.id, "Bee").unwrap();
+		assert_eq!(s.default_identity().unwrap().1, a.id);
+
+		let mut settings = s.load_settings();
+		settings.default_identity = Some(b.id.0);
+		s.save_settings(&settings);
+		assert_eq!(s.default_identity().unwrap().1, b.id);
+		let items = s.identity_items(&|_| None);
+		assert!(!items[0].is_default && items[1].is_default);
+		// Quick connect without a nickname takes the identity's.
+		assert_eq!(s.quick_params("x.example", "", "").unwrap().0.nickname, "Bee");
+
+		// A bookmark with its own identity and no nickname.
+		s.save(&BookmarkDraft { identity_id: a.id.0 as i32, ..draft("y.example") }).unwrap();
+		let id = i64::from(s.items()[0].id);
+		assert_eq!(s.draft(Some(id), "").identity_id, a.id.0 as i32);
+		let (p, used, _) = s.bookmark_params(id).unwrap();
+		assert_eq!(used, a.id);
+		assert_eq!(p.nickname, "Teas user");
+
+		// A deleted default falls back to the oldest; the bookmark to the default.
+		s.identities.delete(a.id).unwrap();
+		assert_eq!(s.draft(Some(id), "").identity_id, -1);
+		assert_eq!(s.bookmark_params(id).unwrap().1, b.id);
+		s.identities.delete(b.id).unwrap();
+		let c = s.identities.create("C").unwrap();
+		assert_eq!(s.default_identity().unwrap().1, c.id);
+	}
+
+	#[test]
+	fn unique_names() {
+		let taken = vec!["A".to_string(), "A (2)".to_string()];
+		assert_eq!(unique_name("A", &taken), "A (3)");
+		assert_eq!(unique_name("B", &taken), "B");
+	}
+
+	#[test]
+	fn password_flags_come_from_the_keychain_once() {
+		let (_dir, s) = store();
+		s.save(&BookmarkDraft { password: "pw".into(), ..draft("a.example") }).unwrap();
+		s.save(&draft("b.example")).unwrap();
+		// Another Store on the same data knows nothing until it looks.
+		let fresh = Store { passwords: Arc::default(), ..s.clone() };
+		assert!(fresh.items().iter().all(|i| !i.has_password));
+		assert!(fresh.load_password_flags());
+		let items = fresh.items();
+		assert_eq!(
+			items.iter().map(|i| (i.address.as_str(), i.has_password)).collect::<Vec<_>>(),
+			[("a.example", true), ("b.example", false)]
+		);
+		assert!(!fresh.load_password_flags());
 	}
 
 	#[test]

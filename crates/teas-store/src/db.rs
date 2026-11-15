@@ -67,6 +67,21 @@ const MIGRATIONS: &[&str] = &[
 		muted      INTEGER NOT NULL DEFAULT 0
 	);
 	"#,
+	// 1 -> 2: the nickname an identity suggests, as in the official client's identities
+	r#"
+	ALTER TABLE identities ADD COLUMN nickname TEXT NOT NULL DEFAULT '';
+	"#,
+	// 2 -> 3: the security level, so listing identities needs no keychain access
+	r#"
+	ALTER TABLE identities ADD COLUMN level INTEGER;
+	"#,
+	// 3 -> 4: myTeamSpeak sync. `sync_uuid` is the item uuid of an identity or bookmark that
+	// came from the account (NULL for local ones); `folder` the bookmark folder it is in.
+	r#"
+	ALTER TABLE identities ADD COLUMN sync_uuid TEXT;
+	ALTER TABLE bookmarks ADD COLUMN sync_uuid TEXT;
+	ALTER TABLE bookmarks ADD COLUMN folder TEXT NOT NULL DEFAULT '';
+	"#,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -83,6 +98,10 @@ pub struct Bookmark {
 	pub nickname: String,
 	pub identity: Option<IdentityId>,
 	pub default_channel: String,
+	/// Folder on the start screen, like `Friends` or `Games / Clan`; empty for none.
+	pub folder: String,
+	/// Item uuid in the myTeamSpeak account this bookmark mirrors; `None` for local ones.
+	pub sync_uuid: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,7 +109,13 @@ pub struct IdentityRecord {
 	pub id: IdentityId,
 	pub name: String,
 	pub uid: String,
+	/// Nickname to use with this identity when a bookmark does not set one; may be empty.
+	pub nickname: String,
+	/// Hash cash security level as last stored; `None` until known (older rows).
+	pub level: Option<u8>,
 	pub created_at: i64,
+	/// Item uuid in the myTeamSpeak account this identity came from; `None` for local ones.
+	pub sync_uuid: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -192,13 +217,15 @@ impl Database {
 			Some(id) => {
 				self.conn.execute(
 					"UPDATE bookmarks SET name=?1, address=?2, nickname=?3, identity_id=?4,
-					 default_channel=?5 WHERE id=?6",
+					 default_channel=?5, folder=?6, sync_uuid=?7 WHERE id=?8",
 					params![
 						b.name,
 						b.address,
 						b.nickname,
 						b.identity.map(|i| i.0),
 						b.default_channel,
+						b.folder,
+						b.sync_uuid,
 						id.0
 					],
 				)?;
@@ -207,14 +234,16 @@ impl Database {
 			None => {
 				self.conn.execute(
 					"INSERT INTO bookmarks (name, address, nickname, identity_id, default_channel,
-					 position) VALUES (?1, ?2, ?3, ?4, ?5,
+					 folder, sync_uuid, position) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7,
 					 (SELECT COALESCE(MAX(position), -1) + 1 FROM bookmarks))",
 					params![
 						b.name,
 						b.address,
 						b.nickname,
 						b.identity.map(|i| i.0),
-						b.default_channel
+						b.default_channel,
+						b.folder,
+						b.sync_uuid
 					],
 				)?;
 				Ok(BookmarkId(self.conn.last_insert_rowid()))
@@ -224,7 +253,7 @@ impl Database {
 
 	pub fn bookmarks(&self) -> Result<Vec<Bookmark>> {
 		let mut stmt = self.conn.prepare(
-			"SELECT id, name, address, nickname, identity_id, default_channel
+			"SELECT id, name, address, nickname, identity_id, default_channel, folder, sync_uuid
 			 FROM bookmarks ORDER BY position, id",
 		)?;
 		let rows = stmt.query_map([], |r| {
@@ -235,9 +264,23 @@ impl Database {
 				nickname: r.get(3)?,
 				identity: r.get::<_, Option<i64>>(4)?.map(IdentityId),
 				default_channel: r.get(5)?,
+				folder: r.get(6)?,
+				sync_uuid: r.get(7)?,
 			})
 		})?;
 		Ok(rows.collect::<Result<_, _>>()?)
+	}
+
+	/// Put the bookmarks in this order; ones not listed keep their place after them.
+	pub fn order_bookmarks(&self, ids: &[BookmarkId]) -> Result<()> {
+		let tx = self.conn.unchecked_transaction()?;
+		let offset = ids.len() as i64;
+		tx.execute("UPDATE bookmarks SET position = position + ?1", [offset])?;
+		for (i, id) in ids.iter().enumerate() {
+			tx.execute("UPDATE bookmarks SET position=?1 WHERE id=?2", params![i as i64, id.0])?;
+		}
+		tx.commit()?;
+		Ok(())
 	}
 
 	pub fn delete_bookmark(&self, id: BookmarkId) -> Result<()> {
@@ -273,14 +316,19 @@ impl Database {
 	}
 
 	pub fn identities(&self) -> Result<Vec<IdentityRecord>> {
-		let mut stmt =
-			self.conn.prepare("SELECT id, name, uid, created_at FROM identities ORDER BY id")?;
+		let mut stmt = self.conn.prepare(
+			"SELECT id, name, uid, nickname, level, created_at, sync_uuid FROM identities
+			 ORDER BY id",
+		)?;
 		let rows = stmt.query_map([], |r| {
 			Ok(IdentityRecord {
 				id: IdentityId(r.get(0)?),
 				name: r.get(1)?,
 				uid: r.get(2)?,
-				created_at: r.get(3)?,
+				nickname: r.get(3)?,
+				level: r.get(4)?,
+				created_at: r.get(5)?,
+				sync_uuid: r.get(6)?,
 			})
 		})?;
 		Ok(rows.collect::<Result<_, _>>()?)
@@ -289,6 +337,35 @@ impl Database {
 	pub fn rename_identity(&self, id: IdentityId, name: &str) -> Result<()> {
 		self.conn.execute("UPDATE identities SET name=?1 WHERE id=?2", params![name, id.0])?;
 		Ok(())
+	}
+
+	pub fn set_identity_nickname(&self, id: IdentityId, nickname: &str) -> Result<()> {
+		self.conn
+			.execute("UPDATE identities SET nickname=?1 WHERE id=?2", params![nickname, id.0])?;
+		Ok(())
+	}
+
+	pub fn set_identity_level(&self, id: IdentityId, level: u8) -> Result<()> {
+		self.conn.execute("UPDATE identities SET level=?1 WHERE id=?2", params![level, id.0])?;
+		Ok(())
+	}
+
+	/// Link an identity to a myTeamSpeak item, or unlink it with `None`.
+	pub fn set_identity_sync_uuid(&self, id: IdentityId, sync_uuid: Option<&str>) -> Result<()> {
+		self.conn
+			.execute("UPDATE identities SET sync_uuid=?1 WHERE id=?2", params![sync_uuid, id.0])?;
+		Ok(())
+	}
+
+	/// Forget every link to myTeamSpeak items (signing out). Returns how many rows had one.
+	pub fn clear_sync_links(&self) -> Result<usize> {
+		let a = self
+			.conn
+			.execute("UPDATE identities SET sync_uuid=NULL WHERE sync_uuid IS NOT NULL", [])?;
+		let b = self
+			.conn
+			.execute("UPDATE bookmarks SET sync_uuid=NULL WHERE sync_uuid IS NOT NULL", [])?;
+		Ok(a + b)
 	}
 
 	pub fn delete_identity(&self, id: IdentityId) -> Result<()> {
@@ -436,12 +513,32 @@ mod tests {
 				nickname: "me".into(),
 				identity: None,
 				default_channel: String::new(),
+				folder: String::new(),
+				sync_uuid: None,
 			})
 			.unwrap();
 		}
 		let db = Database::open(&path).unwrap();
 		assert_eq!(db.schema_version().unwrap(), SCHEMA_VERSION);
 		assert_eq!(db.bookmarks().unwrap().len(), 1);
+	}
+
+	#[test]
+	fn upgrades_version_1_identities() {
+		let conn = Connection::open_in_memory().unwrap();
+		conn.execute_batch(MIGRATIONS[0]).unwrap();
+		conn.pragma_update(None, "user_version", 1).unwrap();
+		conn.execute("INSERT INTO identities (name, uid, created_at) VALUES ('Old', 'u=', 1)", [])
+			.unwrap();
+		let db = Database::init(conn).unwrap();
+		let ids = db.identities().unwrap();
+		assert_eq!(ids[0].name, "Old");
+		assert_eq!(ids[0].nickname, "");
+		assert_eq!(ids[0].level, None);
+		db.set_identity_nickname(ids[0].id, "Kai").unwrap();
+		db.set_identity_level(ids[0].id, 21).unwrap();
+		let ids = db.identities().unwrap();
+		assert_eq!((ids[0].nickname.as_str(), ids[0].level), ("Kai", Some(21)));
 	}
 
 	#[test]
@@ -462,6 +559,8 @@ mod tests {
 			nickname: "n".into(),
 			identity: Some(ident),
 			default_channel: "Lobby".into(),
+			folder: "Friends".into(),
+			sync_uuid: Some("u-1".into()),
 		};
 		let id = db.save_bookmark(&b).unwrap();
 		b.id = Some(id);
@@ -475,6 +574,35 @@ mod tests {
 
 		db.delete_bookmark(id).unwrap();
 		assert!(db.bookmarks().unwrap().is_empty());
+	}
+
+	#[test]
+	fn bookmark_order_and_sync_links() {
+		let db = Database::open_in_memory().unwrap();
+		let new = |name: &str, sync: Option<&str>| Bookmark {
+			id: None,
+			name: name.into(),
+			address: format!("{name}.example"),
+			nickname: String::new(),
+			identity: None,
+			default_channel: String::new(),
+			folder: String::new(),
+			sync_uuid: sync.map(Into::into),
+		};
+		let a = db.save_bookmark(&new("a", None)).unwrap();
+		let b = db.save_bookmark(&new("b", Some("x"))).unwrap();
+		let c = db.save_bookmark(&new("c", Some("y"))).unwrap();
+		db.order_bookmarks(&[c, b]).unwrap();
+		let names: Vec<_> = db.bookmarks().unwrap().into_iter().map(|b| b.name).collect();
+		assert_eq!(names, ["c", "b", "a"]);
+
+		let i = db.create_identity("Main", "uid=", 1).unwrap();
+		db.set_identity_sync_uuid(i, Some("z")).unwrap();
+		assert_eq!(db.identities().unwrap()[0].sync_uuid.as_deref(), Some("z"));
+		assert_eq!(db.clear_sync_links().unwrap(), 3);
+		assert!(db.bookmarks().unwrap().iter().all(|b| b.sync_uuid.is_none()));
+		assert_eq!(db.identities().unwrap()[0].sync_uuid, None);
+		let _ = a;
 	}
 
 	#[test]

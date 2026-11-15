@@ -7,6 +7,7 @@
 //! Two modes: live (the start screen with bookmarks, then a real server) and a demo with
 //! generated data (10 000 messages, a 500-row channel tree) to judge the toolkit.
 
+mod account_ui;
 mod actions;
 mod audio;
 pub mod bbcode;
@@ -18,6 +19,7 @@ pub mod chat_model;
 mod desktop;
 pub mod fake;
 pub mod highlight;
+mod identities_ui;
 mod prefs;
 mod settings_ui;
 mod start;
@@ -44,7 +46,7 @@ use teas_client::{
 	ConnectionStatus, Notification, ServerState, TreeRow,
 };
 
-use teas_store::Database;
+use teas_store::{Database, IdentityId};
 
 use crate::chat_model::{ChatModel, RawMessage};
 use crate::fake::Rng;
@@ -128,6 +130,16 @@ struct Ui {
 	/// The connection that carries our voice, as the client last reported it.
 	voice_connection: std::cell::Cell<Option<ConnectionId>>,
 	settings: RefCell<teas_store::Settings>,
+	/// Identities whose security level is being raised, with the target.
+	raising: RefCell<HashMap<teas_store::IdentityId, u8>>,
+	/// Identity work running on worker threads (see `Ui::in_background`).
+	identity_jobs: std::cell::Cell<u32>,
+	/// A connection is being prepared on a worker thread (see `Ui::start_connecting`).
+	preparing: std::cell::Cell<bool>,
+	/// The myTeamSpeak account's sign-in and sync state.
+	account_view: RefCell<account_ui::AccountView>,
+	/// What the import sheet offers, and its rows (with the selection).
+	import: RefCell<(Vec<teas_client::ImportCandidate>, Rc<VecModel<ImportItem>>)>,
 	#[cfg(all(
 		feature = "desktop",
 		any(target_os = "macos", target_os = "windows", target_os = "linux")
@@ -228,6 +240,11 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 		whisper_label: RefCell::default(),
 		voice_connection: std::cell::Cell::new(None),
 		settings: RefCell::new(settings),
+		raising: RefCell::default(),
+		identity_jobs: std::cell::Cell::new(0),
+		preparing: std::cell::Cell::new(false),
+		account_view: RefCell::default(),
+		import: RefCell::new((Vec::new(), Rc::new(VecModel::default()))),
 		#[cfg(all(
 			feature = "desktop",
 			any(target_os = "macos", target_os = "windows", target_os = "linux")
@@ -243,6 +260,8 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 	UI.with(|u| *u.borrow_mut() = Some(ui.clone()));
 
 	ui.connect_callbacks(&window);
+	ui.connect_identity_callbacks(&window);
+	ui.connect_account_callbacks(&window);
 	ui.refresh_tree();
 	ui.set_status(|s| {
 		if matches!(*ui.backend.borrow(), Backend::Demo { .. }) {
@@ -255,6 +274,9 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 	});
 	if !opts.demo {
 		ui.init_settings(opts.audio, opts.connect.is_none());
+		ui.refresh_identities();
+		ui.fill_identity_levels();
+		ui.init_account();
 	}
 	if opts.demo {
 		let own = ui.state.borrow().own_channel();
@@ -263,12 +285,20 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 		}
 	} else {
 		match opts.connect.clone() {
-			Some(params) => {
-				let label = params.address.clone();
-				ui.open_connection(params, None, label);
+			Some(mut params) => {
+				ui.start_connecting(move |s| {
+					let (key, identity) = s.default_identity()?;
+					params.identity = Some(key);
+					if params.nickname.is_empty() {
+						params.nickname = s.nickname_for(identity);
+					}
+					let label = params.address.clone();
+					Ok((params, identity, label))
+				});
 			}
 			None => ui.show_start(None),
 		}
+		ui.load_password_flags();
 	}
 	ui.start_timers();
 	window.set_details(empty_details());
@@ -352,6 +382,12 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 					}
 					ui.show_details(index);
 				});
+			});
+		}
+		// TEAS_SNAPSHOT_OPEN=identities (or import, export) opens that part of settings.
+		if let Ok(what) = std::env::var("TEAS_SNAPSHOT_OPEN") {
+			Timer::single_shot(Duration::from_millis(delay / 2), move || {
+				with_ui(|ui| ui.snapshot_open(&what));
 			});
 		}
 		Timer::single_shot(Duration::from_millis(delay), move || {
@@ -510,37 +546,30 @@ impl Ui {
 			ui.dispatch(Action::Reconnect { connection: ui.connection() });
 		}));
 		w.on_quick_connect(cb!(|ui, address, nickname, password| {
-			match ui.with_store(|s| s.quick_params(&address, &nickname, &password)) {
-				Some(Ok((params, identity))) => {
-					ui.open_connection(params, Some(identity), address.to_string());
-				}
-				Some(Err(e)) => ui.show_start(Some(format!("Cannot connect: {e:#}"))),
-				None => {}
-			}
+			let (address, nickname, password) =
+				(address.to_string(), nickname.to_string(), password.to_string());
+			ui.start_connecting(move |s| {
+				let (params, identity) = s.quick_params(&address, &nickname, &password)?;
+				Ok((params, identity, address))
+			});
 		}));
 		w.on_connect_recent(cb!(|ui, address| {
 			let nickname = ui.window().map(|w| w.get_quick_nickname()).unwrap_or_default();
-			match ui.with_store(|s| s.quick_params(&address, &nickname, "")) {
-				Some(Ok((params, identity))) => {
-					ui.open_connection(params, Some(identity), address.to_string());
-				}
-				Some(Err(e)) => ui.show_start(Some(format!("Cannot connect: {e:#}"))),
-				None => {}
-			}
+			let (address, nickname) = (address.to_string(), nickname.to_string());
+			ui.start_connecting(move |s| {
+				let (params, identity) = s.quick_params(&address, &nickname, "")?;
+				Ok((params, identity, address))
+			});
 		}));
 		w.on_connect_bookmark(cb!(|ui, id| {
-			match ui.with_store(|s| s.bookmark_params(i64::from(id))) {
-				Some(Ok((params, identity, name))) => {
-					ui.open_connection(params, Some(identity), name)
-				}
-				Some(Err(e)) => ui.show_start(Some(format!("Cannot connect: {e:#}"))),
-				None => {}
-			}
+			ui.start_connecting(move |s| s.bookmark_params(i64::from(id)));
 		}));
 		w.on_new_bookmark(cb!(|ui, address| {
 			if let (Some(draft), Some(w)) =
 				(ui.with_store(|s| s.draft(None, &address)), ui.window())
 			{
+				ui.refresh_identities();
+				ui.select_draft_identity(draft.identity_id);
 				w.set_draft(draft);
 				w.set_editing(true);
 			}
@@ -548,36 +577,43 @@ impl Ui {
 		w.on_edit_bookmark(cb!(|ui, id| {
 			let draft = ui.with_store(|s| s.draft(Some(i64::from(id)), ""));
 			if let (Some(draft), Some(w)) = (draft, ui.window()) {
+				ui.refresh_identities();
+				ui.select_draft_identity(draft.identity_id);
 				w.set_draft(draft);
 				w.set_editing(true);
 			}
 		}));
+		// Saving and deleting may write the server password to the keychain.
 		w.on_save_bookmark(cb!(|ui, draft| {
-			match ui.with_store(|s| s.save(&draft)) {
-				Some(Ok(())) => {
-					if let Some(w) = ui.window() {
-						w.set_editing(false);
-					}
-					ui.refresh_start();
-				}
-				Some(Err(e)) => {
-					tracing::warn!(%e, "cannot save the bookmark");
-					if let Some(w) = ui.window() {
-						w.set_editing(false);
-						w.set_start_notice(format!("Cannot save the bookmark: {e:#}").into());
-					}
-				}
-				None => {}
-			}
-		}));
-		w.on_delete_bookmark(cb!(|ui, id| {
-			if let Some(Err(e)) = ui.with_store(|s| s.delete(i64::from(id))) {
-				tracing::warn!(%e, "cannot delete the bookmark");
-			}
 			if let Some(w) = ui.window() {
 				w.set_editing(false);
 			}
-			ui.refresh_start();
+			ui.store_in_background(
+				move |s| s.save(&draft),
+				|ui, result| {
+					if let Err(e) = result {
+						tracing::warn!(%e, "cannot save the bookmark");
+						if let Some(w) = ui.window() {
+							w.set_start_notice(format!("Cannot save the bookmark: {e:#}").into());
+						}
+					}
+					ui.refresh_start();
+				},
+			);
+		}));
+		w.on_delete_bookmark(cb!(|ui, id| {
+			if let Some(w) = ui.window() {
+				w.set_editing(false);
+			}
+			ui.store_in_background(
+				move |s| s.delete(i64::from(id)),
+				|ui, result| {
+					if let Err(e) = result {
+						tracing::warn!(%e, "cannot delete the bookmark");
+					}
+					ui.refresh_start();
+				},
+			);
 		}));
 		w.on_join_with_password(cb!(|ui, channel, password| {
 			if password.is_empty() {
@@ -697,6 +733,57 @@ impl Ui {
 		self.move_local(own, channel);
 	}
 
+	/// Run `work` with the store on a worker thread, then `done` on the UI thread. Use it for
+	/// everything that reads or writes the keychain: macOS may wait there for the user (a
+	/// permission prompt, a locked keychain), and the window must not freeze meanwhile.
+	/// Nothing happens in the demo.
+	fn store_in_background<T: Send + 'static>(
+		&self,
+		work: impl FnOnce(&start::Store) -> T + Send + 'static,
+		done: impl FnOnce(&Ui, T) + Send + 'static,
+	) {
+		let Some(store) = self.with_store(|s| s.clone()) else { return };
+		std::thread::Builder::new()
+			.name("store".into())
+			.spawn(move || {
+				let result = work(&store);
+				let _ = slint::invoke_from_event_loop(move || with_ui(|ui| done(ui, result)));
+			})
+			.expect("spawn a thread");
+	}
+
+	/// Gather what a connection needs (its identity's key, a saved password) on a worker
+	/// thread, then open it in a new tab. Clicks while one is being prepared are ignored.
+	fn start_connecting(
+		&self,
+		prepare: impl FnOnce(&start::Store) -> anyhow::Result<(ConnectParams, IdentityId, String)>
+		+ Send
+		+ 'static,
+	) {
+		if self.preparing.replace(true) {
+			return;
+		}
+		self.store_in_background(prepare, |ui, result| {
+			ui.preparing.set(false);
+			match result {
+				Ok((params, identity, label)) => ui.open_connection(params, Some(identity), label),
+				Err(e) => ui.show_start(Some(format!("Cannot connect: {e:#}"))),
+			}
+		});
+	}
+
+	/// Find out which bookmarks have a saved password (keychain, so on a worker thread).
+	fn load_password_flags(&self) {
+		self.store_in_background(
+			|s| s.load_password_flags(),
+			|ui, changed| {
+				if changed {
+					ui.refresh_start();
+				}
+			},
+		);
+	}
+
 	fn with_store<R>(&self, f: impl FnOnce(&start::Store) -> R) -> Option<R> {
 		match &*self.backend.borrow() {
 			Backend::Live { store, .. } => Some(f(store)),
@@ -707,10 +794,15 @@ impl Ui {
 	/// Refresh the start screen's lists after a bookmark change.
 	fn refresh_start(&self) {
 		let Some(w) = self.window() else { return };
-		if let Some((items, recent)) = self.with_store(|s| (s.items(), s.recent())) {
-			w.set_bookmarks(ModelRc::new(VecModel::from(items)));
+		if let Some((sections, count, recent)) = self.with_store(|s| {
+			let items = s.items();
+			(start::sections(&items), items.len(), s.recent())
+		}) {
+			w.set_bookmark_sections(ModelRc::new(VecModel::from(sections)));
+			w.set_bookmark_count(count as i32);
 			w.set_recent_servers(ModelRc::new(VecModel::from(recent)));
 		}
+		self.refresh_account();
 	}
 
 	fn move_client(&self, client: u16, channel: u64) {
@@ -1035,20 +1127,32 @@ impl Ui {
 			Notification::IdentityCreated { connection, export, .. } => {
 				// Only when connecting without an identity (not done from the UI): keep it.
 				if self.tab_identity(*connection).is_none() {
-					match self.with_store(|s| s.identities.import("Default", export)) {
-						Some(Ok(info)) => self.set_tab_identity(*connection, info.id),
-						Some(Err(e)) => tracing::warn!(%e, "cannot save the new identity"),
-						None => {}
-					}
+					let (connection, export) = (*connection, export.clone());
+					self.store_in_background(
+						move |s| s.identities.import("Default", &export),
+						move |ui, result| {
+							match result {
+								Ok(info) => ui.set_tab_identity(connection, info.id),
+								Err(e) => tracing::warn!(%e, "cannot save the new identity"),
+							}
+							ui.refresh_identities();
+						},
+					);
 				}
 				return;
 			}
 			Notification::IdentityUpgraded { connection, export, .. } => {
-				if let Some(id) = self.tab_identity(*connection)
-					&& let Some(Err(e)) =
-						self.with_store(|s| s.identities.update_from_connection(id, export))
-				{
-					tracing::warn!(%e, "cannot save the raised security level");
+				if let Some(id) = self.tab_identity(*connection) {
+					let export = export.clone();
+					self.store_in_background(
+						move |s| s.identities.update_from_connection(id, &export),
+						|ui, result| {
+							if let Err(e) = result {
+								tracing::warn!(%e, "cannot save the raised security level");
+							}
+							ui.refresh_identities();
+						},
+					);
 				}
 				return;
 			}

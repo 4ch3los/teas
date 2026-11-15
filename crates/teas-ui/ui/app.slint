@@ -1,14 +1,15 @@
 import { Button, AboutSlint, Slider, Palette, ComboBox, ScrollView } from "std-widgets.slint";
-import { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UserAction, PromptInfo } from "types.slint";
+import { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UserAction, PromptInfo, IdentityItem, ImportItem, BookmarkSection, AccountState } from "types.slint";
 import { Theme, Icons } from "theme.slint";
 import { Avatar, Icon, ToolButton, Field, PushButton, Sheet } from "widgets.slint";
 import { StartScreen, BookmarkEditor } from "start.slint";
 import { SettingsView, FirstRun } from "settings.slint";
+import { ImportIdentities, ExportIdentity } from "identities.slint";
 import { ChannelTree } from "tree.slint";
 import { ChatView } from "chat.slint";
 import { StatusBar } from "status.slint";
 
-export { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UserAction, PromptInfo }
+export { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UserAction, PromptInfo, BookmarkSection, AccountState }
 
 // Details of the selected channel or user.
 component Details inherits Rectangle {
@@ -450,7 +451,14 @@ export component AppWindow inherits Window {
 
     // Start screen and connecting.
     in-out property <Screen> screen: Screen.server;
-    in property <[BookmarkItem]> bookmarks;
+    in property <[BookmarkSection]> bookmark-sections;
+    in property <int> bookmark-count;
+    // The myTeamSpeak account (settings and the start screen).
+    in property <AccountState> account;
+    callback account-sign-in(string, string);
+    callback account-sync();
+    callback account-sign-out();
+    callback account-sync-on-start(bool);
     in property <[string]> recent-servers;
     in property <string> start-notice;
     in-out property <string> quick-address;
@@ -516,6 +524,47 @@ export component AppWindow inherits Window {
     in property <string> password-error;
     callback join-with-password(int, string);
 
+    // Identities (settings). Rust fills the lists; the sheets show over settings.
+    in property <[IdentityItem]> identities;
+    // Bookmark editor: "Default (…)" and the saved identities, with their ids (-1 first).
+    in property <[string]> identity-choices;
+    in property <[int]> identity-ids;
+    in-out property <int> draft-identity-index;
+    // The settings section on screen (Audio when opened).
+    in-out property <int> settings-page: 1;
+    // The identity opened in settings; -1 for none.
+    in-out property <int> identity-open-id: -1;
+    // Identity work that may wait on the keychain is running.
+    in property <bool> identity-busy;
+    // Native file dialogs exist (desktop).
+    in property <bool> can-pick-files;
+    callback identity-create();
+    callback identity-save(int, string, string);
+    callback identity-default(int);
+    callback identity-raise(int, int);
+    callback identity-export(int);
+    callback identity-delete(int);
+    in-out property <bool> importing;
+    in property <[ImportItem]> import-items;
+    in property <string> import-message;
+    in property <bool> import-message-is-error;
+    in property <int> import-count;
+    callback import-open();
+    callback import-teamspeak();
+    callback import-file();
+    callback import-text(string);
+    callback import-toggle(int, bool);
+    callback import-confirm();
+    in-out property <bool> exporting;
+    in property <int> export-id;
+    in property <string> export-name;
+    in property <string> export-text;
+    in property <string> export-message;
+    callback export-save(int);
+    property <bool> confirming-delete;
+    property <int> delete-id;
+    property <string> delete-name;
+
     // Poke, kick and ban: Rust fills `prompt` and sets `prompting`.
     in-out property <bool> prompting;
     in property <PromptInfo> prompt;
@@ -558,7 +607,9 @@ export component AppWindow inherits Window {
             if root.screen == Screen.start: StartScreen {
                 vertical-stretch: 1;
                 touch: root.compact;
-                bookmarks: root.bookmarks;
+                sections: root.bookmark-sections;
+                bookmark-count: root.bookmark-count;
+                account: root.account;
                 recent: root.recent-servers;
                 notice: root.start-notice;
                 address <=> root.quick-address;
@@ -569,6 +620,11 @@ export component AppWindow inherits Window {
                 new-bookmark(a) => { root.new-bookmark(a); }
                 connect-recent(a) => { root.connect-recent(a); }
                 open-settings => { root.open-settings(); }
+                open-account => {
+                    root.open-settings();
+                    root.settings-page = 5;
+                }
+                sync-account => { root.account-sync(); }
             }
 
             // ---- Desktop: toolbar, tree and details above the chat ------------------
@@ -838,12 +894,15 @@ export component AppWindow inherits Window {
         cancel => { root.editing = false; }
         editor := BookmarkEditor {
             is-new: root.draft.id < 0;
+            synced: root.draft.synced;
             has-password: root.draft.has-password;
             touch: root.compact;
             name: root.draft.name;
             address: root.draft.address;
             nickname: root.draft.nickname;
             channel: root.draft.channel;
+            identity-choices: root.identity-choices;
+            identity-index <=> root.draft-identity-index;
             cancel => { root.editing = false; }
             delete => { root.delete-bookmark(root.draft.id); }
             save => {
@@ -856,6 +915,8 @@ export component AppWindow inherits Window {
                     password: self.password,
                     has-password: root.draft.has-password,
                     clear-password: self.clear-password,
+                    identity-id: root.identity-ids[root.draft-identity-index],
+                    synced: root.draft.synced,
                 });
             }
         }
@@ -980,6 +1041,102 @@ export component AppWindow inherits Window {
                 describe-key(t, c, a, s, m) => { return root.describe-key(t, c, a, s, m); }
                 changed => { root.settings-changed(); }
                 close => { root.showing-settings = false; }
+                page <=> root.settings-page;
+                identity-open-id <=> root.identity-open-id;
+                identities: root.identities;
+                identity-busy: root.identity-busy;
+                account: root.account;
+                account-sign-in(e, p) => { root.account-sign-in(e, p); }
+                account-sync => { root.account-sync(); }
+                account-sign-out => { root.account-sign-out(); }
+                account-sync-on-start(on) => { root.account-sync-on-start(on); }
+                identity-create => { root.identity-create(); }
+                identity-import => { root.import-open(); }
+                identity-save(id, name, nickname) => { root.identity-save(id, name, nickname); }
+                identity-default(id) => { root.identity-default(id); }
+                identity-raise(id, level) => { root.identity-raise(id, level); }
+                identity-export(id) => { root.identity-export(id); }
+                identity-delete(id, name) => {
+                    root.delete-id = id;
+                    root.delete-name = name;
+                    root.confirming-delete = true;
+                }
+            }
+        }
+    }
+
+    if root.importing: Sheet {
+        title: "Import identities";
+        panel-width: 560px;
+        cancel => { root.importing = false; }
+        ImportIdentities {
+            items: root.import-items;
+            message: root.import-message;
+            message-is-error: root.import-message-is-error;
+            count: root.import-count;
+            busy: root.identity-busy;
+            desktop: root.can-pick-files;
+            touch: root.compact;
+            from-teamspeak => { root.import-teamspeak(); }
+            choose-file => { root.import-file(); }
+            from-text(t) => { root.import-text(t); }
+            toggle(i, on) => { root.import-toggle(i, on); }
+            confirm => { root.import-confirm(); }
+            cancel => { root.importing = false; }
+        }
+    }
+
+    if root.exporting: Sheet {
+        title: "Export " + root.export-name;
+        panel-width: 560px;
+        cancel => { root.exporting = false; }
+        ExportIdentity {
+            name: root.export-name;
+            text: root.export-text;
+            message: root.export-message;
+            desktop: root.can-pick-files;
+            touch: root.compact;
+            save-file => { root.export-save(root.export-id); }
+            close => { root.exporting = false; }
+        }
+    }
+
+    if root.confirming-delete: Sheet {
+        title: "Delete " + root.delete-name;
+        cancel => { root.confirming-delete = false; }
+        VerticalLayout {
+            spacing: 6px;
+            Text { text: "Delete " + root.delete-name + "?"; font-size: 15px; font-weight: 700; wrap: word-wrap; }
+            Text {
+                text: "Its key is removed from this device. Servers will not recognise you with it again: server groups and permissions given to it are lost unless you exported it first. Bookmarks that use it switch to the default identity.";
+                color: Theme.muted-text;
+                wrap: word-wrap;
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            PushButton {
+                text: "Cancel";
+                touch: root.compact;
+                clicked => { root.confirming-delete = false; }
+            }
+            PushButton {
+                text: "Export first";
+                touch: root.compact;
+                clicked => {
+                    root.confirming-delete = false;
+                    root.identity-export(root.delete-id);
+                }
+            }
+            PushButton {
+                text: "Delete";
+                danger: true;
+                touch: root.compact;
+                clicked => {
+                    root.confirming-delete = false;
+                    root.identity-delete(root.delete-id);
+                }
             }
         }
     }

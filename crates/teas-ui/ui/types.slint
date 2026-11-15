@@ -145,6 +145,28 @@ export struct BookmarkItem {
     initial: string,
     color: color,
     has-password: bool,
+    // Mirrors a bookmark in the myTeamSpeak account.
+    synced: bool,
+    folder: string,
+}
+
+// Bookmarks of one folder on the start screen; `folder` is empty for those in none.
+export struct BookmarkSection {
+    folder: string,
+    items: [BookmarkItem],
+}
+
+// The myTeamSpeak account, for settings and the start screen.
+export struct AccountState {
+    signed-in: bool,
+    email: string,
+    username: string,
+    // "Synced 5 minutes ago: 3 identities and 12 bookmarks", or why it failed.
+    status: string,
+    failed: bool,
+    // Signing in, or syncing.
+    busy: bool,
+    sync-on-start: bool,
 }
 
 // The bookmark editor's fields. `id` is -1 for a new bookmark.
@@ -158,6 +180,41 @@ export struct BookmarkDraft {
     password: string,
     has-password: bool,
     clear-password: bool,
+    // Saved identity to connect with; -1 for the default one.
+    identity-id: int,
+    // Mirrors a bookmark in the myTeamSpeak account.
+    synced: bool,
+}
+
+// A saved identity in settings.
+export struct IdentityItem {
+    id: int,
+    name: string,
+    // Used when a bookmark sets none; may be empty.
+    nickname: string,
+    uid: string,
+    level: int,
+    is-default: bool,
+    // Its security level is being raised, to `raising-to`.
+    raising: bool,
+    raising-to: int,
+    initial: string,
+    color: color,
+    // Came from the myTeamSpeak account.
+    synced: bool,
+}
+
+// An identity found in TeamSpeak data, offered for import.
+export struct ImportItem {
+    name: string,
+    nickname: string,
+    uid: string,
+    level: int,
+    // The saved identity with the same key; empty when it is new.
+    existing: string,
+    // The official client's default identity.
+    default-there: bool,
+    selected: bool,
 }
 
 // One open server in the tab strip.

@@ -8,6 +8,9 @@
 //! teas-cli devices
 //! teas-cli identity new Main
 //! teas-cli identity list
+//! teas-cli identity teamspeak --import
+//! teas-cli account login you@example.org
+//! teas-cli account sync
 //! teas-cli bookmark add Friends ts.example.com --nickname me --identity Main
 //! teas-cli connect Friends
 //! teas-cli recent
@@ -24,7 +27,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use teas_audio::{AudioEngine, EngineConfig, NoopSession, TransmitMode};
 use teas_client::{
-	Action, Bookmarks, ChatKey, Client, ClientConfig, ConnectParams, ConnectionId,
+	Account, Action, Bookmarks, ChatKey, Client, ClientConfig, ConnectParams, ConnectionId,
 	ConnectionStatus, Identities, IdentityInfo, MessageTarget, Notification, PasswordChange,
 	TreeRow, VoiceIo,
 };
@@ -119,6 +122,23 @@ enum Command {
 	},
 	/// Search the local message history.
 	Search { query: String },
+	/// Sign in to myTeamSpeak and bring its identities and bookmarks over.
+	Account {
+		#[command(subcommand)]
+		action: AccountAction,
+	},
+}
+
+#[derive(Subcommand)]
+enum AccountAction {
+	/// Sign in and sync. The password is read from `TEAS_MYTS_PASSWORD`, else asked for.
+	Login { email: String },
+	/// Sync identities and bookmarks from the account (one way: nothing is uploaded).
+	Sync,
+	/// Forget the account; synced identities and bookmarks stay as local ones.
+	Logout,
+	/// Show who is signed in and when the last sync was.
+	Status,
 }
 
 #[derive(Subcommand)]
@@ -162,9 +182,27 @@ enum IdentityAction {
 		name: String,
 		source: String,
 	},
+	/// List the identities of the official TeamSpeak 3 client (its `settings.db`, or the
+	/// older `ts3clientui_qt.secrets.conf`), and import them with `--import`.
+	Teamspeak {
+		/// Read this file instead of the client's own; also takes exported `.ini` files.
+		#[arg(long)]
+		file: Option<std::path::PathBuf>,
+		/// Save the ones not saved yet.
+		#[arg(long)]
+		import: bool,
+	},
 	/// Print an identity in `<counter>V<key>` format. This includes the private key.
 	Export {
 		name: String,
+		/// Print it as the official client's `.ini` export instead, which it can import.
+		#[arg(long)]
+		teamspeak: bool,
+	},
+	/// Set the nickname used with an identity when a bookmark does not set one.
+	Nickname {
+		name: String,
+		nickname: String,
 	},
 	Rename {
 		name: String,
@@ -241,6 +279,7 @@ fn main() -> Result<()> {
 			}
 			Ok(())
 		}
+		Command::Account { action } => account_command(&paths, cli.data_dir.as_deref(), action),
 		Command::Search { query } => {
 			let db = Database::open(&paths.database_file())?;
 			for hit in db.search_messages(&query, 50)? {
@@ -369,6 +408,14 @@ const LEGACY_IDENTITY: teas_store::SecretKey = teas_store::SecretKey::Identity(0
 /// Saved identities and bookmarks. A custom `--data-dir` gets its own keychain service,
 /// since secrets are stored by database id.
 fn store(paths: &Paths, data_dir: Option<&std::path::Path>) -> Result<(Identities, Bookmarks)> {
+	let (identities, bookmarks, _) = open_all(paths, data_dir)?;
+	Ok((identities, bookmarks))
+}
+
+fn open_all(
+	paths: &Paths,
+	data_dir: Option<&std::path::Path>,
+) -> Result<(Identities, Bookmarks, Account)> {
 	let db = Arc::new(Mutex::new(Database::open(&paths.database_file())?));
 	let namespace = data_dir.map(|d| d.canonicalize().unwrap_or_else(|_| d.to_owned()));
 	let secrets: Arc<dyn teas_store::SecretStore> = Arc::from(teas_store::secret_store(
@@ -376,7 +423,108 @@ fn store(paths: &Paths, data_dir: Option<&std::path::Path>) -> Result<(Identitie
 		namespace.as_ref().and_then(|p| p.to_str()),
 	));
 	let identities = Identities::new(db.clone(), secrets.clone());
-	Ok((identities.clone(), Bookmarks::new(db, secrets, identities)))
+	let bookmarks = Bookmarks::new(db.clone(), secrets.clone(), identities.clone());
+	let mut account = Account::new(db, secrets, identities.clone(), bookmarks.clone());
+	// For tests against another server.
+	if let Ok(url) = std::env::var("TEAS_MYTS_URL") {
+		account = account.with_api(teas_client::myteamspeak::MyTeamSpeak::with_base_url(&url));
+	}
+	Ok((identities, bookmarks, account))
+}
+
+fn account_command(
+	paths: &Paths,
+	data_dir: Option<&std::path::Path>,
+	action: AccountAction,
+) -> Result<()> {
+	let (_, _, account) = open_all(paths, data_dir)?;
+	let settings_file = paths.settings_file();
+	let mut settings = Settings::load(&settings_file).unwrap_or_default();
+	let now = || {
+		std::time::SystemTime::now()
+			.duration_since(std::time::UNIX_EPOCH)
+			.map_or(0, |d| d.as_millis() as i64)
+	};
+	let sync = |settings: &mut Settings| -> Result<()> {
+		let report = account.sync_blocking()?;
+		settings.account.last_sync = Some(now());
+		if !report.username.is_empty() {
+			settings.account.username = report.username.clone();
+		}
+		if settings.default_identity.is_none() {
+			settings.default_identity = report.default_identity.map(|i| i.0);
+		}
+		settings.save(&settings_file)?;
+		println!("Synced: {}", report.summary());
+		if report.identities_unlinked > 0 {
+			println!(
+				"{} identities left the account; they stay in Teas.",
+				report.identities_unlinked
+			);
+		}
+		Ok(())
+	};
+	match action {
+		AccountAction::Login { email } => {
+			let password = match std::env::var("TEAS_MYTS_PASSWORD") {
+				Ok(p) => p,
+				Err(_) => read_password("myTeamSpeak password: ")?,
+			};
+			let info = account.sign_in_blocking(&email, &password)?;
+			settings.account.email = email.trim().to_string();
+			settings.account.username = info.username.clone();
+			settings.account.last_sync = None;
+			settings.save(&settings_file)?;
+			println!(
+				"Signed in as {}.",
+				if info.username.is_empty() { &email } else { &info.username }
+			);
+			sync(&mut settings)
+		}
+		AccountAction::Sync => sync(&mut settings),
+		AccountAction::Logout => {
+			account.sign_out()?;
+			settings.account.email.clear();
+			settings.account.username.clear();
+			settings.account.last_sync = None;
+			settings.save(&settings_file)?;
+			println!("Signed out. Synced identities and bookmarks stay as local ones.");
+			Ok(())
+		}
+		AccountAction::Status => {
+			match account.signed_in_email()? {
+				Some(email) => {
+					println!("Signed in as {email} ({})", settings.account.username);
+					match settings.account.last_sync {
+						Some(at) => println!("Last sync: {} minutes ago", (now() - at) / 60_000),
+						None => println!("Not synced yet."),
+					}
+				}
+				None => println!("Not signed in."),
+			}
+			Ok(())
+		}
+	}
+}
+
+/// Read a password from the terminal without showing it (where `stty` exists).
+fn read_password(prompt: &str) -> Result<String> {
+	use std::io::Write;
+	eprint!("{prompt}");
+	std::io::stderr().flush()?;
+	let hide = |on: bool| {
+		let _ = std::process::Command::new("stty")
+			.arg(if on { "-echo" } else { "echo" })
+			.stdin(std::process::Stdio::inherit())
+			.status();
+	};
+	hide(true);
+	let mut line = String::new();
+	let read = std::io::stdin().read_line(&mut line);
+	hide(false);
+	eprintln!();
+	read?;
+	Ok(line.trim_end_matches(['\r', '\n']).to_string())
 }
 
 fn bookmark_command(ids: &Identities, bookmarks: &Bookmarks, action: BookmarkAction) -> Result<()> {
@@ -420,6 +568,8 @@ fn bookmark_command(ids: &Identities, bookmarks: &Bookmarks, action: BookmarkAct
 				default_channel: channel
 					.or_else(|| existing.as_ref().map(|b| b.default_channel.clone()))
 					.unwrap_or_default(),
+				folder: existing.as_ref().map(|b| b.folder.clone()).unwrap_or_default(),
+				sync_uuid: existing.as_ref().and_then(|b| b.sync_uuid.clone()),
 			};
 			let password = match (&server_password, no_server_password) {
 				(Some(pw), _) => PasswordChange::Set(pw),
@@ -448,12 +598,13 @@ fn identity_command(ids: &Identities, action: IdentityAction) -> Result<()> {
 	match action {
 		IdentityAction::List => {
 			for i in ids.list()? {
-				println!("{:<20} level {:>2}  {}", i.name, i.level, i.uid);
+				let level = i.level.map_or("?".to_string(), |l| l.to_string());
+				println!("{:<20} level {level:>2}  {}  {}", i.name, i.uid, i.nickname);
 			}
 		}
 		IdentityAction::New { name } => {
 			let i = ids.create(&name)?;
-			println!("created \"{}\": {} (level {})", i.name, i.uid, i.level);
+			println!("created \"{}\": {} (level {})", i.name, i.uid, i.level.unwrap_or(0));
 		}
 		IdentityAction::Import { name, source } => {
 			let text = if source == "-" {
@@ -464,10 +615,59 @@ fn identity_command(ids: &Identities, action: IdentityAction) -> Result<()> {
 				source
 			};
 			let i = ids.import(&name, &text)?;
-			println!("imported \"{}\": {} (level {})", i.name, i.uid, i.level);
+			println!("imported \"{}\": {} (level {})", i.name, i.uid, i.level.unwrap_or(0));
 		}
-		IdentityAction::Export { name } => {
-			println!("{}", ids.export(find_identity(ids, &name)?.id)?)
+		IdentityAction::Teamspeak { file, import } => {
+			let found = match &file {
+				Some(path) => teas_client::teamspeak::read_file(path)?,
+				None => {
+					let (found, errors) = teas_client::teamspeak::find_installed();
+					for e in errors {
+						eprintln!("{e}");
+					}
+					if found.is_empty() {
+						let places = teas_client::teamspeak::known_locations();
+						eprintln!("no TeamSpeak 3 identities found; looked in:");
+						for p in places {
+							eprintln!("  {}", p.display());
+						}
+					}
+					found
+				}
+			};
+			let (candidates, invalid) = ids.candidates(&found)?;
+			if invalid > 0 {
+				eprintln!("{invalid} entries were not valid identities");
+			}
+			for c in candidates {
+				let state = match (&c.existing, import) {
+					(Some(name), _) => format!("saved as \"{name}\""),
+					(None, true) => match ids.add(&c) {
+						Ok(i) => format!("imported as \"{}\"", i.name),
+						Err(e) => format!("not imported: {e}"),
+					},
+					(None, false) => "new".to_string(),
+				};
+				println!(
+					"{:<24} level {:>2}  {}  {}{}",
+					c.name,
+					c.level,
+					c.uid,
+					state,
+					if c.default { "  (default there)" } else { "" }
+				);
+			}
+		}
+		IdentityAction::Export { name, teamspeak } => {
+			let id = find_identity(ids, &name)?.id;
+			if teamspeak {
+				print!("{}", ids.export_teamspeak(id)?)
+			} else {
+				println!("{}", ids.export(id)?)
+			}
+		}
+		IdentityAction::Nickname { name, nickname } => {
+			ids.set_nickname(find_identity(ids, &name)?.id, &nickname)?;
 		}
 		IdentityAction::Rename { name, new_name } => {
 			ids.rename(find_identity(ids, &name)?.id, &new_name)?;
@@ -475,7 +675,7 @@ fn identity_command(ids: &Identities, action: IdentityAction) -> Result<()> {
 		IdentityAction::Delete { name } => ids.delete(find_identity(ids, &name)?.id)?,
 		IdentityAction::Level { name, level } => {
 			let i = find_identity(ids, &name)?;
-			eprintln!("raising \"{}\" from level {} to {level}…", i.name, i.level);
+			eprintln!("raising \"{}\" from level {} to {level}…", i.name, i.level.unwrap_or(0));
 			println!("level {}", ids.raise_level(i.id, level)?);
 		}
 	}

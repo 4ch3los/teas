@@ -9,7 +9,16 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+aes.workspace = true
+aes-gcm.workspace = true
+base64.workspace = true
+ctr.workspace = true
 futures.workspace = true
+pbkdf2.workspace = true
+prost.workspace = true
+reqwest.workspace = true
+sha2.workspace = true
+rusqlite.workspace = true
 teas-audio.workspace = true
 teas-store.workspace = true
 thiserror.workspace = true
@@ -20,6 +29,7 @@ tsclientlib.workspace = true
 tsproto-packets.workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints]

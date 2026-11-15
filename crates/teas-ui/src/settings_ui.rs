@@ -69,6 +69,7 @@ impl Ui {
 			return;
 		}
 		self.refresh_devices();
+		w.set_settings_page(1);
 		w.set_showing_settings(true);
 	}
 

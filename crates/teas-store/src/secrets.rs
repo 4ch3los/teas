@@ -16,6 +16,9 @@ pub enum SecretKey {
 	ServerPassword(i64),
 	/// Saved password of a channel, per server unique id and channel id.
 	ChannelPassword { server_uid: String, channel_id: u64 },
+	/// What signing in to myTeamSpeak left: derived keys and the session, never the typed
+	/// password.
+	MyTeamSpeak,
 }
 
 impl SecretKey {
@@ -26,6 +29,7 @@ impl SecretKey {
 			SecretKey::ChannelPassword { server_uid, channel_id } => {
 				format!("channel/{server_uid}/{channel_id}")
 			}
+			SecretKey::MyTeamSpeak => "myteamspeak/account".to_owned(),
 		}
 	}
 }

@@ -77,6 +77,11 @@ impl Bookmarks {
 		Ok(self.secrets.get(&SecretKey::ServerPassword(id.0))?.is_some())
 	}
 
+	/// The saved server password. Reads the keychain.
+	pub fn saved_password(&self, id: BookmarkId) -> Result<Option<String>, BookmarkError> {
+		Ok(self.secrets.get(&SecretKey::ServerPassword(id.0))?)
+	}
+
 	/// Delete a bookmark and its saved password.
 	pub fn delete(&self, id: BookmarkId) -> Result<(), BookmarkError> {
 		self.get(id)?;
@@ -135,6 +140,8 @@ mod tests {
 			nickname: "me".into(),
 			identity: None,
 			default_channel: String::new(),
+			folder: String::new(),
+			sync_uuid: None,
 		}
 	}
 

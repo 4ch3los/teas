@@ -21,9 +21,10 @@ Every v1 item of section 5 that phases 1–3 did not finish, checked against the
 | Details and administration | Edit own description and avatar | Open |
 | Files | Channel file browser: list, upload, download, rename, delete, create folder | Open |
 | Files | Transfer list with progress, pause and resume; drag and drop upload (the drop is wired, upload is not) | Open |
-| Connecting / Application | Identities in settings (create, import, export, rename, delete, raise level); bookmark identity and default channel pickers | Open (all in `teas-client` since phase 1) |
+| Connecting / Application | Identities in settings (create, import, export, rename, delete, raise level); bookmark identity and default channel pickers | **Done** for identities and the bookmark identity picker (below); default channel picker open |
 | Application | Privacy settings (link previews, history); spoken notifications (`tts`) | Open |
 | Application | Command palette | Open |
+| Connecting | myTeamSpeak account: sign in, sync identities and bookmarks (with folders) to the start screen | **Done** (below), read-only |
 
 ## Moderation and whisper (15 November 2026)
 
@@ -68,3 +69,136 @@ the moderation end-to-end script above; pictures of the demo (`TEAS_SNAPSHOT` wi
 the details buttons, tree markers, whisper chip, ban sheet and the phone layout; the iOS
 target builds. **Not yet checked by hand:** the context menu itself (it is a popup, which a
 window snapshot does not show) and the UI's actions against the live test server.
+
+## Identity manager (15 November 2026)
+
+**Reading the official client.** [`teamspeak.rs`](../crates/teas-client/src/teamspeak.rs)
+reads three formats:
+
+- `settings.db` of TeamSpeak 3.5 and later (opened read-only, so the client may keep
+  running). Its `ProtobufItems` table holds every synced item as a protobuf message; field 6
+  is the item type, 1 for identities, whose body (field 17) has the key (1), name (2),
+  nickname (3), phonetic nickname (4) and whether it is the default (5). Worked out from the
+  owner's own install: all 12 identities read, names with umlauts, levels 8 to 34, the
+  default marked.
+- `ts3clientui_qt.secrets.conf` of older clients: the Qt INI `[Identities]` array
+  (`1\id=`, `1\identity=`, `1\nickname=`, `SelectedIdentity=`), with Qt's escapes.
+- The client's `.ini` export, and keys pasted one per line (`<counter>V<key>`, obfuscated or
+  not, or bare).
+
+It looks in `~/Library/Application Support/TeamSpeak 3` (macOS), `%APPDATA%\TS3Client`
+(Windows) and `~/.ts3client` (Linux). TeamSpeak 5 and 6 keep identities elsewhere (not in
+their `settings.db`); export them to an `.ini` there and import that.
+
+**Client.** `IdentityInfo` has a nickname (database migration 1 → 2) and its level comes
+from the database (migration 2 → 3). Listing identities used to read every key from the
+keychain for its level; once settings listed them at start-up, a rebuilt binary waited on
+macOS's keychain prompts before the window could open. Now listing reads the database only,
+and `fill_levels` stores the level of older rows on a worker thread. The same prompts froze
+importing (`SecKeychainAddGenericPassword` waiting on the user), so everything in the
+identity manager that reads or writes keys (create, import, export, delete, raise) runs on a
+worker thread, with a note in settings and "Importing…" in the sheet meanwhile. The rest of
+the UI followed: `Ui::store_in_background` runs keychain work on a worker (the `Store` is
+cheap to clone). Connecting (quick connect, recent, bookmarks, `--connect`) gathers the key
+and saved password there before the tab opens; saving and deleting bookmarks, and saving an
+identity a server created or upgraded, too. The start screen's "has a saved password" marks
+come from a cache filled once on a worker, so drawing the start screen reads no keys. Checked
+live: `--connect 127.0.0.1` against the test server with the default identity "Work" joined
+as its nickname. `Identities::candidates`
+checks found identities (uid, level, already saved under which name, unreadable count, the
+same key found twice listed once); `add` saves one under a free name ("Default (2)") with its
+nickname; `export_teamspeak` writes the official client's `.ini` with the obfuscated key, so
+both TeamSpeak and Teas import it; `set_nickname`. Settings gain `default_identity`. Connecting
+uses the bookmark's identity, else the default one (else the oldest); the nickname is the
+bookmark's, else the identity's, else the one from General settings.
+
+**CLI.** `identity teamspeak [--file F] [--import]` lists (and imports) the official client's
+identities; `identity export --teamspeak NAME`; `identity nickname NAME NICK`.
+
+**UI.** Settings → Identities lists them (avatar, name, Default tag, nickname, level). A row
+opens to edit the name and nickname (Save/Undo), copy the unique ID, raise the security level
+on a worker thread (the row shows "Raising to level N…"), make it the default, export, or
+delete (a sheet warns that server groups go with the key and offers Export first). Import
+opens a sheet that on desktop reads the installed TeamSpeak 3 client straight away; Choose
+file… (native dialog via `rfd`, desktop only) takes an `.ini`, `settings.db` or
+`secrets.conf`, and pasted text works everywhere. Found identities are listed with checkboxes,
+saved ones greyed out ("Already saved as …"); importing into an empty Teas keeps the
+client's default as the default. Export shows the `.ini` with a private-key warning, Copy, and
+Save as… (written owner-only). The bookmark editor has an Identity choice ("Default (Main)"
+and the saved ones). The phone settings chips scroll sideways now that there are five.
+
+**Checked.** Unit tests: the three formats (a `settings.db` built in the test, secrets.conf
+arrays with escapes, pasted keys), export reading back, candidates and duplicates, nicknames,
+the migration from version 1, the default identity and nickname rules for quick connect and
+bookmarks. The CLI against the owner's real TeamSpeak 3 install (12 found, imported, a second
+run marks them saved, an exported `.ini` imports elsewhere with the same uid). Pictures with
+`TEAS_SNAPSHOT_OPEN=identities|identity|import|export` of the page, an opened row, the import
+sheet reading the real install, the export sheet and the phone layout. **Not yet checked by
+hand:** the native file dialogs, clicking through an import and a level raise in the
+running app, and connecting with a bookmark's own identity on the test server.
+
+## myTeamSpeak account and sync (15 November 2026)
+
+Sign in with a myTeamSpeak account and Teas brings over the identities and bookmarks the
+official client keeps there. The protocol is the one in `docs/myteamspeak-api` (kept out of
+the repository; reconstructed from the official client's traffic).
+
+**Client.** [`myteamspeak.rs`](../crates/teas-client/src/myteamspeak.rs) speaks to
+`clientapi.myteamspeak.com`: `login` on `/authentication` and `requestServerItems` on
+`/synchronization` (one length byte, the method name, then protobuf; replies are plain
+protobuf). The messages are written out by hand with `prost` derives, only the fields Teas
+reads, with the official field numbers. Signing in sends
+`base64(PBKDF2-HMAC-SHA512(password, lower(email) + "ts3Login" + password, 10000, 48))`, never
+the password. The item key comes wrapped in the login reply and is unwrapped with AES-256-GCM
+under `PBKDF2(…"ts3Encryption"…, 32)`; each item is `IV || AES-256-CTR (counter little-endian)
+|| SHA-512(plaintext)` and is checked before it is read. Bookmark folders (`ITEM_FOLDER` items
+of bookmark type, nested through `parent`) become a path like `Games / Clan`. What
+`sort_order` holds is not documented: when every value names a sibling it is read as "after
+that item", else items sort by it, then by name.
+
+What is kept: the derived login hash, the encryption key, the item key and the session go into
+the secret store (`SecretKey::MyTeamSpeak`), never the password; the e-mail, user name, last
+sync and "sync at start" into settings (`[account]`). A sync reuses the session and signs in
+again with the stored hash when it has expired.
+
+[`account.rs`](../crates/teas-client/src/account.rs) applies what the account holds (database
+migration 3 → 4 adds `sync_uuid` to identities and bookmarks, and `folder` to bookmarks):
+
+- Identities: linked by item, else by the same key (a local identity is linked, not added
+  twice); synced ones take the account's name and nickname; new ones are added with their key.
+  Identities that left the account are unlinked and kept, never deleted: their keys may
+  exist nowhere else. The account's default becomes Teas's default if none was chosen.
+- Bookmarks: linked by item, else by the same address (case and `:9987` aside); synced ones
+  follow the account (name, address with port, nickname, identity by item uuid or name,
+  default channel, folder, server password); bookmarks deleted in the account are removed.
+  A local bookmark being linked keeps its own password unless the account has one. The
+  account's bookmarks come first, in its order, then local ones.
+- One way only: Teas never uploads (the official client's upload was not observed). The
+  editor of a synced bookmark says the next sync replaces changes made in Teas.
+- Signing out removes the secret and every link; synced identities and bookmarks stay as
+  local ones.
+
+**CLI.** `account login EMAIL` (password from `TEAS_MYTS_PASSWORD` or asked for without echo),
+`account sync`, `account logout`, `account status`. `TEAS_MYTS_URL` points it at another
+server.
+
+**UI.** Settings → Account: sign in (e-mail, password), then the user name, "Last synced …",
+Sync now, "Sync when Teas starts" (on by default) and Sign out (asks first). The start screen
+shows the sync state above the bookmarks with Sync now (or, with no bookmarks yet, an offer to
+sign in), groups bookmarks by folder (those in none first) and marks synced ones with a cloud;
+synced identities carry a "myTeamSpeak" tag in settings. Signing in and syncing run on worker
+threads (network and keychain).
+
+**Checked.** Unit tests: key derivation against Python's `hashlib.pbkdf2_hmac`, key unwrap and
+item decryption with a tampered item refused, the little-endian counter carrying into byte 1,
+folders, ports and order; the sync rules (linking by key and address, updates written only
+when something changed, removals, unlinking, passwords, sign-out); and end to end against a
+fake myTeamSpeak server over HTTP (wrong password, sign-in, session reuse, an expired session
+signing in again with the stored hash, then `Account::sync` from a plain thread as the UI
+calls it). Against the real server: `account login` with a made-up address gets "the e-mail
+address or password is wrong", so the framing and the reply are understood. Pictures of the
+start screen with synced bookmarks and folders, the account page signed in and out, and the
+phone layout; `cargo check` for `aarch64-apple-ios`. **Not yet checked:** signing in to a real
+account and decrypting its items with Teas (the derivation and ciphers match the captured
+values in `docs/myteamspeak-api`, but only the owner's account can confirm it end to end),
+and the start-up sync in the running app.
