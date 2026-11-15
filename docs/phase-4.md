@@ -492,8 +492,20 @@ rate and mapped to its channels (mono averaged, extra channels silent); the micr
 mixed to mono and converted to 48 kHz before Opus. Linear interpolation, carried across
 blocks so block sizes do not matter. A device at 48 kHz stereo keeps the direct path.
 
+A device can also change its rate while open: AirPods leave headset mode (24 → 48 kHz) when
+no app uses their microphone any more, and enter it when one does. cpal then ends the stream
+("Device sample rate changed", `StreamInvalidated`); a device that goes away ends it too
+(`DeviceNotAvailable`). The stream's error callback now asks the engine thread to open the
+streams again: it waits 400 ms for the system to finish switching, takes a burst of changes
+as one, and opens output and microphone at their new format (falling back to the system
+default if the chosen device is gone), five tries a second apart. The mixer and its queued
+voices and sounds carry on.
+
 **Checked.** Unit tests: 48 → 48 unchanged, 24 → 48 kHz gives the same in blocks of 37 as in
 one block and keeps a 440 Hz tone, 48 ↔ 44.1, 48 → 24, 16 → 48 and 48 → 96 kHz keep length
 and level, channel mapping. On this Mac: AirPods Max as both microphone and speakers open
 at 24 kHz (they failed before), and AirPods Max output at 24 kHz with a Shure MV7 at 48 kHz.
+With Teas playing on the AirPods, another client took and released their microphone: Teas
+followed 48 → 24 → 48 kHz, each time open again about half a second after the switch (this
+is what broke when the owner switched microphones during a test).
 **Not yet checked:** how voice sounds through a converted device in a real conversation.

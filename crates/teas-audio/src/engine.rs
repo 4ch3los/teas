@@ -25,7 +25,14 @@ pub struct EngineConfig {
 
 enum Control {
 	Shutdown,
+	/// A stream died because its device changed rate or went away: open them again.
+	Reopen,
 }
+
+/// How long to let the system finish switching a device before opening it again.
+const SETTLE: Duration = Duration::from_millis(400);
+/// Tries to open again after a change, a second apart.
+const REOPEN_TRIES: u32 = 5;
 
 /// Runs the device streams.
 ///
@@ -51,6 +58,7 @@ impl AudioEngine {
 		let mixer = Arc::new(Mutex::new(Mixer::new()));
 		let capture = Arc::new(Mutex::new(CaptureProcessor::new()?));
 		let (control, control_rx) = std_mpsc::channel();
+		let control_tx = control.clone();
 		let (ready_tx, ready_rx) = std_mpsc::channel();
 
 		let thread = {
@@ -59,20 +67,29 @@ impl AudioEngine {
 			std::thread::Builder::new()
 				.name("teas-audio".into())
 				.spawn(move || {
-					let streams = (|| {
-						session.activate()?;
-						let output = open_output(&config, mixer)?;
-						let input = if config.capture && session.request_microphone() {
-							Some(open_input(&config, capture, packets)?)
+					let reopen = control_tx.clone();
+					let open = |microphone: bool| {
+						let output = open_output(&config, mixer.clone(), reopen.clone())?;
+						let input = if microphone {
+							Some(open_input(
+								&config,
+								capture.clone(),
+								packets.clone(),
+								reopen.clone(),
+							)?)
 						} else {
 							None
 						};
 						Ok::<_, Error>((output, input))
-					})();
-					let streams = match streams {
+					};
+					let first = session.activate().and_then(|()| {
+						let microphone = config.capture && session.request_microphone();
+						open(microphone)
+					});
+					let mut streams = match first {
 						Ok(s) => {
 							let _ = ready_tx.send(Ok(s.1.is_some()));
-							s
+							Some(s)
 						}
 						Err(e) => {
 							let _ = ready_tx.send(Err(e));
@@ -80,9 +97,36 @@ impl AudioEngine {
 							return;
 						}
 					};
+					let microphone = streams.as_ref().is_some_and(|s| s.1.is_some());
 					// Park until told to stop (or the engine is dropped); the streams run on
-					// their own callbacks meanwhile.
-					let (Ok(Control::Shutdown) | Err(_)) = control_rx.recv();
+					// their own callbacks meanwhile. A device that changes its rate (a
+					// Bluetooth headset leaving headset mode) or goes away ends its stream;
+					// then the streams are opened again at the new format.
+					while let Ok(Control::Reopen) = control_rx.recv() {
+						std::thread::sleep(SETTLE);
+						// One reopen for a burst of changes; a shutdown still wins.
+						let mut shutdown = false;
+						while let Ok(c) = control_rx.try_recv() {
+							shutdown |= matches!(c, Control::Shutdown);
+						}
+						drop(streams.take());
+						if shutdown {
+							break;
+						}
+						for attempt in 1..=REOPEN_TRIES {
+							match open(microphone) {
+								Ok(s) => {
+									tracing::info!(attempt, "audio devices opened again");
+									streams = Some(s);
+									break;
+								}
+								Err(error) => {
+									tracing::warn!(%error, attempt, "cannot open the audio devices again");
+									std::thread::sleep(Duration::from_secs(1));
+								}
+							}
+						}
+					}
 					drop(streams);
 					session.deactivate();
 				})
@@ -142,7 +186,27 @@ fn current_format<E>(
 	}
 }
 
-fn open_output(config: &EngineConfig, mixer: Arc<Mutex<Mixer>>) -> Result<cpal::Stream> {
+/// The error callback of a stream: a changed or vanished device asks for a reopen; the rest
+/// is logged (dropouts only at debug level, they happen under load).
+fn on_stream_error(
+	what: &'static str,
+	reopen: std_mpsc::Sender<Control>,
+) -> impl FnMut(cpal::Error) + Send {
+	move |error| match error.kind() {
+		cpal::ErrorKind::StreamInvalidated | cpal::ErrorKind::DeviceNotAvailable => {
+			tracing::info!(%error, what, "audio device changed, opening it again");
+			let _ = reopen.send(Control::Reopen);
+		}
+		cpal::ErrorKind::Xrun => tracing::debug!(%error, what, "audio dropout"),
+		_ => tracing::error!(%error, what, "audio error"),
+	}
+}
+
+fn open_output(
+	config: &EngineConfig,
+	mixer: Arc<Mutex<Mixer>>,
+	reopen: std_mpsc::Sender<Control>,
+) -> Result<cpal::Stream> {
 	let device = find_output(config.output_device.as_deref())?;
 	let (rate, channels) = current_format(device.default_output_config(), 2);
 	tracing::info!(device = ?crate::devices::device_name(&device), rate, channels, "opening output");
@@ -178,7 +242,7 @@ fn open_output(config: &EngineConfig, mixer: Arc<Mutex<Mixer>>) -> Result<cpal::
 					*s = pending.pop_front().unwrap_or(0.0);
 				}
 			},
-			|error| tracing::error!(%error, "playback error"),
+			on_stream_error("playback", reopen),
 			Some(Duration::from_secs(5)),
 		)
 		.map_err(device_err)?;
@@ -190,6 +254,7 @@ fn open_input(
 	config: &EngineConfig,
 	capture: Arc<Mutex<CaptureProcessor>>,
 	packets: mpsc::Sender<OutPacket>,
+	reopen: std_mpsc::Sender<Control>,
 ) -> Result<cpal::Stream> {
 	let device = find_input(config.input_device.as_deref())?;
 	// The device's own rate and channels; mixed down to mono and converted to 48 kHz here.
@@ -226,7 +291,7 @@ fn open_input(
 					let _ = packets.try_send(packet);
 				});
 			},
-			|error| tracing::error!(%error, "capture error"),
+			on_stream_error("capture", reopen),
 			Some(Duration::from_secs(5)),
 		)
 		.map_err(device_err)?;
