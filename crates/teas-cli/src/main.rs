@@ -19,6 +19,8 @@
 
 mod headless;
 mod recorder;
+// Screen sharing is desktop only (see teas-screen).
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod screen;
 
 use std::collections::{HashMap, HashSet};
@@ -131,8 +133,10 @@ enum Command {
 	},
 	/// Show what a link preview would show for a web address.
 	Preview { url: String },
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	/// List the screens and windows `screen-share` can share, with their ids.
 	ScreenSources,
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	/// Watch a Screego room and report the pictures that arrive.
 	ScreenWatch {
 		/// A room link, like `https://screen.example.org/?room=teas-…`.
@@ -145,6 +149,7 @@ enum Command {
 		#[arg(long)]
 		save: Option<std::path::PathBuf>,
 	},
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	/// Share the screen (or a test pattern) in a Screego room; creates the room if needed.
 	ScreenShare {
 		link: String,
@@ -337,9 +342,11 @@ fn main() -> Result<()> {
 			);
 			Ok(())
 		}
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		Command::ScreenWatch { link, name, seconds, save } => {
 			screen::watch(&link, &name, seconds, save.as_deref())
 		}
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		Command::ScreenSources => {
 			for s in teas_screen::sources()? {
 				let (kind, id) = match s.target {
@@ -351,6 +358,7 @@ fn main() -> Result<()> {
 			}
 			Ok(())
 		}
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		Command::ScreenShare { link, name, seconds, test_pattern, display, window, fps, mode } => {
 			let mode = match mode.as_str() {
 				"local" => teas_screen::Mode::Local,

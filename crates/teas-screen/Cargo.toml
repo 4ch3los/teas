@@ -38,8 +38,18 @@ rtc = { version = "0.21", default-features = false }
 # version at run time, so macOS 12.3 and 13 still work, without thumbnails.
 screencapturekit = { version = "11", features = ["macos_14_0"] }
 
-[target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
+[target.'cfg(target_os = "windows")'.dependencies]
 xcap = "0.9"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+xcap = { version = "0.9", optional = true }
+
+[features]
+# Screen capture on Linux (xcap). Off by default: xcap always brings its Wayland capture,
+# whose PipeWire bindings need PipeWire 0.3.65 or newer to build and to start Teas at all,
+# newer than the oldest systems the Linux packages are built for (Ubuntu 22.04). Without
+# it, Linux can watch shares but not share. CI builds it on Ubuntu 24.04.
+capture-linux = ["dep:xcap"]
 
 [lints]
 workspace = true

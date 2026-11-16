@@ -752,3 +752,18 @@ made-up sources (`TEAS_SNAPSHOT_OPEN=share-chooser`, so no real windows are capt
 it). `scripts/e2e-screen.sh` passes; macOS (both architectures) builds, iOS type-checks.
 **Not yet checked:** the chooser with real screens and windows, and sharing a single window.
 
+## First CI run of the screen sharing (16 November 2026)
+
+- **macOS:** screencapturekit's Metal bridge (`apple-metal`) uses Metal API from the macOS
+  26 SDK; the `macos-15` image defaults to Xcode 16.4. The macOS jobs (CI and Package)
+  select the image's Xcode 26.3 with `DEVELOPER_DIR`. Teas still targets macOS 12.3.
+- **iOS:** `teas-cli`'s screen commands used desktop-only types; they and its
+  `teas-screen` dependency are now desktop only.
+- **Linux:** the packages are built on Ubuntu 22.04 for an old glibc, whose PipeWire is too
+  old for the `libspa` crate in xcap's Wayland capture, which xcap always includes; it
+  would also make PipeWire 0.3.65+ a requirement for starting Teas at all. The owner chose
+  watch-only Linux packages for now: Linux capture is `teas-screen`'s off-by-default
+  `capture-linux` feature (CI checks it on Ubuntu 24.04), and builds without it hide Share
+  screen (`teas_screen::CAN_SHARE`). Capturing through the desktop portal with PipeWire
+  loaded at run time would lift this.
+

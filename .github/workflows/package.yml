@@ -35,6 +35,9 @@ jobs:
   macos:
     runs-on: macos-15
     env:
+      # Xcode 26: screencapturekit's Metal bridge (apple-metal) needs the macOS 26 SDK. The
+      # image's default is 16.4. Teas still runs on macOS 12.3 (MACOSX_DEPLOYMENT_TARGET).
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
       MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
       MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
     steps:
@@ -113,9 +116,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake libasound2-dev libfontconfig-dev libxkbcommon-dev \
-            libgtk-3-dev libxdo-dev libayatana-appindicator3-dev libdbus-1-dev \
-            libpipewire-0.3-dev libspa-0.2-dev libclang-dev libgbm-dev libegl-dev \
-            libwayland-dev libxcb1-dev libxcb-randr0-dev libdrm-dev
+            libgtk-3-dev libxdo-dev libayatana-appindicator3-dev libdbus-1-dev
       - uses: Swatinem/rust-cache@v2
         with:
           key: package

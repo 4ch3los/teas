@@ -13,6 +13,10 @@ jobs:
   # macOS is the first platform: full lint, test and build.
   macos:
     runs-on: macos-15
+    env:
+      # Xcode 26: screencapturekit's Metal bridge (apple-metal) needs the macOS 26 SDK. The
+      # image's default is 16.4. Teas still runs on macOS 12.3 (MACOSX_DEPLOYMENT_TARGET).
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
       - name: Install CMake, pkg-config and Opus
@@ -68,7 +72,8 @@ jobs:
             libpipewire-0.3-dev libspa-0.2-dev libclang-dev libgbm-dev libegl-dev \
             libwayland-dev libxcb1-dev libxcb-randr0-dev libdrm-dev
       - uses: Swatinem/rust-cache@v2
-      - run: cargo check --workspace --all-targets
+      # With Linux screen capture, which the packages (Ubuntu 22.04) leave out.
+      - run: cargo check --workspace --all-targets --features teas-screen/capture-linux
 
   android:
     runs-on: ubuntu-24.04

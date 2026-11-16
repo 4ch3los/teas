@@ -28,7 +28,7 @@ pub mod signal;
 pub mod viewer;
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
-pub use capture::{SourceInfo, Target, sources, thumbnails};
+pub use capture::{AVAILABLE as CAN_SHARE, SourceInfo, Target, sources, thumbnails};
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub use decode::Frame;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -42,6 +42,6 @@ pub use viewer::{Viewer, ViewerEvent, watch};
 mod phone;
 #[cfg(any(target_os = "ios", target_os = "android"))]
 pub use phone::{
-	Frame, Host, HostEvent, RoomUser, SourceInfo, Target, Viewer, ViewerEvent, share_screen,
-	sources, thumbnails, watch,
+	CAN_SHARE, Frame, Host, HostEvent, RoomUser, SourceInfo, Target, Viewer, ViewerEvent,
+	share_screen, sources, thumbnails, watch,
 };

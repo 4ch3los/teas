@@ -17,11 +17,14 @@ anyhow.workspace = true
 clap.workspace = true
 teas-audio.workspace = true
 teas-client.workspace = true
-teas-screen.workspace = true
 teas-store.workspace = true
 tokio = { workspace = true, features = ["io-std", "io-util"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+# Screen sharing is desktop only.
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+teas-screen.workspace = true
 
 [lints]
 workspace = true

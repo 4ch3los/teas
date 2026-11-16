@@ -5,8 +5,9 @@
 #
 # Needs the system libraries from CI (ci.yml, job linux) and CMake. The packages do not
 # bundle those libraries: the machine running Teas needs ALSA, fontconfig, xkbcommon, GTK 3,
-# libxdo, libayatana-appindicator3, and for screen sharing PipeWire, GBM, EGL and
-# libxcb-randr (installed on most desktops). Build on an old
+# libxdo and libayatana-appindicator3 (installed on most desktops). Built without screen
+# capture (teas-screen's `capture-linux`, which needs a newer PipeWire than 22.04 has):
+# Linux packages can watch shared screens, not share. Build on an old
 # distribution (CI uses Ubuntu 22.04) so the binary runs on newer ones too.
 #
 # appimagetool is downloaded once into target/tools (checked against its SHA-256) unless

@@ -88,6 +88,7 @@ pub fn shrink_rgba(
 
 impl YuvFrame {
 	/// From the two planes of NV12 (Y, then interleaved U and V), with row strides.
+	#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // ScreenCaptureKit's formats
 	pub fn from_nv12(
 		width: usize,
 		height: usize,
@@ -137,6 +138,7 @@ impl YuvFrame {
 	}
 
 	/// Back to RGBA (BT.709, video range), for small previews.
+	#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // ScreenCaptureKit's formats
 	pub fn to_rgba(&self) -> Vec<u8> {
 		let mut out = Vec::with_capacity(self.width * self.height * 4);
 		for row in 0..self.height {

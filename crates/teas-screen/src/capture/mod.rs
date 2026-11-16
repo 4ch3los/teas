@@ -16,10 +16,30 @@ mod macos;
 #[cfg(target_os = "macos")]
 use macos as backend;
 
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "windows", all(target_os = "linux", feature = "capture-linux")))]
 mod desktop;
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "windows", all(target_os = "linux", feature = "capture-linux")))]
 use desktop as backend;
+
+#[cfg(not(any(
+	target_os = "macos",
+	target_os = "windows",
+	all(target_os = "linux", feature = "capture-linux")
+)))]
+mod unavailable;
+#[cfg(not(any(
+	target_os = "macos",
+	target_os = "windows",
+	all(target_os = "linux", feature = "capture-linux")
+)))]
+use unavailable as backend;
+
+/// Whether this build can capture the screen (not Linux builds without `capture-linux`).
+pub const AVAILABLE: bool = cfg!(any(
+	target_os = "macos",
+	target_os = "windows",
+	all(target_os = "linux", feature = "capture-linux")
+));
 
 /// What to capture, by the system's own id (as [`sources`] lists them).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -394,8 +394,9 @@ impl Ui {
 	/// The status bar's share button: shown when a Screego server is set and we are in a
 	/// channel; on while we share on the server on screen, with how many watch.
 	pub(crate) fn refresh_share_status(&self) {
-		let can_share =
-			self.screen_share_base().is_some() && self.state.borrow().own_channel().is_some();
+		let can_share = teas_screen::CAN_SHARE
+			&& self.screen_share_base().is_some()
+			&& self.state.borrow().own_channel().is_some();
 		let viewers = self.sharing.borrow().get(&self.connection()).map(|s| s.viewers);
 		self.set_status(|s| {
 			s.can_share = can_share;

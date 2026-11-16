@@ -26,6 +26,9 @@ pub enum ViewerEvent {
 	Closed(String),
 }
 
+/// Phones cannot share their screen yet.
+pub const CAN_SHARE: bool = false;
+
 pub struct Viewer;
 
 pub fn watch(
