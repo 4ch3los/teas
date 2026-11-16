@@ -1,0 +1,45 @@
+[package]
+name = "teas-screen"
+description = "Screen sharing through Screego: signalling, WebRTC and H.264"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+tokio = { workspace = true, features = ["net", "rt"] }
+tracing.workspace = true
+
+# The viewer and host need WebRTC, which does not build for phones yet: webrtc-rs needs
+# nix 0.31, which uses Apple constants that libc 0.2.191 only has on macOS. Phones get a
+# `watch` that says so.
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+async-trait = "0.1"
+bytes = "1"
+futures.workspace = true
+openh264 = "0.9"
+serde = { workspace = true }
+serde_json = "1"
+# TLS as reqwest does it elsewhere in Teas: rustls with aws-lc-rs and the system's verifier.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
+url = "2"
+# The async WebRTC stack, and its core for the RTP and RTCP types it does not re-export.
+webrtc = "0.21"
+rtc = { version = "0.21", default-features = false }
+
+# Screen capture: ScreenCaptureKit on macOS, xcap elsewhere (see src/capture/mod.rs).
+[target.'cfg(target_os = "macos")'.dependencies]
+# macos_14_0: thumbnails for the chooser (SCScreenshotManager). The bridge checks the
+# version at run time, so macOS 12.3 and 13 still work, without thumbnails.
+screencapturekit = { version = "11", features = ["macos_14_0"] }
+
+[target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
+xcap = "0.9"
+
+[lints]
+workspace = true

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Teas
+GenericName=Voice Chat
+Comment=Voice and text chat for TeamSpeak 3 servers
+Exec=teas
+Icon=me.kaifink.teas
+Terminal=false
+Categories=Network;Chat;InstantMessaging;
+Keywords=voice;chat;ts3;
+StartupWMClass=teas

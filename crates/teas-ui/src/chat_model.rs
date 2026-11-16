@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use slint::{Color, Image, Model, ModelNotify, ModelTracker, SharedString, StyledText};
+use teas_client::screen_share::{self, StreamLink};
 
 use crate::bbcode::{self, Part};
 use crate::highlight::highlight;
@@ -59,6 +60,8 @@ const CACHE_LIMIT: usize = 4000;
 struct Entry {
 	msg: RawMessage,
 	parts: Vec<Part>,
+	/// A shared screen the message points to: one card right after its parts.
+	stream: Option<StreamLink>,
 	/// Links that may get a preview row.
 	links: Vec<String>,
 }
@@ -69,9 +72,24 @@ impl Entry {
 		if parts.is_empty() {
 			parts.push(Part::Text(String::new()));
 		}
-		let links =
-			if msg.event { Vec::new() } else { bbcode::links(&msg.body, PREVIEWS_PER_MESSAGE) };
-		Self { msg, parts, links }
+		let (stream, links) = if msg.event {
+			(None, Vec::new())
+		} else {
+			let mut links = bbcode::links(&msg.body, PREVIEWS_PER_MESSAGE + 1);
+			// A stream gets its own card, not a preview of the Screego page.
+			let stream = links.iter().find_map(|l| screen_share::parse_stream_link(l));
+			if let Some(s) = &stream {
+				links.retain(|l| *l != s.url);
+			}
+			links.truncate(PREVIEWS_PER_MESSAGE);
+			(stream, links)
+		};
+		Self { msg, parts, stream, links }
+	}
+
+	/// Rows before the link previews: the parts and the stream card.
+	fn fixed_rows(&self) -> usize {
+		self.parts.len() + usize::from(self.stream.is_some())
 	}
 }
 
@@ -96,7 +114,7 @@ impl Data {
 	}
 
 	fn row_count_of(&self, e: &Entry) -> usize {
-		e.parts.len() + self.shown_links(e).count()
+		e.fixed_rows() + self.shown_links(e).count()
 	}
 
 	fn rebuild_rows(&mut self) {
@@ -184,7 +202,7 @@ impl ChatModel {
 				if let Some(k) = card {
 					let shown = d.shown_links(e).position(|l| *l == e.links[k]);
 					if let Some(shown) = shown {
-						let row = rows.start + e.parts.len() + shown;
+						let row = rows.start + e.fixed_rows() + shown;
 						changes.extend((rows.start..row).map(|r| (r, false)));
 						changes.push((row, true));
 						changes.extend((row + 1..rows.end).map(|r| (r, false)));
@@ -318,10 +336,24 @@ impl ChatModel {
 			event: m.event,
 			..Default::default()
 		};
+		if part_index == entry.parts.len()
+			&& let Some(stream) = &entry.stream
+		{
+			item.kind = SegmentKind::Stream;
+			item.link = stream.url.as_str().into();
+			item.title = if m.own {
+				"You are sharing your screen".into()
+			} else {
+				format!("{} is sharing their screen", m.sender).into()
+			};
+			item.site = stream.host.as_str().into();
+			item.plain = format!("{}, on {}", item.title, stream.host).into();
+			return item;
+		}
 		let Some(part) = entry.parts.get(part_index) else {
 			// A link preview.
 			let shown: Vec<&String> = d.shown_links(entry).collect();
-			let Some(url) = shown.get(part_index - entry.parts.len()) else { return item };
+			let Some(url) = shown.get(part_index - entry.fixed_rows()) else { return item };
 			let Some(Some(p)) = d.previews.get(*url) else { return item };
 			item.link = url.as_str().into();
 			match (&p.image, p.is_image) {
@@ -533,6 +565,34 @@ mod tests {
 		m.push(msg(11, "a", 11_000));
 		assert_eq!(m.row_count(), 4);
 		assert_eq!(m.len(), 4);
+	}
+
+	#[test]
+	fn stream_links_get_a_card_and_no_preview() {
+		let asked = Rc::new(RefCell::new(Vec::new()));
+		let m = ChatModel::new(Box::new(|_| None));
+		let log = asked.clone();
+		m.set_preview_requester(Box::new(move |u| log.borrow_mut().push(u.to_string())));
+		m.set_previews_enabled(true);
+		let watch = "https://screen.example.org/?room=teas-0123456789abcdef";
+		let body = teas_client::screen_share::announcement(watch) + " and https://a.example/x";
+		m.replace(vec![RawMessage { body, ..msg(1, "Ann", 0) }]);
+		let r = rows(&m);
+		let kinds: Vec<_> = r.iter().map(|r| r.kind).collect();
+		assert_eq!(kinds, [SegmentKind::Text, SegmentKind::Stream]);
+		assert_eq!(r[1].link, watch);
+		assert_eq!(r[1].title, "Ann is sharing their screen");
+		assert_eq!(r[1].site, "screen.example.org");
+		assert!(r[1].last && !r[0].last);
+		assert_eq!(*asked.borrow(), ["https://a.example/x"], "the Screego page is not fetched");
+
+		// A preview row goes after the card.
+		m.preview_ready(
+			"https://a.example/x",
+			Some(Preview { title: "A".into(), ..Default::default() }),
+		);
+		let kinds: Vec<_> = rows(&m).iter().map(|r| r.kind).collect();
+		assert_eq!(kinds, [SegmentKind::Text, SegmentKind::Stream, SegmentKind::Preview]);
 	}
 
 	#[test]

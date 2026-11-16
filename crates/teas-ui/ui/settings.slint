@@ -412,6 +412,23 @@ export component SettingsView inherits Rectangle {
                             }
                         }
                     }
+                    if root.page == 0: Group {
+                        title: "SCREEN SHARING";
+                        Row {
+                            label: "Screego server";
+                            hint: "Share screen shares your screen in a room on this server and posts the link in the channel; links to such rooms open in Teas. Leave empty to turn sharing off.";
+                            Field {
+                                width: root.touch ? 160px : 240px;
+                                text: root.data.screen-share-server;
+                                placeholder: "screen.example.org";
+                                touch: root.touch;
+                                edited => {
+                                    root.data.screen-share-server = self.text;
+                                    root.changed();
+                                }
+                            }
+                        }
+                    }
                     // ---- Privacy ------------------------------------------------------
                     if root.page == 6: Group {
                         title: "LINKS";

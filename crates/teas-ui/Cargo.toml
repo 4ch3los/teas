@@ -29,6 +29,7 @@ slint.workspace = true
 syntect = { version = "5", default-features = false, features = ["default-fancy"] }
 teas-audio.workspace = true
 teas-client.workspace = true
+teas-screen.workspace = true
 teas-store.workspace = true
 time = { workspace = true, features = ["local-offset"] }
 tokio.workspace = true

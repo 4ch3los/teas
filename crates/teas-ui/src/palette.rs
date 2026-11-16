@@ -26,6 +26,7 @@ pub(crate) enum Run {
 	CreateChannel,
 	EditDescription,
 	ManageGroups,
+	ToggleScreenShare,
 	Join(u64),
 	Message(u16),
 	Tab(ConnectionId),
@@ -169,6 +170,14 @@ impl Ui {
 					"upload download",
 					"",
 					Run::BrowseFiles(own),
+				);
+			}
+			if status.can_share {
+				action(
+					if status.sharing { "Stop sharing screen" } else { "Share screen" },
+					"screego stream screen share present",
+					"",
+					Run::ToggleScreenShare,
 				);
 			}
 			action("Create channel", "new room", "", Run::CreateChannel);
@@ -331,6 +340,7 @@ impl Ui {
 			Run::CreateChannel => self.new_channel(0),
 			Run::EditDescription => self.open_description_prompt(None),
 			Run::ManageGroups => self.open_groups(),
+			Run::ToggleScreenShare => self.toggle_screen_share(),
 			Run::Join(channel) => self.join(channel),
 			Run::Message(client) => self.message_client(client),
 			Run::Tab(id) => self.activate(id),

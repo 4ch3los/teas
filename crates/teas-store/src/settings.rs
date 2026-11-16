@@ -26,6 +26,15 @@ pub struct Settings {
 	pub notifications: NotificationSettings,
 	pub account: AccountSettings,
 	pub sounds: SoundSettings,
+	pub screen_share: ScreenShareSettings,
+}
+
+/// Screen sharing through a Screego server.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScreenShareSettings {
+	/// The Screego server's address, like `screen.example.org`; empty turns sharing off.
+	pub server: String,
 }
 
 /// Notification sounds and spoken lines.
@@ -184,6 +193,7 @@ impl Default for Settings {
 			notifications: NotificationSettings::default(),
 			account: AccountSettings::default(),
 			sounds: SoundSettings::default(),
+			screen_share: ScreenShareSettings::default(),
 		}
 	}
 }

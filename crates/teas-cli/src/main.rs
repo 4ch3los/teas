@@ -19,6 +19,7 @@
 
 mod headless;
 mod recorder;
+mod screen;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -130,6 +131,43 @@ enum Command {
 	},
 	/// Show what a link preview would show for a web address.
 	Preview { url: String },
+	/// List the screens and windows `screen-share` can share, with their ids.
+	ScreenSources,
+	/// Watch a Screego room and report the pictures that arrive.
+	ScreenWatch {
+		/// A room link, like `https://screen.example.org/?room=teas-…`.
+		link: String,
+		#[arg(long, default_value = "teas-cli")]
+		name: String,
+		#[arg(long, default_value_t = 10)]
+		seconds: u64,
+		/// Save the last picture here (PPM).
+		#[arg(long)]
+		save: Option<std::path::PathBuf>,
+	},
+	/// Share the screen (or a test pattern) in a Screego room; creates the room if needed.
+	ScreenShare {
+		link: String,
+		#[arg(long, default_value = "teas-cli")]
+		name: String,
+		#[arg(long, default_value_t = 10)]
+		seconds: u64,
+		/// Share moving colour bars instead of the screen.
+		#[arg(long)]
+		test_pattern: bool,
+		/// Share this screen instead of the main one (an id from `screen-sources`).
+		#[arg(long, conflicts_with = "window")]
+		display: Option<u32>,
+		/// Share this window (an id from `screen-sources`).
+		#[arg(long)]
+		window: Option<u32>,
+		#[arg(long, default_value_t = 15)]
+		fps: u32,
+		/// How the room connects people when we create it: local, stun or turn (TURN needs a
+		/// Screego login on servers in `turn` auth mode).
+		#[arg(long, default_value = "stun")]
+		mode: String,
+	},
 }
 
 #[derive(Subcommand)]
@@ -234,8 +272,9 @@ fn main() -> Result<()> {
 		),
 		_ => None,
 	};
-	let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-		.unwrap_or_else(|_| "warn,teas=info".into());
+	let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+		"warn,teas=info,rtc=error,rtc_dtls=error,rtc_mdns=error,rtc_ice=error,webrtc=error".into()
+	});
 	tracing_subscriber::registry()
 		.with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr).with_filter(filter))
 		.with(recorder.map(|r| {
@@ -297,6 +336,41 @@ fn main() -> Result<()> {
 				if p.is_image { " (the link is a picture)" } else { "" }
 			);
 			Ok(())
+		}
+		Command::ScreenWatch { link, name, seconds, save } => {
+			screen::watch(&link, &name, seconds, save.as_deref())
+		}
+		Command::ScreenSources => {
+			for s in teas_screen::sources()? {
+				let (kind, id) = match s.target {
+					teas_screen::Target::Display(id) => ("screen", id),
+					teas_screen::Target::Window(id) => ("window", id),
+				};
+				let app = if s.app.is_empty() { String::new() } else { format!(" — {}", s.app) };
+				println!("{kind} {id}: {}{app} ({}×{})", s.name, s.width, s.height);
+			}
+			Ok(())
+		}
+		Command::ScreenShare { link, name, seconds, test_pattern, display, window, fps, mode } => {
+			let mode = match mode.as_str() {
+				"local" => teas_screen::Mode::Local,
+				"stun" => teas_screen::Mode::Stun,
+				"turn" => teas_screen::Mode::Turn,
+				other => anyhow::bail!("unknown mode {other}; use local, stun or turn"),
+			};
+			let source = if test_pattern {
+				teas_screen::Source::TestPattern
+			} else {
+				let target = window
+					.map(teas_screen::Target::Window)
+					.or(display.map(teas_screen::Target::Display));
+				teas_screen::Source::Screen(teas_screen::capture::CaptureOptions {
+					target,
+					fps,
+					..Default::default()
+				})
+			};
+			screen::share(&link, &name, seconds, mode, source)
 		}
 		Command::Search { query } => {
 			let db = Database::open(&paths.database_file())?;

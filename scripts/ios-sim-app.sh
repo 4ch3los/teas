@@ -5,12 +5,12 @@
 #   scripts/ios-sim-app.sh --run      also install and launch on the booted simulator
 #
 # Phase 0 smoke test only. The real iOS project (signing, entitlements, CallKit) comes in
-# phase 7. The bundle id is a placeholder until the project owns a domain (plan, 12.1).
+# phase 7.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TARGET=aarch64-apple-ios-sim
-BUNDLE_ID=${TEAS_BUNDLE_ID:-org.example.teas}
+BUNDLE_ID=${TEAS_BUNDLE_ID:-me.kaifink.teas}
 APP="$ROOT/target/ios-sim/Teas.app"
 
 cargo build --manifest-path "$ROOT/Cargo.toml" --target "$TARGET" -p teas-ui --no-default-features

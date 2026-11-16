@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- App icon (placeholder until a designed one exists). The accent blue from theme.slint
+       and the microphone of the menu bar extra. Rendered by scripts/make-icons.sh. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5584ff"/>
+      <stop offset="1" stop-color="#2447c9"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+  <rect x="422" y="236" width="180" height="340" rx="90" fill="#ffffff"/>
+  <g fill="none" stroke="#ffffff" stroke-width="44" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M332 436 v40 a180 180 0 0 0 360 0 v-40"/>
+    <path d="M512 656 v100"/>
+    <path d="M420 756 h184"/>
+  </g>
+</svg>

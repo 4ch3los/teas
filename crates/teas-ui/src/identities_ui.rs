@@ -451,6 +451,26 @@ impl Ui {
 			}
 			return;
 		}
+		// share-chooser: the chooser with made-up screens and windows.
+		if what == "share-chooser" {
+			self.demo_share_chooser();
+			return;
+		}
+		// watch:<room link> opens the screen viewer on that room.
+		if let Some(link) = what.strip_prefix("watch:") {
+			self.watch_screen(link);
+			return;
+		}
+		// share: someone else's share and our own, as stream cards.
+		if what == "share" {
+			let watch = teas_client::screen_share::watch_url(
+				"https://screen.example.org/",
+				&teas_client::screen_share::room_id("demo", 1),
+			);
+			self.push_local("Ann", teas_client::screen_share::announcement(&watch));
+			self.toggle_screen_share();
+			return;
+		}
 		if let Some(rest) = what.strip_prefix("palette") {
 			self.open_palette();
 			let query = rest.trim_start_matches(':');

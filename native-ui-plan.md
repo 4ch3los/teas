@@ -488,7 +488,6 @@ Pin the Rust toolchain in `rust-toolchain.toml` and the `tsclientlib` git revisi
 
 ## 12. Open decisions
 
-1. **Bundle identifier,** which needs a domain the project controls.
-2. **CarPlay timing:** last, as planned, or directly after the iOS release.
+1. **CarPlay timing:** last, as planned, or directly after the iOS release.
 
-Decided: the name is Teas; it is open source under Apache-2.0; platform order is macOS, iOS, Windows, Android, Linux; the official TeamSpeak 3 server (licence accepted) is the local test server. Until open decision 1 is made, builds use the placeholder bundle id `org.example.teas`.
+Decided: the name is Teas; it is open source under Apache-2.0; platform order is macOS, iOS, Windows, Android, Linux; the official TeamSpeak 3 server (licence accepted) is the local test server; the bundle identifier is `me.kaifink.teas` (15 November 2026).

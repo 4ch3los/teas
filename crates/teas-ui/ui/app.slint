@@ -1,5 +1,5 @@
 import { Button, AboutSlint, Slider, Palette, ComboBox, ScrollView } from "std-widgets.slint";
-import { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, DetailFact, DetailTag, DetailTagRow, DetailMember, ServerHeader, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UserAction, PromptInfo, IdentityItem, ImportItem, BookmarkSection, AccountState, ChannelDraft, FileItem, TransferItem, PaletteItem, SoundEventItem, GroupChoice, GroupListItem, MemberItem, PermissionItem } from "types.slint";
+import { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, DetailFact, DetailTag, DetailTagRow, DetailMember, ServerHeader, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UserAction, PromptInfo, IdentityItem, ImportItem, BookmarkSection, AccountState, ChannelDraft, FileItem, TransferItem, PaletteItem, SoundEventItem, GroupChoice, GroupListItem, MemberItem, PermissionItem, ScreenStream, ShareSource } from "types.slint";
 import { Theme, Icons } from "theme.slint";
 import { Avatar, Icon, ToolButton, Field, PushButton, Sheet } from "widgets.slint";
 import { StartScreen, BookmarkEditor } from "start.slint";
@@ -12,6 +12,7 @@ import { ImportIdentities, ExportIdentity } from "identities.slint";
 import { ChannelTree } from "tree.slint";
 import { ChatView } from "chat.slint";
 import { StatusBar } from "status.slint";
+import { ScreenView, ScreenChooser } from "screen.slint";
 
 export { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, DetailFact, DetailTag, DetailTagRow, DetailMember, ServerHeader, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UserAction, PromptInfo, BookmarkSection, AccountState, ChannelDraft, FileItem, TransferItem, PaletteItem, GroupChoice, GroupListItem, MemberItem, PermissionItem }
 
@@ -824,6 +825,8 @@ component ConnectionBanner inherits Rectangle {
 
 export component AppWindow inherits Window {
     title: "Teas";
+    // Title bar and taskbar on Windows and Linux; macOS takes the bundle's icon.
+    icon: @image-url("../../../packaging/icons/teas-256.png");
     preferred-width: 1100px;
     preferred-height: 720px;
     min-width: 320px;
@@ -881,6 +884,7 @@ export component AppWindow inherits Window {
     callback toggle-mic();
     callback toggle-speakers();
     callback toggle-away();
+    callback toggle-screen-share();
     callback disconnect();
     callback push-to-talk(bool);
     callback user-volume(int, float);
@@ -960,6 +964,26 @@ export component AppWindow inherits Window {
     callback client-server-group-toggled(int, bool);
     callback client-channel-group-chosen(int);
 
+    // Watching shared screens. Rust fills these and sets `showing-screen`.
+    in-out property <bool> showing-screen;
+    in property <string> screen-title;
+    in property <[ScreenStream]> screen-streams;
+    in property <string> screen-selected;
+    in property <image> screen-frame;
+    in property <bool> screen-has-frame;
+    in property <string> screen-status;
+    callback screen-close();
+    callback screen-select(string);
+    callback screen-open-browser();
+    // Choosing what to share. Rust fills these and sets `showing-share-chooser`.
+    in-out property <bool> showing-share-chooser;
+    in property <[ShareSource]> share-screens;
+    in property <[ShareSource]> share-windows;
+    in property <bool> share-sources-loading;
+    in property <string> share-sources-error;
+    in-out property <int> share-selected: -1;
+    callback share-source(int);
+    callback share-chooser-closed();
     // The server's groups. Rust fills them and sets `showing-groups`.
     in-out property <bool> showing-groups;
     in-out property <int> groups-tab;
@@ -1446,6 +1470,7 @@ export component AppWindow inherits Window {
                 toggle-speakers => { root.toggle-speakers(); }
                 push-to-talk(p) => { root.push-to-talk(p); }
                 stop-whisper => { root.user-action(UserAction.stop-whisper, 0); }
+                toggle-screen-share => { root.toggle-screen-share(); }
                 transfers: root.transfers-summary;
                 show-transfers => {
                     root.files-tab = 1;
@@ -1585,6 +1610,76 @@ export component AppWindow inherits Window {
                 permissions => { root.user-action(UserAction.group-permissions, root.group-selected); }
                 add-member => { root.user-action(UserAction.add-group-member, root.group-selected); }
                 remove-member(m) => { root.group-remove-member(m); }
+            }
+        }
+    }
+
+    if root.showing-share-chooser: Rectangle {
+        background: root.compact ? Theme.pane : #0009;
+        TouchArea {
+            clicked => {
+                root.showing-share-chooser = false;
+                root.share-chooser-closed();
+            }
+        }
+        Rectangle {
+            width: root.compact ? root.width : min(860px, root.width - 48px);
+            height: root.compact ? root.height : min(640px, root.height - 48px);
+            border-radius: root.compact ? 0px : 14px;
+            clip: true;
+            border-width: root.compact ? 0px : 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: root.compact ? 0px : 30px;
+            drop-shadow-color: #0008;
+            TouchArea { }
+            ScreenChooser {
+                y: root.compact ? root.safe-area-insets.top : 0px;
+                height: parent.height - self.y - (root.compact ? root.safe-area-insets.bottom : 0px);
+                touch: root.compact;
+                screens: root.share-screens;
+                windows: root.share-windows;
+                loading: root.share-sources-loading;
+                error: root.share-sources-error;
+                selected <=> root.share-selected;
+                init => { self.focus(); }
+                share(i) => {
+                    root.showing-share-chooser = false;
+                    root.share-source(i);
+                }
+                cancel => {
+                    root.showing-share-chooser = false;
+                    root.share-chooser-closed();
+                }
+            }
+        }
+    }
+
+    if root.showing-screen: Rectangle {
+        background: root.compact ? Theme.pane : #000a;
+        TouchArea { }
+        Rectangle {
+            width: root.compact ? root.width : root.width - 32px;
+            height: root.compact ? root.height : root.height - 32px;
+            border-radius: root.compact ? 0px : 12px;
+            clip: true;
+            border-width: root.compact ? 0px : 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: root.compact ? 0px : 30px;
+            drop-shadow-color: #0008;
+            screen-view := ScreenView {
+                y: root.compact ? root.safe-area-insets.top : 0px;
+                height: parent.height - self.y - (root.compact ? root.safe-area-insets.bottom : 0px);
+                touch: root.compact;
+                title: root.screen-title;
+                streams: root.screen-streams;
+                selected: root.screen-selected;
+                frame: root.screen-frame;
+                has-frame: root.screen-has-frame;
+                status: root.screen-status;
+                init => { self.focus(); }
+                close => { root.screen-close(); }
+                select(s) => { root.screen-select(s); }
+                open-in-browser => { root.screen-open-browser(); }
             }
         }
     }

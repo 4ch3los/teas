@@ -17,6 +17,7 @@ anyhow.workspace = true
 clap.workspace = true
 teas-audio.workspace = true
 teas-client.workspace = true
+teas-screen.workspace = true
 teas-store.workspace = true
 tokio = { workspace = true, features = ["io-std", "io-util"] }
 tracing.workspace = true

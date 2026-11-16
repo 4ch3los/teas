@@ -28,6 +28,7 @@ mod identities_ui;
 mod palette;
 mod prefs;
 mod settings_ui;
+mod share_ui;
 mod sound_packs;
 mod sounds_ui;
 mod start;
@@ -151,6 +152,16 @@ struct Ui {
 	sounds: RefCell<sounds_ui::Sounds>,
 	/// The palette's commands and the rows shown (indexes into them).
 	palette: RefCell<(Vec<palette::Entry>, Vec<usize>)>,
+	/// Our screen shares, per server tab.
+	sharing: RefCell<HashMap<ConnectionId, share_ui::OwnShare>>,
+	/// The screen viewer, while open.
+	watching: RefCell<Option<share_ui::Watching>>,
+	watch_generation: std::cell::Cell<u64>,
+	/// What the share chooser offers, by its index, for the chooser opened as generation .0.
+	/// `None` is the main screen, offered when nothing could be listed.
+	share_sources: RefCell<(u64, Vec<Option<teas_screen::Target>>)>,
+	/// For the viewer in demo mode, which has no runtime otherwise.
+	screen_runtime: std::cell::OnceCell<tokio::runtime::Runtime>,
 	/// The file browser and the transfers of all tabs.
 	files: RefCell<files_ui::Files>,
 	/// The channel open in the channel editor; 0 for none or a new one.
@@ -211,6 +222,8 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 			let state = fake::server(opts.demo_tree_rows, &mut rng);
 			chat.replace(fake::messages(first_page as usize, n, &mut rng));
 			initial_state = Arc::new(state);
+			// So the share button and stream cards can be tried.
+			settings.screen_share.server = "screen.example.org".into();
 			Backend::Demo { rng, next_id: n, oldest_allowed: 0 }
 		}
 		false => {
@@ -271,6 +284,11 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 		import: RefCell::new((Vec::new(), Rc::new(VecModel::default()))),
 		sounds: RefCell::default(),
 		palette: RefCell::default(),
+		sharing: RefCell::default(),
+		watching: RefCell::default(),
+		watch_generation: std::cell::Cell::new(0),
+		share_sources: RefCell::default(),
+		screen_runtime: std::cell::OnceCell::new(),
 		files: RefCell::default(),
 		channel_editing: std::cell::Cell::new(0),
 		groups: RefCell::new(groups_ui::Groups::default()),
@@ -452,7 +470,8 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 				});
 			});
 		}
-		// TEAS_SNAPSHOT_OPEN=identities (or import, export) opens that part of settings.
+		// TEAS_SNAPSHOT_OPEN=identities (or import, export, share, palette:query) opens that
+		// part of settings or shows it.
 		if let Ok(what) = std::env::var("TEAS_SNAPSHOT_OPEN") {
 			Timer::single_shot(Duration::from_millis(delay / 2), move || {
 				with_ui(|ui| ui.snapshot_open(&what));
@@ -590,7 +609,12 @@ impl Ui {
 		}));
 		w.on_send_message(cb!(|ui, text| ui.send(text.to_string())));
 		w.on_load_older(cb!(|ui| ui.load_older()));
-		w.on_link_clicked(|url| open_url(&url));
+		w.on_link_clicked(cb!(|ui, url| ui.link_clicked(&url)));
+		w.on_screen_close(cb!(|ui| ui.close_screen()));
+		w.on_screen_select(cb!(|ui, session| ui.screen_select(&session)));
+		w.on_screen_open_browser(cb!(|ui| ui.screen_open_browser()));
+		w.on_share_source(cb!(|ui, index| ui.share_source(index)));
+		w.on_share_chooser_closed(cb!(|ui| ui.share_chooser_closed()));
 		w.on_files_dropped(cb!(|ui, data| {
 			let paths: Vec<std::path::PathBuf> =
 				data.file_paths().map(|paths| paths.map(Into::into).collect()).unwrap_or_default();
@@ -745,6 +769,7 @@ impl Ui {
 		w.on_perm_remove(cb!(|ui, id| ui.perm_remove(id)));
 		w.on_permissions_closed(cb!(|ui| ui.permissions_closed()));
 		w.on_open_palette(cb!(|ui| ui.open_palette()));
+		w.on_toggle_screen_share(cb!(|ui| ui.toggle_screen_share()));
 		w.on_sound_test(cb!(|ui| ui.sound_test()));
 		w.on_sound_add_pack(cb!(|ui| ui.add_sound_pack()));
 		w.on_sound_event_toggled(cb!(|ui, name, on| ui.set_sound_event_muted(&name, !on)));
@@ -1272,6 +1297,9 @@ impl Ui {
 				self.on_icon(server, *icon, data.clone());
 			}
 			return;
+		}
+		if let Notification::State { connection, state } = &n {
+			self.screen_share_state(*connection, state);
 		}
 		// Notifications for other tabs update their parked state; closed tabs are ignored.
 		if let Some(c) = n.connection()

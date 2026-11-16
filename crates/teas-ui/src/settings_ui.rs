@@ -92,6 +92,9 @@ impl Ui {
 		}
 		*self.settings.borrow_mut() = after.clone();
 		self.with_store(|s| s.save_settings(&after));
+		if after.screen_share != before.screen_share {
+			self.refresh_share_status();
+		}
 		if after.audio != before.audio {
 			let devices_changed = after.audio.input_device != before.audio.input_device
 				|| after.audio.output_device != before.audio.output_device;

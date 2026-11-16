@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Windows installer for Teas, built by scripts/package-windows.sh with WiX 5:
+    wix build -arch x64 -d Version=… -d ExePath=… -d IconPath=… -d LicensePath=… teas.wxs
+  Installs for all users into Program Files\Teas with a Start menu entry. A newer package
+  replaces an older one (same UpgradeCode; never change it).
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Teas" Manufacturer="Teas" Version="$(var.Version)"
+           UpgradeCode="B43CA23E-8607-4324-9E65-9F87CE69A2A9" Scope="perMachine">
+    <!-- Previews share the release version and differ in the 4th field, which Windows
+         Installer ignores when comparing; same-version upgrades let them replace each other. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of Teas is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="teas.ico" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="teas.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/4ch3los/teas" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Teas">
+        <Component Id="MainExecutable">
+          <File Id="TeasExe" Name="teas.exe" Source="$(var.ExePath)" KeyPath="yes">
+            <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="Teas"
+                      Description="Voice and text chat for TeamSpeak 3 servers"
+                      WorkingDirectory="INSTALLFOLDER" Icon="teas.ico" Advertise="yes" />
+          </File>
+        </Component>
+        <Component Id="Licence">
+          <File Id="LicenceTxt" Name="LICENSE.txt" Source="$(var.LicensePath)" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <Feature Id="Main">
+      <ComponentRef Id="MainExecutable" />
+      <ComponentRef Id="Licence" />
+    </Feature>
+  </Package>
+</Wix>

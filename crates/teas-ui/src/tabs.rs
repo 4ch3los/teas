@@ -252,6 +252,7 @@ impl Ui {
 			client.dispatch(Action::Disconnect { connection: id, message: None });
 		}
 		self.forget_whisper(id);
+		self.screen_share_closed(id);
 		self.tabs.borrow_mut().retain(|t| t.id != id);
 		self.parked.borrow_mut().remove(&id);
 		if self.active_tab() != Some(id) {
@@ -308,6 +309,8 @@ impl Ui {
 			})
 			.collect();
 		w.set_server_tabs(ModelRc::new(VecModel::from(tabs)));
+		drop(parked);
+		self.refresh_share_status();
 	}
 
 	fn unread_total(&self, id: ConnectionId) -> u32 {

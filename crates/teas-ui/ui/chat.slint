@@ -1,7 +1,7 @@
 import { ListView } from "std-widgets.slint";
 import { MessageItem, SegmentKind, ChatTab, ChatTabKind } from "types.slint";
 import { Theme, Icons } from "theme.slint";
-import { Avatar, Icon } from "widgets.slint";
+import { Avatar, Icon, PushButton } from "widgets.slint";
 
 component MessageRow inherits HorizontalLayout {
     in property <MessageItem> msg;
@@ -119,6 +119,78 @@ component MessageRow inherits HorizontalLayout {
                 if msg.link != "": TouchArea {
                     mouse-cursor: pointer;
                     clicked => { root.link-clicked(msg.link); }
+                }
+            }
+        }
+
+        // Someone shares their screen: who, on which Screego server, and a way to watch.
+        if msg.kind == SegmentKind.stream: HorizontalLayout {
+            alignment: start;
+            padding-top: 2px;
+            Rectangle {
+                preferred-width: 460px;
+                max-width: 460px;
+                border-radius: 8px;
+                clip: true;
+                background: stream-ta.has-hover ? Theme.hover : Theme.raised;
+                border-width: 1px;
+                border-color: Theme.border;
+                accessible-role: button;
+                accessible-label: msg.title + (msg.own ? ". Open" : ". Watch");
+                accessible-description: "Opens " + msg.site + " in the browser";
+                accessible-action-default => { root.link-clicked(msg.link); }
+                stream-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.link-clicked(msg.link); }
+                }
+                HorizontalLayout {
+                    Rectangle { width: 3px; background: Theme.accent; }
+                    HorizontalLayout {
+                        padding: 10px;
+                        padding-left: 12px;
+                        spacing: 12px;
+                        horizontal-stretch: 1;
+                        Rectangle {
+                            width: 34px;
+                            Rectangle {
+                                width: 34px;
+                                height: 34px;
+                                border-radius: 8px;
+                                background: Theme.accent-soft;
+                                Icon {
+                                    source: Icons.screen-share;
+                                    size: 18px;
+                                    colorize: Theme.accent;
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: msg.title;
+                                color: Theme.text;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: "Screen share on " + msg.site;
+                                color: Theme.dim-text;
+                                font-size: 11.5px;
+                                overflow: elide;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            PushButton {
+                                text: msg.own ? "Open" : "Watch";
+                                primary: true;
+                                touch: root.touch;
+                                clicked => { root.link-clicked(msg.link); }
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -10,6 +10,7 @@ export component StatusBar inherits Rectangle {
     callback toggle-speakers();
     callback push-to-talk(bool);
     callback stop-whisper();
+    callback toggle-screen-share();
     // Running transfers, like "2 transfers · 45 %"; empty for none.
     in property <string> transfers;
     callback show-transfers();
@@ -76,6 +77,22 @@ export component StatusBar inherits Rectangle {
             fg: Theme.accent;
             fill: Theme.accent-soft;
             clicked => { root.stop-whisper(); }
+        }
+        // Phones cannot share their screen from the browser, so the button is desktop only.
+        if status.can-share && !root.touch: ToolButton {
+            show-label: true;
+            icon-size: 14px;
+            icon: Icons.screen-share;
+            label: !status.sharing ? "Share screen"
+                : status.share-viewers == 1 ? "Sharing · 1 watching"
+                : status.share-viewers > 1 ? "Sharing · " + status.share-viewers + " watching"
+                : "Sharing screen";
+            tooltip: status.sharing ? "Stop sharing your screen" : "Share your screen with this channel";
+            is-toggle: true;
+            checked: status.sharing;
+            fg: status.sharing ? Theme.accent : Theme.text;
+            fill: status.sharing ? Theme.accent-soft : transparent;
+            clicked => { root.toggle-screen-share(); }
         }
         if root.transfers != "": ToolButton {
             touch: root.touch;

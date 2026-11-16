@@ -73,7 +73,7 @@ latency compared with the official client (phase 2). Connecting to `localhost` t
   the on-screen keyboard (`virtual-keyboard-size`).
 - Touch navigation between tree, chat and details works; typing and sending (button or
   Return) work.
-- Live: `xcrun simctl launch booted org.example.teas --connect 127.0.0.1 --nickname iPhone`
+- Live: `xcrun simctl launch booted me.kaifink.teas --connect 127.0.0.1 --nickname iPhone`
   connects to the local test server through `teas-client`. Chat works in both directions with
   a `teas-cli` client on the Mac.
 - Not tested on iOS yet: audio (no audio session or microphone permission until phase 7).

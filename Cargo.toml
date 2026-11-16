@@ -4,6 +4,7 @@ members = [
 	"crates/teas-audio",
 	"crates/teas-cli",
 	"crates/teas-client",
+	"crates/teas-screen",
 	"crates/teas-store",
 	"crates/teas-ui",
 ]
@@ -20,6 +21,7 @@ publish = false
 # Internal crates
 teas-audio = { path = "crates/teas-audio" }
 teas-client = { path = "crates/teas-client" }
+teas-screen = { path = "crates/teas-screen" }
 teas-store = { path = "crates/teas-store" }
 
 # TeamSpeak protocol (MIT OR Apache-2.0, used under Apache-2.0).

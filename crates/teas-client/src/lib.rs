@@ -18,6 +18,7 @@ mod notify;
 mod permissions;
 mod preview;
 mod replay;
+pub mod screen_share;
 mod server_log;
 mod sound_event;
 mod state;

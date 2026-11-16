@@ -1,0 +1,328 @@
+// Watching shared screens: the picture, who shares, and a way out to the browser.
+import { ScrollView } from "std-widgets.slint";
+import { ScreenStream, ShareSource } from "types.slint";
+import { Theme, Icons } from "theme.slint";
+import { Icon, ToolButton, PushButton } from "widgets.slint";
+
+export component ScreenView inherits Rectangle {
+    in property <bool> touch;
+    // "Screen share on screen.example.org".
+    in property <string> title;
+    in property <[ScreenStream]> streams;
+    in property <string> selected;
+    in property <image> frame;
+    in property <bool> has-frame;
+    // Shown instead of a picture: connecting, waiting, ended, errors.
+    in property <string> status;
+    callback close();
+    callback select(string);
+    callback open-in-browser();
+
+    background: Theme.pane;
+    accessible-role: groupbox;
+    accessible-label: root.title;
+    forward-focus: keys;
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) { root.close(); return accept; }
+            return reject;
+        }
+    }
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 8px;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            height: root.touch ? 60px : 48px;
+            spacing: 8px;
+            Rectangle {
+                width: 20px;
+                Icon { source: Icons.screen-share; size: 18px; colorize: Theme.accent; }
+            }
+            Text {
+                text: root.title;
+                font-size: 15px;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+                min-width: 0px;
+            }
+            // Who shares, when it is more than one person.
+            if root.streams.length > 1: HorizontalLayout {
+                spacing: 4px;
+                for s in root.streams: Rectangle {
+                    property <bool> on: s.session == root.selected;
+                    height: root.touch ? 36px : 28px;
+                    y: (parent.height - self.height) / 2;
+                    width: chip-text.preferred-width + 20px;
+                    border-radius: self.height / 2;
+                    background: self.on ? Theme.accent-soft : chip-ta.has-hover ? Theme.hover : transparent;
+                    border-width: 1px;
+                    border-color: self.on ? Theme.accent : Theme.border;
+                    accessible-role: button;
+                    accessible-label: s.name;
+                    accessible-checked: self.on;
+                    accessible-action-default => { root.select(s.session); }
+                    chip-text := Text {
+                        text: s.name;
+                        font-size: 12.5px;
+                        font-weight: 600;
+                        color: parent.on ? Theme.accent : Theme.text;
+                    }
+                    chip-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.select(s.session); }
+                    }
+                }
+            }
+            ToolButton {
+                icon: Icons.external-link;
+                label: "Open in browser";
+                show-label: !root.touch;
+                touch: root.touch;
+                tooltip: "Watch in the browser instead";
+                clicked => { root.open-in-browser(); }
+            }
+            ToolButton {
+                icon: Icons.x;
+                label: "Close";
+                show-label: false;
+                touch: root.touch;
+                tooltip: "Stop watching (Esc)";
+                clicked => { root.close(); }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.border; }
+        Rectangle {
+            vertical-stretch: 1;
+            background: #0b0c0f;
+            clip: true;
+            if root.has-frame: Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.frame;
+                image-fit: contain;
+                accessible-role: image;
+                accessible-label: "Shared screen";
+            }
+            if !root.has-frame: Text {
+                width: min(parent.width - 48px, 420px);
+                text: root.status;
+                color: #c9ced8;
+                font-size: 14px;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+// One screen or window in the chooser: its preview, name and application.
+component SourceCard inherits Rectangle {
+    in property <ShareSource> source;
+    in property <bool> selected;
+    callback picked();
+    callback activated();
+
+    accessible-role: button;
+    accessible-label: root.source.detail == "" ? root.source.name : root.source.name + ", " + root.source.detail;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.activated(); }
+
+    Rectangle {
+        x: 6px;
+        y: 6px;
+        width: parent.width - 12px;
+        height: parent.height - 12px;
+        border-radius: 10px;
+        background: root.selected ? Theme.accent-soft : card-ta.has-hover ? Theme.hover : transparent;
+        border-width: root.selected ? 2px : 1px;
+        border-color: root.selected ? Theme.accent : Theme.border;
+        VerticalLayout {
+            padding: 8px;
+            spacing: 6px;
+            Rectangle {
+                vertical-stretch: 1;
+                border-radius: 6px;
+                clip: true;
+                background: #0b0c0f;
+                if root.source.has-thumbnail: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.source.thumbnail;
+                    image-fit: contain;
+                    accessible-role: none;
+                }
+                if !root.source.has-thumbnail: Icon {
+                    source: Icons.screen-share;
+                    size: 26px;
+                    colorize: #6b7280;
+                }
+            }
+            Text {
+                text: root.source.name;
+                font-weight: 600;
+                font-size: 12.5px;
+                overflow: elide;
+            }
+            Text {
+                text: root.source.detail;
+                color: Theme.dim-text;
+                font-size: 11.5px;
+                overflow: elide;
+            }
+        }
+    }
+    card-ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.picked(); }
+        double-clicked => { root.activated(); }
+    }
+}
+
+// Cards in as many columns as fit.
+component SourceGrid inherits Rectangle {
+    in property <[ShareSource]> items;
+    in property <int> selected;
+    in property <bool> touch;
+    callback picked(int);
+    callback activated(int);
+
+    property <int> columns: max(1, floor(self.width / (root.touch ? 160px : 210px)));
+    property <length> cell-width: self.width / self.columns;
+    property <length> cell-height: self.cell-width * 0.62 + 48px;
+    height: ceil(root.items.length / root.columns) * self.cell-height;
+
+    for s[i] in root.items: SourceCard {
+        x: mod(i, root.columns) * root.cell-width;
+        y: floor(i / root.columns) * root.cell-height;
+        width: root.cell-width;
+        height: root.cell-height;
+        source: s;
+        selected: s.index == root.selected;
+        picked => { root.picked(s.index); }
+        activated => { root.activated(s.index); }
+    }
+}
+
+// Choosing what to share: whole screens first, then windows.
+export component ScreenChooser inherits Rectangle {
+    in property <bool> touch;
+    in property <[ShareSource]> screens;
+    in property <[ShareSource]> windows;
+    in property <bool> loading;
+    // Why nothing can be listed, such as missing permission.
+    in property <string> error;
+    in-out property <int> selected: -1;
+    callback share(int);
+    callback cancel();
+
+    background: Theme.pane;
+    accessible-role: groupbox;
+    accessible-label: "Share your screen";
+    forward-focus: keys;
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) { root.cancel(); return accept; }
+            if (e.text == "\n" && root.selected >= 0) { root.share(root.selected); return accept; }
+            return reject;
+        }
+    }
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding-left: 18px;
+            padding-right: 8px;
+            padding-top: 6px;
+            height: root.touch ? 60px : 52px;
+            Text {
+                text: "Share your screen";
+                font-size: 16px;
+                font-weight: 700;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            ToolButton {
+                icon: Icons.x;
+                label: "Cancel";
+                show-label: false;
+                touch: root.touch;
+                y: (parent.height - self.height) / 2;
+                clicked => { root.cancel(); }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.border; }
+        sv := ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+            content-height: body.preferred-height;
+            body := VerticalLayout {
+                width: sv.visible-width;
+                padding: 12px;
+                spacing: 6px;
+                if root.loading: Text {
+                    text: "Looking for screens and windows…";
+                    color: Theme.muted-text;
+                    horizontal-alignment: center;
+                }
+                if root.error != "": Text {
+                    text: root.error;
+                    color: Theme.danger;
+                    wrap: word-wrap;
+                }
+                if root.screens.length > 0: Text {
+                    text: "SCREENS";
+                    x: 6px;
+                    color: Theme.dim-text;
+                    font-size: 11px;
+                    font-weight: 700;
+                }
+                if root.screens.length > 0: SourceGrid {
+                    items: root.screens;
+                    selected: root.selected;
+                    touch: root.touch;
+                    picked(i) => { root.selected = i; }
+                    activated(i) => { root.share(i); }
+                }
+                if root.windows.length > 0: Text {
+                    text: "WINDOWS";
+                    x: 6px;
+                    color: Theme.dim-text;
+                    font-size: 11px;
+                    font-weight: 700;
+                }
+                if root.windows.length > 0: SourceGrid {
+                    items: root.windows;
+                    selected: root.selected;
+                    touch: root.touch;
+                    picked(i) => { root.selected = i; }
+                    activated(i) => { root.share(i); }
+                }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.border; }
+        HorizontalLayout {
+            padding: 12px;
+            spacing: 8px;
+            alignment: end;
+            PushButton {
+                text: "Cancel";
+                touch: root.touch;
+                clicked => { root.cancel(); }
+            }
+            PushButton {
+                text: "Share";
+                primary: true;
+                enabled: root.selected >= 0;
+                touch: root.touch;
+                clicked => { root.share(root.selected); }
+            }
+        }
+    }
+}

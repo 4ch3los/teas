@@ -18,6 +18,7 @@ plan.
 | `crates/teas-client` | Connections, typed server state, `Action`s, notifications, reconnect, voice session |
 | `crates/teas-audio` | Capture, playback, Opus, noise suppression, voice activation, per-user volume |
 | `crates/teas-store` | SQLite (migrations, history with full-text search), TOML settings, keychain secrets |
+| `crates/teas-screen` | Screen sharing through Screego: signalling, WebRTC (webrtc-rs), H.264 (openh264), screen capture (ScreenCaptureKit on macOS, xcap elsewhere); desktop only for now |
 | `crates/teas-ui` | Slint views, desktop and mobile shells, the `teas` binary |
 | `crates/teas-cli` | Headless client: the protocol prototype and a test tool |
 
@@ -64,6 +65,34 @@ scripts/test-server.sh start --accept-license
 ```bash
 scripts/e2e-audio.sh
 ```
+
+## Packages
+
+The `Package` workflow builds a macOS `.dmg` (universal), a Windows `.msi` and `.zip` and a
+Linux AppImage and `.tar.gz` on every push. Every run keeps them as artifacts for 14 days.
+Pushes to `main` also replace the `preview` pre-release, and a `vX.Y.Z` tag that matches the
+version in `Cargo.toml` makes a draft release. Builds from commits without that tag are
+labelled previews, for example `0.1.0-preview.412-1a2b3c4d` (`teas --version` shows it).
+
+To make a release: set `version` in `Cargo.toml`, commit, then tag and push.
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+The scripts also run locally and write to `target/dist`: `scripts/package-macos.sh` (on a
+Mac), `scripts/package-windows.sh` (Git Bash, needs WiX 5) and `scripts/package-linux.sh`.
+Each script's header lists what it needs. Previews are not code-signed:
+
+- **macOS:** open the app once, then System Settings → Privacy & Security → Open Anyway. The
+  workflow signs and notarises once the `MACOS_CERTIFICATE`, `MACOS_CERTIFICATE_PASSWORD`,
+  `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_PASSWORD` secrets are set (a paid Apple
+  Developer account).
+- **Windows:** SmartScreen warns; "More info" → "Run anyway".
+- **Linux:** the packages use the system's ALSA, fontconfig, xkbcommon, GTK 3, libxdo and
+  libayatana-appindicator3.
+
+The app icon is `packaging/icon.svg`; after changing it, run `scripts/make-icons.sh`.
 
 Checks run by CI:
 

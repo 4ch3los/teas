@@ -116,7 +116,7 @@ export struct PromptInfo {
     choice: int,
 }
 
-export enum SegmentKind { text, code, image, preview }
+export enum SegmentKind { text, code, image, preview, stream }
 
 // One row of the chat list: one piece of a message (formatted text, a highlighted code
 // block or an inline image). A message with several pieces spans several rows; only the
@@ -141,14 +141,30 @@ export struct MessageItem {
     // A line about something that happened (a client connected, switched channels, ...):
     // drawn small and dim, with its time, and without a sender.
     event: bool,
-    // Pictures and link previews: where clicking leads.
+    // Pictures, link previews and shared screens: where clicking leads.
     link: string,
     // Link previews: the page's title, description and site, and whether `image` holds
-    // its picture.
+    // its picture. Shared screens: who shares (`title`) and the Screego host (`site`).
     title: string,
     description: string,
     site: string,
     has-image: bool,
+}
+
+// A screen or window that can be shared, in the chooser. `index` says which to Rust.
+export struct ShareSource {
+    index: int,
+    name: string,
+    // The window's application, or the screen's size.
+    detail: string,
+    thumbnail: image,
+    has-thumbnail: bool,
+}
+
+// One shared screen in the viewer: its Screego session and who shares it.
+export struct ScreenStream {
+    session: string,
+    name: string,
 }
 
 export enum LinkState { connecting, connected, reconnecting, failed, offline }
@@ -167,6 +183,11 @@ export struct StatusInfo {
     ping: int,
     // Whom we whisper to, for example "Ann, Ben"; empty when talking to the channel.
     whisper: string,
+    // A Screego server is set and we are in a channel; we share our screen there.
+    can-share: bool,
+    sharing: bool,
+    // How many watch our share.
+    share-viewers: int,
 }
 
 export enum DetailsKind { none, channel, client }
@@ -418,6 +439,8 @@ export struct SettingsData {
     // Row of the sound pack list; volume of sounds and speech in percent.
     sound-pack: int,
     sound-volume: float,
+    // Address of the Screego server for screen sharing; empty turns it off.
+    screen-share-server: string,
 }
 
 // One event in the sound settings, by its TeamSpeak 3 name.

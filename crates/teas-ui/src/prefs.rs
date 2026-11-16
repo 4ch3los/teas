@@ -40,6 +40,7 @@ pub fn to_data(s: &Settings) -> SettingsData {
 		// The pack's row is set once the packs are found (`Ui::init_sounds`).
 		sound_pack: 0,
 		sound_volume: (s.sounds.volume * 100.0).round(),
+		screen_share_server: s.screen_share.server.as_str().into(),
 	}
 }
 
@@ -72,6 +73,7 @@ pub fn apply_data(d: &SettingsData, s: &mut Settings) {
 	s.privacy.store_history = d.store_history;
 	s.privacy.load_remote_content = d.link_previews;
 	s.sounds.volume = (d.sound_volume / 100.0).clamp(0.0, 1.0);
+	s.screen_share.server = d.screen_share_server.trim().to_string();
 }
 
 /// Name a key press as a shortcut, like `Alt+Space` or `Cmd+Shift+M`, in the form the

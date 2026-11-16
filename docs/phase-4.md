@@ -582,3 +582,173 @@ user's groups, the group manager, channel groups, the permission editor with All
 live app against the test server as Server Admin (the group list and the Guest group's real
 permissions). iOS type-checks. **Not yet checked by hand:** clicking switches, fields and
 prompts in the running app.
+
+## Screen sharing through Screego, step 1 (15 November 2026)
+
+Not in section 5; asked for by the owner. Teas does not send or show video itself yet: it
+uses a [Screego](https://screego.net) server set in Settings → General → Screen sharing.
+
+**Client.** `screen_share` (headless): every channel has one Screego room, named
+`teas-` plus 16 hex characters of SHA-256 over the server's unique id and the channel id,
+so everyone sharing in a channel lands in the same room and the link tells nothing about
+the server. Links, the channel announcement and the private invitation are plain `[URL]`
+BBCode, so other clients get a working link. `Sharing` follows the server state: people
+who come into the channel get the invitation once (by unique id, so leaving and coming
+back does not repeat it; query clients get none); leaving the channel ends the share.
+
+**UI.** "Share screen" in the status bar (desktop only; phone browsers cannot share a
+screen) and in the command palette, shown when a server is set and we are in a channel. It
+opens `?room=…&create=true&closeOnOwnerLeave=false` in the browser (Screego creates the
+room, or joins it when someone else already shares, and uses the browser's Screego login
+for TURN), posts the announcement in the channel and starts inviting newcomers, also from
+background tabs. Clicking it again stops the invitations; the stream itself ends in the
+browser. Any link to a `teas-` room on any Screego server shows a card under its message
+("Ann is sharing their screen", the host, Watch), and is not fetched for a link preview.
+
+**Checked.** Unit tests: server addresses, room names, link recognition (other rooms,
+odd characters and other schemes are no stream), invitations once per person, leaving;
+the chat model puts the card after the text and before previews. Picture of the demo
+(`TEAS_SNAPSHOT_OPEN=share`: someone else's card, our own, the status bar button).
+**Not yet checked:** a real share against a Screego server with two TeamSpeak clients.
+
+**Next.** Step 2 (below). Step 3: share from Teas (screen capture and encoding, macOS
+first).
+
+## Screen sharing, step 2: watching inside Teas (16 November 2026)
+
+**`teas-screen`** (new crate, headless): Screego's WebSocket protocol (`signal`, checked
+against Screego 1.12's source), WebRTC with [webrtc-rs](https://webrtc.rs) 0.21 and H.264
+with openh264 0.9 (built from source). `watch(link)` joins the room like a browser does:
+for every person sharing, the server opens a session; Teas answers their offer, trades ICE
+candidates (STUN and TURN servers come from Screego per session), puts RTP packets back in
+order (`SampleBuilder`, NACK through the default interceptors) and decodes on a thread of its
+own. It asks for a key frame at the start, after lost packets and when a picture does not
+decode (at most every 0.8 s). Only H.264 is offered in the answer (constrained baseline,
+baseline, main, high, constrained high; packetization mode 1, no RTX), so browsers send
+that; every browser can. `share_test_pattern` is the other side, encoding moving colour
+bars, so all of this can be tested without a browser; it is also the start of step 3.
+The WebSocket uses rustls with aws-lc-rs and the system's verifier, as reqwest does.
+
+**UI.** Clicking a stream card (or its link) opens the viewer over the window instead of
+the browser: the picture fitted to the window, a chip per person when several share, "Open
+in browser" and Close (Esc). Decoded pictures go to the UI thread newest-first: a picture
+that arrives while the previous one is still waiting replaces it. The last picture of each
+screen is kept, so switching between people shows one at once. Messages say what is going
+on: connecting, nobody sharing, waiting for the first picture, someone stopped; after 12 s
+without a picture it suggests the browser.
+
+**CLI.** `teas-cli screen-watch <link> [--seconds N] [--save last.ppm]` and
+`teas-cli screen-share <link> [--mode local|stun|turn]`.
+
+**Checked.** Unit tests: room links to WebSocket addresses, the JSON of every message we
+send and some we receive. [`scripts/e2e-screen.sh`](../scripts/e2e-screen.sh) against the
+owner's Screego server (both ends on this Mac, STUN room): 149 pictures in 10 s from a
+15 fps source, 640×360, the saved picture exact. A picture of the app watching a live test
+share (`TEAS_SNAPSHOT_OPEN=watch:<link>`). The owner shared a whole Retina screen from
+Chrome into a room on that server and `screen-watch` decoded it: 3420×2354, 228 pictures in
+15 s, the saved picture sharp and right. macOS build; the iOS simulator build still
+type-checks. **Not yet checked:** Firefox and Safari as the sharing browser, watching
+between two different networks (TURN), and the viewer in the app with a browser share.
+
+**Limits.**
+- Desktop only. webrtc-rs needs nix 0.31, which uses Apple constants that libc 0.2.191
+  defines for macOS only, so it does not build for iOS; phones get a `watch` that says so.
+  Report upstream (nix or webrtc-rs) and drop the gate once a fix is out.
+- H.264 only: a browser that offers no H.264 (rare; Firefox without its OpenH264 plugin)
+  gives no picture, and the viewer suggests the browser.
+- openh264 is built from source. Cisco's royalty-free H.264 patent licence covers only its
+  own binaries; before shipping release builds, decide whether to load Cisco's library at
+  run time instead (`openh264`'s `libloading` feature, as Firefox does).
+- webrtc-rs logs every failed write on virtual network interfaces (Docker, VPN) while ICE
+  tries them, for about a second per connection. The default log filter keeps only errors
+  from the WebRTC crates (`rtc*`, `webrtc`); `RUST_LOG` brings their warnings back.
+
+## Screen sharing, step 3: sharing from Teas (16 November 2026)
+
+"Share screen" now shares from Teas itself instead of opening the browser: it captures the
+main display, encodes it and sends it into the channel's Screego room. The announcement,
+the invitations and the Watch cards stay as in step 1. Stopping, leaving the channel,
+closing the tab or losing the connection now ends the stream itself, not only the
+invitations. While sharing, the status bar says how many watch ("Sharing · 2 watching").
+Viewers can be browsers or Teas.
+
+**Capture** (`teas_screen::capture`, one interface, a backend per system; the owner chose
+this split):
+- macOS: ScreenCaptureKit through the `screencapturekit` crate. The system scales the
+  picture to at most 1920×1080 and delivers NV12 (BT.709, video range), so a Retina screen
+  costs little. Reading the pixel planes needs Teas's first `#[allow(unsafe_code)]` (one
+  function, `capture/macos.rs`, with its SAFETY note); the crate has no safe accessor.
+  macOS asks for Screen Recording permission the first time; until it is given, sharing
+  fails with a message that says where to allow it. The minimum macOS is now 12.3 (was
+  12.0), the first with ScreenCaptureKit.
+- Windows and Linux: xcap (Windows.Graphics.Capture or DXGI; PipeWire through the desktop
+  portal on Wayland, XCB on X11). Full-size RGBA, scaled down by averaging blocks and
+  converted here. **Compiled for neither yet and not run**: CI gets the Linux libraries
+  (PipeWire, SPA, libclang, GBM, EGL, Wayland, XCB with RandR) in `ci.yml` and
+  `package.yml`.
+
+**Sending** (`host.rs`, `encode.rs`): one encoder thread (openh264, screen-content mode,
+2.5 Mbit/s, BT.709 signalled) for all viewers, each on their own WebRTC connection. Only
+the newest picture is encoded; if sending falls behind, pictures are dropped and the next
+one is a key frame. ScreenCaptureKit only delivers pictures when the screen changes, so the
+last one is sent again every second. New viewers get a key frame, and so do viewers who ask
+for one (PLI, FIR): an interceptor passes those requests through to the track
+(`peer::KeyRequestForwarder`, after webrtc-rs's `rtcp-processing` example). RTP time follows
+the clock, since pictures come irregularly. The test pattern goes through the same path.
+
+**CLI.** `teas-cli screen-sources`; `teas-cli screen-share <link> [--display ID | --window
+ID] [--fps N] [--test-pattern]`.
+
+**Checked.** Unit tests for fitting sizes, RGBA to I420 (colours, block scaling) and NV12
+with row padding. `scripts/e2e-screen.sh` (now with `--test-pattern`) passes against the
+owner's server through the new encoder thread: 139 pictures in 10 s. macOS (Apple silicon
+and Intel) builds; the iOS simulator build type-checks (sharing is a stub there).
+**Not yet checked:** capturing a real screen (needs the owner to allow Screen Recording; see
+below), the share button in the app, Windows and Linux.
+
+The owner shared a real screen from the CLI successfully.
+
+**Limits.** No audio. The bitrate is fixed: webrtc-rs does not adapt the sender to the network, so slow
+links lose pictures and recover through key frames. Rooms are created in STUN mode, which
+servers in `turn` auth mode allow without a login; people behind strict NATs need TURN,
+which needs a Screego login that Teas does not have yet.
+
+To try a real screen (macOS asks for permission the first time; allow it, then run it
+again):
+
+```bash
+cargo run -p teas-cli -- screen-share "https://screen.example.org/?room=teas-try" --seconds 60
+```
+
+## Screen sharing: choosing a screen or window (16 November 2026)
+
+"Share screen" first opens a chooser: every screen, then the windows worth sharing (normal
+windows on screen, with a title, at least 120×80, not Teas's own), each with a preview,
+its name and its application (screens show their size). The main screen is chosen; Share,
+Enter or a double click starts sharing, Esc or Cancel closes it. The list comes first
+(quick, off the UI thread) and previews fill in one at a time; when the screen may not be
+recorded, the chooser says so and where to allow it.
+
+With two instances of Teas open, the chooser stayed at "Looking for screens and windows…"
+(reported by the owner). Each ScreenCaptureKit request waits up to 30 s for macOS, and the
+previews were taken one after another before anything was shown, so a few windows the
+system does not answer for (likely the other Teas's) kept it there for minutes. Now each
+preview gets 2 s (`capture::thumbnails`, on a thread of its own; a card without one shows an
+icon), the log names any that ran out (`RUST_LOG=teas_screen=debug`), and if even the list
+takes over 10 s the chooser says so and offers the main screen.
+
+`teas_screen::capture` now takes a `Target` (a display or window, by the system's id) and
+lists `sources(thumbnails)`:
+- macOS: windows from ScreenCaptureKit, captured on their own (`SCContentFilter` with the
+  window); previews through `SCScreenshotManager`, which macOS 14 added (the crate's
+  `macos_14_0` feature; the bridge checks the version at run time, so 12.3 and 13 list
+  without previews).
+- Windows and Linux: xcap's windows; xcap streams only displays, so a window is captured
+  picture by picture at the frame rate. Wayland does not let applications list windows:
+  screens only there (the portal shows its own chooser). Not yet run.
+
+**Checked.** Unit tests for shrinking RGBA and back from YUV. A picture of the chooser with
+made-up sources (`TEAS_SNAPSHOT_OPEN=share-chooser`, so no real windows are captured for
+it). `scripts/e2e-screen.sh` passes; macOS (both architectures) builds, iOS type-checks.
+**Not yet checked:** the chooser with real screens and windows, and sharing a single window.
+

@@ -4,5 +4,6 @@
 CMAKE_POLICY_VERSION_MINIMUM = "3.5"
 # One minimum OS version for Rust and the C dependencies (Opus, SQLite, aws-lc), otherwise
 # the C code targets the SDK's version and fails to link.
+# macOS 12.3 is the first with ScreenCaptureKit (screen sharing).
 IPHONEOS_DEPLOYMENT_TARGET = "17.0"
-MACOSX_DEPLOYMENT_TARGET = "12.0"
+MACOSX_DEPLOYMENT_TARGET = "12.3"
