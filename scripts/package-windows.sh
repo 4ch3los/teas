@@ -24,7 +24,7 @@ command -v wix >/dev/null 2>&1 || {
 }
 MSI="$DIST/Teas-$LABEL-windows-x64.msi"
 wix build -arch x64 \
-	-d "Version=$VERSION.$BUILD" \
+	-d "Version=$NUMERIC_VERSION.$BUILD" \
 	-d "ExePath=$(winpath "$EXE")" \
 	-d "IconPath=$(winpath "$ROOT/packaging/teas.ico")" \
 	-d "LicensePath=$(winpath "$ROOT/LICENSE")" \

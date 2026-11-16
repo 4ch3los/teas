@@ -8075,7 +8075,7 @@ dependencies = [
 
 [[package]]
 name = "teas-audio"
-version = "0.1.0"
+version = "0.0.1-SNAPSHOT"
 dependencies = [
  "audiopus",
  "block2 0.6.2",
@@ -8095,7 +8095,7 @@ dependencies = [
 
 [[package]]
 name = "teas-cli"
-version = "0.1.0"
+version = "0.0.1-SNAPSHOT"
 dependencies = [
  "anyhow",
  "clap",
@@ -8110,7 +8110,7 @@ dependencies = [
 
 [[package]]
 name = "teas-client"
-version = "0.1.0"
+version = "0.0.1-SNAPSHOT"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm",
@@ -8137,7 +8137,7 @@ dependencies = [
 
 [[package]]
 name = "teas-screen"
-version = "0.1.0"
+version = "0.0.1-SNAPSHOT"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -8160,7 +8160,7 @@ dependencies = [
 
 [[package]]
 name = "teas-store"
-version = "0.1.0"
+version = "0.0.1-SNAPSHOT"
 dependencies = [
  "chacha20poly1305",
  "directories",
@@ -8175,7 +8175,7 @@ dependencies = [
 
 [[package]]
 name = "teas-ui"
-version = "0.1.0"
+version = "0.0.1-SNAPSHOT"
 dependencies = [
  "anyhow",
  "directories",

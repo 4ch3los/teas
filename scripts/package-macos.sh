@@ -54,7 +54,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 	<key>CFBundleName</key><string>Teas</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>$VERSION</string>
+	<key>CFBundleShortVersionString</key><string>$NUMERIC_VERSION</string>
 	<key>CFBundleVersion</key><string>$BUILD</string>
 	<key>LSApplicationCategoryType</key><string>public.app-category.social-networking</string>
 	<key>LSMinimumSystemVersion</key><string>${MACOSX_DEPLOYMENT_TARGET:-12.3}</string>
