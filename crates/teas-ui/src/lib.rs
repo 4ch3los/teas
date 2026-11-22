@@ -745,6 +745,7 @@ impl Ui {
 				client,
 				volume: percent / 100.0,
 			});
+			ui.refresh_details();
 		}));
 		w.on_push_to_talk(cb!(|ui, pressed| ui.push_to_talk(pressed)));
 		w.on_settings_changed(cb!(|ui| ui.on_settings_changed()));

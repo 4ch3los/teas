@@ -518,6 +518,13 @@ component Details inherits Rectangle {
                         Text { text: Math.round(volume.value) + " %"; color: Theme.muted-text; }
                     }
                     volume := Slider {
+                        // Dragging sets `value` and so ends its binding to `info.volume`:
+                        // set it again whenever the panel shows someone else or their
+                        // volume changes, or every user would show the last one dragged.
+                        property <int> client: info.id;
+                        property <float> wanted: info.volume;
+                        changed client => { self.value = root.info.volume; }
+                        changed wanted => { self.value = root.info.volume; }
                         minimum: 0;
                         maximum: 200;
                         value: info.volume;
