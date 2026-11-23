@@ -157,6 +157,7 @@ cat >"$APP/Info.plist" <<PLIST
 </plist>
 PLIST
 plutil -lint "$APP/Info.plist" >/dev/null
+"$ROOT/scripts/ios-icon.sh" "$APP" iphoneos
 security cms -D -i "$PROFILE" >"$OUT/profile.plist"
 /usr/libexec/PlistBuddy -x -c 'Print :Entitlements' "$OUT/profile.plist" >"$OUT/entitlements.plist"
 codesign --force --sign "$IDENTITY" --entitlements "$OUT/entitlements.plist" "$APP"

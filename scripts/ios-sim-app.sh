@@ -52,6 +52,7 @@ cat > "$APP/Info.plist" <<PLIST
 </plist>
 PLIST
 plutil -lint "$APP/Info.plist" >/dev/null
+"$ROOT/scripts/ios-icon.sh" "$APP" iphonesimulator
 codesign --force --sign - "$APP" 2>/dev/null || true
 echo "Built $APP"
 
