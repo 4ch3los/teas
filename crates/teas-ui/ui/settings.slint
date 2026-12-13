@@ -540,6 +540,19 @@ export component SettingsView inherits Rectangle {
                             }
                             Text { text: Math.round(root.data.master-volume) + " %"; color: Theme.muted-text; vertical-alignment: center; min-width: 44px; }
                         }
+                        Line { }
+                        Row {
+                            label: "Even out voices";
+                            hint: "Makes quiet people louder and loud people quieter, so everyone sounds about the same. Works on top of each person's own volume.";
+                            Switch {
+                                accessible-label: "Even out voices";
+                                checked: root.data.even-out-voices;
+                                toggled => {
+                                    root.data.even-out-voices = self.checked;
+                                    root.changed();
+                                }
+                            }
+                        }
                     }
 
                     // ---- Hotkeys ------------------------------------------------------

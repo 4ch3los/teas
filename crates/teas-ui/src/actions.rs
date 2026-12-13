@@ -227,6 +227,7 @@ impl Ui {
 			}
 		}
 		self.dispatch(Action::SetUserMuted { connection: self.connection(), client, muted });
+		self.save_user_audio(client, true);
 		self.refresh_tree();
 	}
 

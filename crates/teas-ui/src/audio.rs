@@ -231,7 +231,9 @@ fn apply(engine: &AudioEngine, settings: &AudioSettings) {
 		capture.set_noise_suppression(settings.noise_suppression);
 		capture.set_gain(settings.input_gain);
 	}
-	engine.mixer().set_master_volume(settings.master_volume);
+	let mut mixer = engine.mixer();
+	mixer.set_master_volume(settings.master_volume);
+	mixer.set_leveling(settings.even_out_voices);
 }
 
 pub fn transmit_mode(settings: &AudioSettings) -> TransmitMode {

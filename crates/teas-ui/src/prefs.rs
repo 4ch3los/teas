@@ -29,6 +29,7 @@ pub fn to_data(s: &Settings) -> SettingsData {
 		noise_suppression: s.audio.noise_suppression,
 		input_gain: (s.audio.input_gain * 100.0).round(),
 		master_volume: (s.audio.master_volume * 100.0).round(),
+		even_out_voices: s.audio.even_out_voices,
 		ptt_key: key(&s.hotkeys.push_to_talk),
 		mute_key: key(&s.hotkeys.toggle_mute),
 		speakers_key: key(&s.hotkeys.toggle_speakers),
@@ -64,6 +65,7 @@ pub fn apply_data(d: &SettingsData, s: &mut Settings) {
 	s.audio.noise_suppression = d.noise_suppression;
 	s.audio.input_gain = (d.input_gain / 100.0).clamp(0.0, 2.0);
 	s.audio.master_volume = (d.master_volume / 100.0).clamp(0.0, 2.0);
+	s.audio.even_out_voices = d.even_out_voices;
 	s.hotkeys.push_to_talk = key(&d.ptt_key);
 	s.hotkeys.toggle_mute = key(&d.mute_key);
 	s.hotkeys.toggle_speakers = key(&d.speakers_key);
@@ -146,6 +148,7 @@ mod tests {
 		s.audio.input_device = Some("Shure MV7".into());
 		s.audio.activation = ActivationMode::PushToTalk;
 		s.audio.input_gain = 1.5;
+		s.audio.even_out_voices = true;
 		s.hotkeys.push_to_talk = Some("Alt+Space".into());
 		s.appearance.theme = Theme::Dark;
 		let d = to_data(&s);

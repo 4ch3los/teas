@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::Cue;
+use crate::{Cue, Leveler};
 
 use tsclientlib::audio::AudioHandler;
 use tsproto_packets::packets::InAudioBuf;
@@ -15,10 +15,14 @@ pub struct TalkerId {
 /// Mixes all incoming voice streams into one interleaved stereo 48 kHz buffer.
 ///
 /// Jitter buffering, packet-loss concealment and decoding come from `tsclientlib`'s
-/// [`AudioHandler`]. This adds per-user volume, local mute and master volume.
+/// [`AudioHandler`]. This adds per-user volume, local mute, master volume and, when
+/// switched on, automatic leveling: each talker's [`Leveler`] gain multiplies their
+/// per-user volume.
 pub struct Mixer {
 	handler: AudioHandler<TalkerId>,
 	volumes: HashMap<TalkerId, f32>,
+	leveling: bool,
+	levelers: HashMap<TalkerId, Leveler>,
 	muted: HashSet<TalkerId>,
 	master: f32,
 	output_muted: bool,
@@ -41,6 +45,8 @@ impl Mixer {
 		Self {
 			handler: AudioHandler::new(),
 			volumes: HashMap::new(),
+			leveling: false,
+			levelers: HashMap::new(),
 			muted: HashSet::new(),
 			master: 1.0,
 			output_muted: false,
@@ -56,10 +62,11 @@ impl Mixer {
 		}
 		match self.handler.handle_packet(id, packet) {
 			Ok(started) => {
-				if let Some(id) = started
-					&& let Some(q) = self.handler.get_mut_queues().get_mut(&id)
-				{
-					q.volume = self.volumes.get(&id).copied().unwrap_or(1.0);
+				if let Some(id) = started {
+					let gain = self.gain(id);
+					if let Some(q) = self.handler.get_mut_queues().get_mut(&id) {
+						q.volume = gain;
+					}
 				}
 				started.is_some()
 			}
@@ -73,7 +80,19 @@ impl Mixer {
 	/// Fill an interleaved stereo buffer. Returns the talkers that stopped talking.
 	pub fn fill(&mut self, buf: &mut [f32]) -> Vec<TalkerId> {
 		buf.fill(0.0);
-		let stopped = self.handler.fill_buffer(buf);
+		let stopped = if self.leveling {
+			// Each talker is measured before their volume is applied; the new gain takes
+			// effect from the next block. It moves by hundredths of a dB per block, so the
+			// step is inaudible.
+			let levelers = &mut self.levelers;
+			let stopped = self.handler.fill_buffer_with_proc(buf, |id, samples| {
+				levelers.entry(*id).or_default().process(samples, 2);
+			});
+			self.update_queue_volumes();
+			stopped
+		} else {
+			self.handler.fill_buffer(buf)
+		};
 		let gain = if self.output_muted { 0.0 } else { self.master };
 		for s in buf.iter_mut() {
 			*s *= gain;
@@ -117,8 +136,35 @@ impl Mixer {
 	pub fn set_user_volume(&mut self, id: TalkerId, volume: f32) {
 		let volume = volume.clamp(0.0, 4.0);
 		self.volumes.insert(id, volume);
+		let gain = self.gain(id);
 		if let Some(q) = self.handler.get_mut_queues().get_mut(&id) {
-			q.volume = volume;
+			q.volume = gain;
+		}
+	}
+
+	/// Even out how loud talkers are (see [`Leveler`]). Each talker's level is remembered
+	/// while this is on; switching it off plays everyone at their own volume again.
+	pub fn set_leveling(&mut self, on: bool) {
+		if self.leveling != on {
+			self.leveling = on;
+			self.update_queue_volumes();
+		}
+	}
+
+	pub fn leveling(&self) -> bool {
+		self.leveling
+	}
+
+	/// What a talker is played at: their own volume times the leveling gain.
+	pub fn gain(&self, id: TalkerId) -> f32 {
+		gain_of(&self.volumes, &self.levelers, self.leveling, id)
+	}
+
+	/// Runs on the audio thread for every block, so it does not allocate.
+	fn update_queue_volumes(&mut self) {
+		let (volumes, levelers, leveling) = (&self.volumes, &self.levelers, self.leveling);
+		for (id, q) in self.handler.get_mut_queues().iter_mut() {
+			q.volume = gain_of(volumes, levelers, leveling, *id);
 		}
 	}
 
@@ -148,8 +194,23 @@ impl Mixer {
 	pub fn remove_connection(&mut self, connection: u64) {
 		self.handler.get_mut_queues().retain(|id, _| id.connection != connection);
 		self.volumes.retain(|id, _| id.connection != connection);
+		self.levelers.retain(|id, _| id.connection != connection);
 		self.muted.retain(|id| id.connection != connection);
 	}
+}
+
+fn gain_of(
+	volumes: &HashMap<TalkerId, f32>,
+	levelers: &HashMap<TalkerId, Leveler>,
+	leveling: bool,
+	id: TalkerId,
+) -> f32 {
+	let volume = volumes.get(&id).copied().unwrap_or(1.0);
+	let level = match levelers.get(&id) {
+		Some(l) if leveling => l.gain(),
+		_ => 1.0,
+	};
+	volume * level
 }
 
 #[cfg(test)]
@@ -178,5 +239,28 @@ mod tests {
 		assert!((buf[0] - 0.25).abs() < 1e-6 && buf[1080] == 0.0, "the rest, then silence");
 		m.fill(&mut buf);
 		assert!(buf.iter().all(|s| *s == 0.0), "played once");
+	}
+
+	#[test]
+	fn leveling_multiplies_the_users_volume() {
+		let id = TalkerId { connection: 1, client: 7 };
+		let mut m = Mixer::new();
+		m.set_user_volume(id, 0.5);
+		m.set_leveling(true);
+		assert!(m.leveling());
+		// Not measured yet: their own volume alone.
+		assert_eq!(m.gain(id), 0.5);
+		let mut loud = Leveler::new();
+		let block: Vec<f32> = (0..960).map(|i| if i % 4 < 2 { 0.5 } else { -0.5 }).collect();
+		for _ in 0..300 {
+			loud.process(&block, 2);
+		}
+		m.levelers.insert(id, loud.clone());
+		assert!((m.gain(id) - 0.5 * loud.gain()).abs() < 1e-6);
+		assert!(m.gain(id) < 0.5);
+		m.set_leveling(false);
+		assert_eq!(m.gain(id), 0.5);
+		m.remove_connection(1);
+		assert_eq!(m.gain(id), 1.0);
 	}
 }
