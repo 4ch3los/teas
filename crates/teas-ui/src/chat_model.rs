@@ -221,6 +221,14 @@ impl ChatModel {
 		}
 	}
 
+	/// The title of a link's page, if its preview has arrived and has one.
+	pub fn preview_title(&self, url: &str) -> Option<String> {
+		match self.data.borrow().previews.get(url) {
+			Some(Some(p)) if !p.is_image && !p.title.trim().is_empty() => Some(p.title.clone()),
+			_ => None,
+		}
+	}
+
 	/// Ask for previews of a message's links and pictures that are not known yet.
 	fn want_previews(&self, d: &Data, e: &Entry) {
 		if !d.enabled {

@@ -17,7 +17,7 @@ plan.
 |---|---|
 | `crates/teas-client` | Connections, typed server state, `Action`s, notifications, reconnect, voice session |
 | `crates/teas-audio` | Capture, playback, Opus, noise suppression, voice activation, per-user volume |
-| `crates/teas-store` | SQLite (migrations, history with full-text search), TOML settings, keychain secrets |
+| `crates/teas-store` | SQLite (migrations, history with full-text search and a link index), TOML settings, keychain secrets |
 | `crates/teas-screen` | Screen sharing through Screego: signalling, WebRTC (webrtc-rs), H.264 (openh264), screen capture (ScreenCaptureKit on macOS, xcap elsewhere); desktop only for now |
 | `crates/teas-ui` | Slint views, desktop and mobile shells, the `teas` binary |
 | `crates/teas-cli` | Headless client: the protocol prototype and a test tool |

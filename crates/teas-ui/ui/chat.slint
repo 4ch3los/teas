@@ -1,7 +1,8 @@
 import { ListView } from "std-widgets.slint";
 import { MessageItem, SegmentKind, ChatTab, ChatTabKind } from "types.slint";
 import { Theme, Icons } from "theme.slint";
-import { Avatar, Icon, PushButton } from "widgets.slint";
+import { Avatar, Icon, PushButton, ToolButton } from "widgets.slint";
+import { FinderState } from "finder.slint";
 
 component MessageRow inherits HorizontalLayout {
     in property <MessageItem> msg;
@@ -383,6 +384,13 @@ export component ChatView inherits Rectangle {
         }
     }
     changed revision => { root.keep-following(); }
+    // A message found in the history was put at the top: show it there and stop following.
+    property <int> jump-revision: FinderState.jump-revision;
+    changed jump-revision => {
+        follow-timer.running = false;
+        root.follow = false;
+        list.content-y = 0;
+    }
     // The window gets its real size after the first layout, and rows are measured as they
     // appear: both move the bottom, so follow again while we are following.
     property <length> list-visible-height: list.visible-height;
@@ -436,12 +444,33 @@ export component ChatView inherits Rectangle {
                 padding-top: root.touch ? 10px : 0px;
                 padding-bottom: root.touch ? 10px : 0px;
                 spacing: root.touch ? 8px : 2px;
-                alignment: start;
-                for t in root.tabs: ChatTabButton {
-                    tab: t;
-                    touch: root.touch;
-                    select => { root.select-chat(t.index); }
-                    close => { root.close-chat(t.index); }
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    spacing: root.touch ? 8px : 2px;
+                    alignment: start;
+                    for t in root.tabs: ChatTabButton {
+                        tab: t;
+                        touch: root.touch;
+                        select => { root.select-chat(t.index); }
+                        close => { root.close-chat(t.index); }
+                    }
+                }
+                // Links and messages of all chats of this server.
+                // Phones pad the header; the button keeps its 44 pt by reaching into that.
+                Rectangle {
+                    width: root.touch ? Theme.touch : 28px;
+                    ToolButton {
+                        y: (parent.height - self.height) / 2;
+                        width: parent.width;
+                        height: root.touch ? Theme.touch : 28px;
+                        icon: Icons.search;
+                        label: "Find in chat history";
+                        tooltip: "Links and messages of all chats (⌘⇧F)";
+                        show-label: false;
+                        touch: root.touch;
+                        fg: Theme.muted-text;
+                        clicked => { FinderState.open(-1); }
+                    }
                 }
             }
             Rectangle {

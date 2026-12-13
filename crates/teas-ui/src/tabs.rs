@@ -463,6 +463,15 @@ impl Ui {
 		else {
 			return;
 		};
+		self.open_private_chat(uid, name);
+		if let Some(w) = self.window() {
+			w.set_page(1);
+		}
+	}
+
+	/// Open (or switch to) the private chat with a client unique id, titled `name` until
+	/// its messages say otherwise.
+	pub(crate) fn open_private_chat(&self, uid: String, name: String) {
 		{
 			let mut chats = self.chats.borrow_mut();
 			chats.closed.remove(&uid);
@@ -471,9 +480,6 @@ impl Ui {
 			}
 		}
 		self.show_chat(ChatKey::Private { uid });
-		if let Some(w) = self.window() {
-			w.set_page(1);
-		}
 	}
 
 	/// Where the composer sends to, for the chat on screen.

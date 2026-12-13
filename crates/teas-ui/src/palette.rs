@@ -27,6 +27,8 @@ pub(crate) enum Run {
 	EditDescription,
 	ManageGroups,
 	ToggleScreenShare,
+	/// The history finder on a tab: 0 links, 1 messages.
+	Find(i32),
 	Join(u64),
 	Message(u16),
 	Tab(ConnectionId),
@@ -180,6 +182,13 @@ impl Ui {
 					Run::ToggleScreenShare,
 				);
 			}
+			action(
+				"Find links in chat history",
+				"urls links addresses posted collection search",
+				"⌘⇧F",
+				Run::Find(0),
+			);
+			action("Search chat history", "find messages text search old", "", Run::Find(1));
 			action("Create channel", "new room", "", Run::CreateChannel);
 			action("Edit my description", "profile about", "", Run::EditDescription);
 			action(
@@ -341,6 +350,7 @@ impl Ui {
 			Run::EditDescription => self.open_description_prompt(None),
 			Run::ManageGroups => self.open_groups(),
 			Run::ToggleScreenShare => self.toggle_screen_share(),
+			Run::Find(tab) => self.open_finder(tab),
 			Run::Join(channel) => self.join(channel),
 			Run::Message(client) => self.message_client(client),
 			Run::Tab(id) => self.activate(id),
