@@ -8132,6 +8132,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tsclientlib",
+ "tsproto",
  "tsproto-packets",
 ]
 

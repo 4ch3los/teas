@@ -67,7 +67,7 @@ pub(crate) fn size_text(bytes: u64) -> String {
 }
 
 /// "12 Nov 2026, 14:03" in local time.
-fn date_time(unix: i64) -> String {
+pub(crate) fn date_time(unix: i64) -> String {
 	use time::{OffsetDateTime, UtcOffset};
 	let Ok(t) = OffsetDateTime::from_unix_timestamp(unix) else { return String::new() };
 	let t = t.to_offset(UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC));

@@ -80,6 +80,9 @@ impl Ui {
 			| UserAction::DeleteGroup
 			| UserAction::AddGroupMember => self.open_group_prompt(action),
 			UserAction::GroupPermissions => self.open_group_permissions(),
+			UserAction::ManageBans => self.open_bans(),
+			// Asked for from the ban list; see `prompt_confirmed`.
+			UserAction::RemoveBan => {}
 			UserAction::ChooseAvatar => self.choose_avatar(),
 			UserAction::RemoveAvatar => self.remove_avatar(),
 		}
@@ -160,6 +163,7 @@ impl Ui {
 				return self.group_prompt_confirmed(action, id, text, choice);
 			}
 			UserAction::DeleteHistory => return self.delete_history(),
+			UserAction::RemoveBan => return self.remove_ban(id as u32),
 			UserAction::NewFolder | UserAction::RenameFile | UserAction::DeleteFile => {
 				return self.file_prompt_confirmed(action, text);
 			}

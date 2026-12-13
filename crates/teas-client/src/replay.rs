@@ -174,6 +174,10 @@ pub(crate) fn run(
 			}
 			continue;
 		}
+		// Read raw by `bans`, which a replay does not ask; tsclientlib cannot parse it.
+		if cmd.starts_with("notifybanlist") {
+			continue;
+		}
 		let msg = match InMessage::new(&header(line.low).header(), cmd.as_bytes()) {
 			Ok(m) => m,
 			// Handshake commands like initivexpand2 are not part of the book.

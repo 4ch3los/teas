@@ -254,6 +254,21 @@ pub enum Action {
 		channel: u64,
 		client: u64,
 	},
+	/// Ask for the server's bans. Arrives as [`crate::Notification::Bans`], and again after
+	/// removing bans through Teas. Needs `b_client_ban_list`.
+	ListBans {
+		connection: ConnectionId,
+	},
+	/// Remove a ban by its id ([`crate::Ban::id`]). Needs `b_client_ban_delete`, or
+	/// `b_client_ban_delete_own` for bans one made oneself.
+	RemoveBan {
+		connection: ConnectionId,
+		ban: u32,
+	},
+	/// Remove every ban of the server.
+	RemoveAllBans {
+		connection: ConnectionId,
+	},
 	/// List a folder of a channel's files (`path` like `/` or `/docs`). The answer arrives
 	/// as [`crate::Notification::FileList`]. `password` is the channel's, if it has one.
 	ListFiles {

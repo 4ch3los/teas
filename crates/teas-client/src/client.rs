@@ -10,6 +10,7 @@ use tokio::runtime::Handle;
 use tokio::sync::{broadcast, mpsc};
 
 use crate::action::{Action, ConnectParams, LifecycleEvent};
+use crate::bans::BanCommand;
 use crate::chat::{ChatBuffers, ChatKey};
 use crate::connection::{self, Command, Shared};
 use crate::files::FileCommand;
@@ -256,6 +257,15 @@ impl Client {
 			Action::SetChannelGroup { connection, group, channel, client } => {
 				let cmd = PermCommand::SetChannelGroup { group, channel, client };
 				inner.send(connection, Command::Perms(cmd));
+			}
+			Action::ListBans { connection } => {
+				inner.send(connection, Command::Bans(BanCommand::List));
+			}
+			Action::RemoveBan { connection, ban } => {
+				inner.send(connection, Command::Bans(BanCommand::Remove(ban)));
+			}
+			Action::RemoveAllBans { connection } => {
+				inner.send(connection, Command::Bans(BanCommand::RemoveAll));
 			}
 			Action::SetAvatar { connection, image } => {
 				inner.send(connection, Command::SetAvatar(image));

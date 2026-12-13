@@ -1,0 +1,183 @@
+// The server's ban list, with a search and a way to lift bans.
+import { ListView } from "std-widgets.slint";
+import { BanItem } from "types.slint";
+import { Theme, Icons } from "theme.slint";
+import { Tag, ToolButton, Field, PushButton } from "widgets.slint";
+
+component BanRow inherits Rectangle {
+    in property <BanItem> item;
+    in property <bool> touch;
+    callback unban();
+
+    height: layout.preferred-height;
+    accessible-role: list-item;
+    accessible-label: root.item.title + ", " + root.item.expires;
+    accessible-description: (root.item.reason != "" ? "Reason: " + root.item.reason + ". " : "") + root.item.banned-by + ". " + root.item.targets;
+
+    layout := HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 10px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 10px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 3px;
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.item.title;
+                    font-weight: 600;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                Tag {
+                    text: root.item.expires;
+                    fg: root.item.permanent ? Theme.danger : Theme.muted-text;
+                    fill: root.item.permanent ? Theme.danger-soft : Theme.chip;
+                }
+            }
+            if root.item.reason != "": Text {
+                text: root.item.reason;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.item.targets;
+                font-size: 11px;
+                color: Theme.muted-text;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.item.banned-by;
+                font-size: 11px;
+                color: Theme.dim-text;
+                wrap: word-wrap;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            PushButton {
+                text: "Unban";
+                danger: true;
+                touch: root.touch;
+                accessible-label: "Unban " + root.item.title;
+                clicked => { root.unban(); }
+            }
+        }
+    }
+}
+
+export component BansView inherits Rectangle {
+    in property <bool> touch;
+    in property <[BanItem]> items;
+    // How many bans the server has, before the search.
+    in property <int> total;
+    in property <bool> loading;
+    in property <string> error;
+    // We lack the permission to see bans.
+    in property <bool> denied;
+    // A failed unban, shown above the list.
+    in property <string> notice;
+    in-out property <string> query;
+    callback close();
+    callback refresh();
+    callback filter();
+    callback unban(BanItem);
+
+    background: Theme.pane;
+    accessible-role: groupbox;
+    accessible-label: "Bans";
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 8px;
+            padding-top: 8px;
+            height: root.touch ? 60px : 48px;
+            spacing: 6px;
+            Text {
+                text: root.total > 0 ? "Bans · " + root.total : "Bans";
+                font-size: 16px;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            ToolButton {
+                icon: Icons.refresh;
+                label: "Refresh";
+                show-label: false;
+                touch: root.touch;
+                fg: Theme.muted-text;
+                y: (parent.height - self.height) / 2;
+                clicked => { root.refresh(); }
+            }
+            ToolButton {
+                icon: Icons.x;
+                label: "Close";
+                show-label: false;
+                touch: root.touch;
+                fg: Theme.muted-text;
+                y: (parent.height - self.height) / 2;
+                clicked => { root.close(); }
+            }
+        }
+        if !root.denied: HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-bottom: 8px;
+            Field {
+                horizontal-stretch: 1;
+                placeholder: "Search by name, unique id, address, reason or who banned";
+                touch: root.touch;
+                text <=> root.query;
+                edited => { root.filter(); }
+            }
+        }
+        if root.notice != "": HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-bottom: 8px;
+            Text {
+                text: root.notice;
+                color: Theme.danger;
+                wrap: word-wrap;
+                accessible-role: text;
+            }
+        }
+        Rectangle { height: 1px; background: Theme.border; }
+        Rectangle {
+            vertical-stretch: 1;
+            ListView {
+                for b[i] in root.items: VerticalLayout {
+                    if i > 0: Rectangle { height: 1px; background: Theme.border; }
+                    BanRow {
+                        item: b;
+                        touch: root.touch;
+                        unban => { root.unban(b); }
+                    }
+                }
+            }
+            if root.items.length == 0: VerticalLayout {
+                alignment: center;
+                spacing: 6px;
+                padding-left: 24px;
+                padding-right: 24px;
+                Text {
+                    text: root.loading ? "Loading…" : root.denied ? "You cannot see this server's bans" : root.error != "" ? "The bans could not be loaded" : root.query != "" ? "No ban matches." : "Nobody is banned.";
+                    font-weight: root.denied || root.error != "" ? 600 : 400;
+                    color: root.denied || root.error != "" ? Theme.text : Theme.dim-text;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                if !root.loading && (root.denied || root.error != ""): Text {
+                    text: root.denied ? "Seeing bans needs the permission b_client_ban_list. Ask a server admin for it." : root.error;
+                    color: root.denied ? Theme.muted-text : Theme.danger;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}

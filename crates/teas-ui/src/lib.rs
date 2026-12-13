@@ -10,6 +10,7 @@
 mod account_ui;
 mod actions;
 mod audio;
+mod bans_ui;
 pub mod bbcode;
 mod channel_ui;
 pub mod chat_model;
@@ -169,6 +170,8 @@ struct Ui {
 	channel_editing: std::cell::Cell<u64>,
 	/// The groups and permission sheets.
 	groups: RefCell<groups_ui::Groups>,
+	/// The ban list sheet.
+	bans: RefCell<bans_ui::Bans>,
 	/// The channel or user in the details panel; `none` for the server overview.
 	details_selection: std::cell::Cell<(DetailsKind, i32)>,
 	details_shown: RefCell<Option<details::Shown>>,
@@ -295,6 +298,7 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 		files: RefCell::default(),
 		channel_editing: std::cell::Cell::new(0),
 		groups: RefCell::new(groups_ui::Groups::default()),
+		bans: RefCell::default(),
 		details_selection: std::cell::Cell::new((DetailsKind::None, 0)),
 		details_shown: RefCell::default(),
 		media: RefCell::default(),
@@ -768,6 +772,10 @@ impl Ui {
 		w.on_group_select(cb!(|ui, id| ui.group_select(id)));
 		w.on_group_remove_member(cb!(|ui, member| ui.group_remove_member(member)));
 		w.on_groups_closed(cb!(|ui| ui.groups_closed()));
+		w.on_bans_refresh(cb!(|ui| ui.bans_refresh()));
+		w.on_bans_filter(cb!(|ui| ui.render_bans()));
+		w.on_bans_unban(cb!(|ui, item| ui.bans_unban(item)));
+		w.on_bans_closed(cb!(|ui| ui.bans_closed()));
 		w.on_perm_scope_changed(cb!(|ui, scope| ui.perm_scope_changed(scope)));
 		w.on_perm_filter(cb!(|ui| ui.refresh_permissions()));
 		w.on_perm_set_value(cb!(|ui, id, text| ui.perm_set_value(id, &text)));
@@ -1292,7 +1300,13 @@ impl Ui {
 				}
 				return;
 			}
+			Notification::Bans { connection, bans } => return self.on_bans(connection, bans),
 			_ => {}
+		}
+		if let Notification::CommandFailed { connection, what, error } = &n
+			&& what == "remove the ban"
+		{
+			self.on_unban_failed(*connection, error);
 		}
 		// Pictures are cached for all tabs.
 		if let Notification::Avatar { hash, data, .. } = &n {
@@ -1443,6 +1457,7 @@ impl Ui {
 			| Notification::PermissionDefinitions { .. }
 			| Notification::Permissions { .. }
 			| Notification::GroupMembers { .. }
+			| Notification::Bans { .. }
 			| Notification::Sound(_) => {}
 		}
 	}
