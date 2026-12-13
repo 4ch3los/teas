@@ -29,20 +29,35 @@ component TreeRow inherits Rectangle {
     in property <TreeItem> item;
     in property <bool> selected;
     in property <bool> touch;
-    callback clicked();
+    // Users are being dragged: rows take drops (channels) or report the pointer (others).
+    in property <bool> accept-drops;
+    // "Move to…": the next channel clicked takes the users being moved.
+    in property <bool> picking;
+    // With Ctrl (Cmd on macOS) or Shift held: add to the selection, or select a range.
+    callback clicked(/* toggle */ bool, /* range */ bool);
     callback double-clicked();
     callback toggle();
     callback menu(Point);
     // Drag and drop: clients can be dragged onto channels.
     pure callback drag-data(int) -> data-transfer;
     callback client-dropped(data-transfer, int);
+    callback drag-started();
+    callback drag-ended();
+    // Where the pointer is during a drag, in window coordinates.
+    callback drag-over(Point);
 
     property <bool> is-channel: item.kind == RowKind.channel;
     property <bool> is-client: item.kind == RowKind.client;
     property <length> indent: (touch ? 16px : 10px) + item.depth * (touch ? 20px : 18px);
+    // Modifiers of the last press, for the click that follows.
+    property <bool> toggle-press;
+    property <bool> range-press;
+    // The channel the users would go to if dropped or clicked now.
+    property <bool> target: is-channel && (drop.has-drag || (picking && ta.has-hover));
 
     height: item.kind == RowKind.spacer ? (touch ? 32px : 26px) : touch ? Theme.touch : Theme.row-height;
-    background: selected ? Theme.selection : drop.has-drag ? Theme.accent-soft : ta.has-hover ? Theme.hover : transparent;
+    background: target ? Theme.accent-soft : selected ? Theme.selection : ta.has-hover && !picking ? Theme.hover : transparent;
+    opacity: item.moving ? 0.5 : 1;
 
     accessible-role: list-item;
     accessible-label: is-channel
@@ -50,8 +65,9 @@ component TreeRow inherits Rectangle {
         : is-client
             ? (item.name + (item.is-self ? ", you" : "") + (item.talking ? ", talking" : "") + (item.input-muted ? ", microphone muted" : "") + (item.output-muted ? ", speakers muted" : "") + (item.away ? ", away" : "") + (item.away-message != "" ? ": " + item.away-message : ""))
             : item.name;
+    accessible-description: item.moving ? "being moved" : picking && is-channel ? "activate to move the users here" : "";
     accessible-item-selected: selected;
-    accessible-action-default => { clicked(); }
+    accessible-action-default => { clicked(false, false); }
 
     // Selection marker on the leading edge.
     if root.selected: Rectangle {
@@ -65,14 +81,25 @@ component TreeRow inherits Rectangle {
     // Placed beside the TouchArea instead, it would swallow every press and clicks would
     // never select the user.
     DragArea {
-        enabled: root.is-client;
+        enabled: root.is-client && !root.picking;
         allow-move: true;
         data: root.drag-data(item.id);
+        changed dragging => {
+            if (self.dragging) { root.drag-started(); } else { root.drag-ended(); }
+        }
 
         ta := TouchArea {
-            clicked => { root.clicked(); }
-            double-clicked => { root.double-clicked(); }
+            mouse-cursor: root.picking && root.is-channel ? MouseCursor.pointer : MouseCursor.default;
+            clicked => { root.clicked(root.toggle-press, root.range-press); }
+            double-clicked => {
+                if (!root.toggle-press && !root.range-press) { root.double-clicked(); }
+            }
             pointer-event(e) => {
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                    // Slint reports Cmd as `control` on macOS, where Ctrl-click opens menus.
+                    root.toggle-press = e.modifiers.control;
+                    root.range-press = e.modifiers.shift;
+                }
                 if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
                     // In window coordinates; the tree places its menu from there.
                     root.menu({ x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y });
@@ -81,9 +108,13 @@ component TreeRow inherits Rectangle {
         }
     }
 
+    // Every row follows the pointer for the drag ghost; only channels take the drop.
     drop := DropArea {
-        enabled: root.is-channel;
-        can-drop(e) => { return DragAction.move; }
+        enabled: root.accept-drops;
+        can-drop(e) => {
+            root.drag-over({ x: self.absolute-position.x + e.position.x, y: self.absolute-position.y + e.position.y });
+            return root.is-channel ? DragAction.move : DragAction.none;
+        }
         dropped(e) => {
             root.client-dropped(e.data, item.id);
             return DragAction.move;
@@ -223,6 +254,29 @@ component TreeRow inherits Rectangle {
             Icon { source: Icons.headphones-off; size: 15px; colorize: Theme.danger; }
         }
     }
+
+    // The drop target: outlined, with a label saying what letting go does.
+    if root.target: Rectangle {
+        border-width: 1.5px;
+        border-color: Theme.accent;
+        border-radius: 4px;
+        Rectangle {
+            x: parent.width - self.width - 6px;
+            y: (parent.height - self.height) / 2;
+            width: here-label.preferred-width + 14px;
+            height: 18px;
+            border-radius: 9px;
+            background: Theme.accent-fill;
+            here-label := Text {
+                text: "Move here";
+                color: white;
+                font-size: 11px;
+                font-weight: 600;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+            }
+        }
+    }
 }
 
 // The channel tree as one virtualised list, under a header naming the server.
@@ -246,6 +300,30 @@ export component ChannelTree inherits Rectangle {
     in property <bool> whispering;
     // A native file dialog exists (desktop): offer to choose an avatar.
     in property <bool> can-pick-files;
+    // Who is being moved, as names; empty when no move is going on.
+    in property <string> move-label;
+    // The move waits for a channel to be clicked ("Move to…") rather than dropped.
+    in property <bool> move-picking;
+    // How many users are selected.
+    in property <int> selection-count;
+
+    property <bool> moving: move-label != "";
+    property <bool> accept-drops: moving && !move-picking;
+    // The drag ghost follows the pointer, in the tree's coordinates.
+    property <length> ghost-x;
+    property <length> ghost-y;
+    property <bool> ghost-shown;
+    // The channel just picked: the rest of a double-click on it must not join it.
+    property <int> just-picked: -1;
+    changed moving => {
+        if (moving) {
+            // So Escape reaches us.
+            keys.focus();
+        } else {
+            root.ghost-shown = false;
+            if (keys.has-focus) { keys.clear-focus(); }
+        }
+    }
 
     // The row the menu was opened on.
     property <TreeItem> menu-item;
@@ -254,6 +332,8 @@ export component ChannelTree inherits Rectangle {
     property <bool> menu-channel: menu-item.kind == RowKind.channel;
     property <bool> menu-spacer: menu-item.kind == RowKind.spacer;
     property <bool> menu-self: menu-client && menu-item.is-self;
+    // The row is part of a selection of several users; moves apply to all of them.
+    property <bool> menu-multi: menu-client && menu-item.in-selection;
 
     background: Theme.sidebar;
 
@@ -280,6 +360,23 @@ export component ChannelTree inherits Rectangle {
             if root.menu-other: MenuItem {
                 title: root.menu-item.local-muted ? "Unmute for Me" : "Mute for Me";
                 activated => { root.action(root.menu-item.local-muted ? UserAction.unmute-local : UserAction.mute-local, root.menu-item.id); }
+            }
+            if root.menu-other || root.menu-multi: MenuSeparator { }
+            if root.menu-multi: MenuItem {
+                title: "Move " + root.selection-count + " Users to My Channel";
+                activated => { root.action(UserAction.move-to-my-channel, root.menu-item.id); }
+            }
+            if root.menu-multi: MenuItem {
+                title: "Move " + root.selection-count + " Users to…";
+                activated => { root.action(UserAction.move-to, root.menu-item.id); }
+            }
+            if root.menu-other && !root.menu-multi && !root.menu-item.here: MenuItem {
+                title: "Move to My Channel";
+                activated => { root.action(UserAction.move-to-my-channel, root.menu-item.id); }
+            }
+            if root.menu-other && !root.menu-multi: MenuItem {
+                title: "Move to…";
+                activated => { root.action(UserAction.move-to, root.menu-item.id); }
             }
             if root.menu-other: MenuSeparator { }
             if root.menu-other: MenuItem {
@@ -370,6 +467,27 @@ export component ChannelTree inherits Rectangle {
     accessible-role: list;
     accessible-label: "Channels and users";
 
+    // Takes focus while users are being moved, so Escape gives up the move.
+    keys := FocusScope {
+        x: 0;
+        y: 0;
+        width: 0;
+        height: 0;
+        key-pressed(e) => {
+            if (e.text == Key.Escape && root.moving) {
+                root.action(UserAction.move-cancel, 0);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    Timer {
+        interval: 600ms;
+        running: root.just-picked != -1;
+        triggered => { root.just-picked = -1; }
+    }
+
     VerticalLayout {
         if !root.touch && root.server-name != "": HorizontalLayout {
             height: 36px;
@@ -411,22 +529,43 @@ export component ChannelTree inherits Rectangle {
             for item[i] in root.items: TreeRow {
                 item: item;
                 touch: root.touch;
-                selected: i == root.selected-index;
-                clicked => {
+                selected: i == root.selected-index || item.in-selection;
+                accept-drops: root.accept-drops;
+                picking: root.move-picking;
+                clicked(toggle, range) => {
+                    if (item.kind == RowKind.channel && item.id == root.just-picked) {
+                        return;
+                    }
+                    if (root.move-picking) {
+                        if (item.kind == RowKind.channel) {
+                            root.just-picked = item.id;
+                            root.action(UserAction.move-here, item.id);
+                        }
+                        return;
+                    }
+                    if (item.kind == RowKind.client && (toggle || range)) {
+                        root.action(toggle ? UserAction.select-toggle : UserAction.select-range, item.id);
+                        return;
+                    }
                     // Spacers are decoration, not something to look at.
                     if (item.kind != RowKind.spacer) {
                         root.selected-index = i;
                         root.select(i);
                     }
                 }
+                // The default action: join a channel, write to a user.
                 double-clicked => {
+                    if (root.move-picking || (item.kind == RowKind.channel && item.id == root.just-picked)) {
+                        return;
+                    }
                     if (item.kind == RowKind.channel) { root.join(item.id); }
                     if (item.kind == RowKind.client && !item.is-self) { root.message(item.id); }
                 }
                 toggle => { root.toggle(item.id); }
                 menu(p) => {
-                    // Spacers are not selected, but can be edited and deleted.
-                    if (item.kind != RowKind.spacer) {
+                    // Spacers are not selected, but can be edited and deleted. A row of a
+                    // multi-selection keeps the selection, for moving all of them.
+                    if (item.kind != RowKind.spacer && !item.in-selection) {
                         root.selected-index = i;
                         root.select(i);
                     }
@@ -435,7 +574,82 @@ export component ChannelTree inherits Rectangle {
                 }
                 drag-data(id) => { return root.drag-data(id); }
                 client-dropped(d, ch) => { root.client-dropped(d, ch); }
+                drag-started => { root.action(UserAction.move-drag-start, item.id); }
+                drag-ended => { root.action(UserAction.move-drag-end, item.id); }
+                drag-over(p) => {
+                    root.ghost-x = p.x - root.absolute-position.x;
+                    root.ghost-y = p.y - root.absolute-position.y;
+                    root.ghost-shown = true;
+                }
             }
+        }
+
+        // What is going on while users are moved, and the way out.
+        if root.moving: Rectangle {
+            height: root.touch ? 60px : 48px;
+            background: Theme.accent-soft;
+            accessible-role: groupbox;
+            accessible-label: (root.move-picking ? "Choose a channel for " : "Moving ") + root.move-label;
+            Rectangle { y: 0; height: 1px; background: Theme.accent-line; }
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 8px;
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: (root.move-picking ? "Move " : "Moving ") + root.move-label;
+                        font-weight: 600;
+                        font-size: 12.5px;
+                        color: Theme.text;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: (root.move-picking ? (root.touch ? "Tap a channel" : "Click a channel") : "Drop on a channel")
+                            + (root.touch ? "" : " · Esc to cancel");
+                        font-size: 11.5px;
+                        color: Theme.dim-text;
+                        overflow: elide;
+                    }
+                }
+                ToolButton {
+                    icon: Icons.x;
+                    label: "Cancel";
+                    tooltip: "Stop moving (Esc)";
+                    touch: root.touch;
+                    fg: Theme.muted-text;
+                    y: (parent.height - self.height) / 2;
+                    height: root.touch ? Theme.touch : 28px;
+                    clicked => { root.action(UserAction.move-cancel, 0); }
+                }
+            }
+        }
+    }
+
+    // The drag ghost: who is being moved, next to the pointer.
+    if root.accept-drops && root.ghost-shown: Rectangle {
+        x: max(0px, min(root.ghost-x + 14px, root.width - self.width - 4px));
+        y: root.ghost-y + 14px;
+        width: min(ghost-text.preferred-width + 20px, root.width - 8px);
+        height: 24px;
+        border-radius: 12px;
+        background: Theme.accent-fill;
+        opacity: 0.92;
+        drop-shadow-blur: 8px;
+        drop-shadow-offset-y: 2px;
+        drop-shadow-color: #00000040;
+        accessible-role: none;
+        ghost-text := Text {
+            x: 10px;
+            width: parent.width - 20px;
+            text: root.move-label;
+            color: white;
+            overflow: elide;
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: center;
         }
     }
 }

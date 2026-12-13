@@ -848,6 +848,11 @@ export component AppWindow inherits Window {
     // Next to the server name above the tree, for example "14 online".
     in property <string> server-meta;
     in-out property <int> selected-tree-index: -1;
+    // Users being moved (names; empty for none), whether a channel is to be clicked for
+    // them, and how many users are selected in the tree.
+    in property <string> tree-move-label;
+    in property <bool> tree-move-picking;
+    in property <int> tree-selection-count;
     out property <bool> dark: Theme.dark;
 
     // Layout
@@ -1311,6 +1316,9 @@ export component AppWindow inherits Window {
                         action(a, id) => { root.user-action(a, id); }
                         drag-data(id) => { return root.client-drag-data(id); }
                         client-dropped(d, ch) => { root.client-dropped(d, ch); }
+                        move-label: root.tree-move-label;
+                        move-picking: root.tree-move-picking;
+                        selection-count: root.tree-selection-count;
                     }
                     if root.show-details: Splitter {
                         vertical: true;
@@ -1431,6 +1439,9 @@ export component AppWindow inherits Window {
                     action(a, id) => { root.user-action(a, id); }
                     drag-data(id) => { return root.client-drag-data(id); }
                     client-dropped(d, ch) => { root.client-dropped(d, ch); }
+                    move-label: root.tree-move-label;
+                    move-picking: root.tree-move-picking;
+                    selection-count: root.tree-selection-count;
                 }
                 if root.page == 1: ChatView {
                     vertical-stretch: 1;

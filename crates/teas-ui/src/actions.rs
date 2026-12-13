@@ -7,7 +7,7 @@ use std::time::Duration;
 use slint::{ModelRc, SharedString, VecModel};
 use teas_client::{Action, ConnectionId};
 
-use crate::tree::WhisperSet;
+use crate::tree::{SelectClick, WhisperSet};
 use crate::{Backend, PromptInfo, Ui, UserAction};
 
 /// Ban durations offered, with their labels. `None` is permanent.
@@ -82,6 +82,14 @@ impl Ui {
 			UserAction::GroupPermissions => self.open_group_permissions(),
 			UserAction::ChooseAvatar => self.choose_avatar(),
 			UserAction::RemoveAvatar => self.remove_avatar(),
+			UserAction::MoveToMyChannel => self.move_to_my_channel(client),
+			UserAction::MoveTo => self.start_pick_move(client),
+			UserAction::MoveDragStart => self.start_drag_move(client),
+			UserAction::MoveDragEnd => self.end_drag_move(),
+			UserAction::MoveHere => self.finish_pick_move(channel),
+			UserAction::MoveCancel => self.cancel_move(),
+			UserAction::SelectToggle => self.tree_select_more(client, SelectClick::Toggle),
+			UserAction::SelectRange => self.tree_select_more(client, SelectClick::Range),
 		}
 	}
 
