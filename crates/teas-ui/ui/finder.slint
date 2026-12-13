@@ -1,0 +1,389 @@
+// Find things in the chat history of the server on screen: the links people posted, or any
+// message (full-text search). Type to narrow, arrows to move, Return to open the link (or
+// show the message in its chat), Escape to close.
+import { ListView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Icon, ToolButton } from "widgets.slint";
+
+// One link or message found.
+export struct FinderItem {
+    // Links: the page's title if its preview is known, else the address. Messages: the
+    // text around the match, with the match in bold.
+    title: styled-text,
+    // `title` as plain text, for screen readers.
+    plain: string,
+    // Links: the address; empty for messages.
+    url: string,
+    sender: string,
+    // "Server", the channel's name, or "Private: name".
+    chat: string,
+    time: string,
+    // The message can be shown in its chat (server, our channel or a private chat).
+    can-jump: bool,
+}
+
+// The finder's state. A global, so the chat view's button can open it directly.
+export global FinderState {
+    in-out property <bool> showing;
+    // 0 links, 1 messages.
+    in-out property <int> tab;
+    in-out property <string> query;
+    in property <[FinderItem]> items;
+    in-out property <int> index;
+    // Under the list: how many were found, or why nothing is shown.
+    in property <string> summary;
+    // Bumped when a found message was put at the top of the chat; the chat view scrolls up.
+    in property <int> jump-revision;
+    // Open on a tab; -1 keeps the last one.
+    callback open(int);
+    callback filter(string);
+    callback switch-tab(int);
+    callback open-link(int);
+    callback jump(int);
+}
+
+component FinderTab inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    in property <bool> touch;
+    callback clicked();
+
+    height: root.touch ? Theme.touch : 30px;
+    min-width: label.preferred-width + 24px;
+    border-radius: root.touch ? self.height / 2 : 7px;
+    background: root.active ? Theme.accent-soft : ta.has-hover ? Theme.hover : transparent;
+    accessible-role: AccessibleRole.tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.active;
+    accessible-action-default => { root.clicked(); }
+    forward-focus: fs;
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    Rectangle {
+        border-radius: root.border-radius;
+        border-width: fs.has-focus ? 2px : 0px;
+        border-color: Theme.accent;
+    }
+    label := Text {
+        text: root.text;
+        color: root.active ? Theme.accent : Theme.muted-text;
+        font-weight: 600;
+        font-size: 13px;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component HistoryFinder inherits Rectangle {
+    in property <bool> touch;
+
+    property <bool> links: FinderState.tab == 0;
+    property <length> row-height: root.touch ? 84px : (root.links ? 66px : 62px);
+    property <string> copied;
+
+    // Keep the chosen row in view.
+    function reveal() {
+        if (FinderState.index * root.row-height < -list.content-y) {
+            list.content-y = -FinderState.index * root.row-height;
+        }
+        if ((FinderState.index + 1) * root.row-height > -list.content-y + list.visible-height) {
+            list.content-y = list.visible-height - (FinderState.index + 1) * root.row-height;
+        }
+    }
+    function step(by: int) {
+        if (FinderState.items.length == 0) { return; }
+        FinderState.index = Math.mod(FinderState.index + by + FinderState.items.length, FinderState.items.length);
+        root.reveal();
+    }
+    function activate(i: int) {
+        if (root.links) {
+            FinderState.open-link(i);
+        } else if (FinderState.items[i].can-jump) {
+            FinderState.jump(i);
+        }
+    }
+    function copy(url: string) {
+        clipboard.text = url;
+        clipboard.select-all();
+        clipboard.copy();
+        clipboard.clear-selection();
+        root.copied = url;
+        copied-timer.running = true;
+    }
+    function close() {
+        FinderState.showing = false;
+    }
+
+    copied-timer := Timer {
+        interval: 2s;
+        running: false;
+        triggered => {
+            root.copied = "";
+            self.running = false;
+        }
+    }
+
+    background: #0008;
+    TouchArea { clicked => { root.close(); } }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: root.touch ? 12px : min(72px, parent.height / 10);
+        width: min(720px, parent.width - 24px);
+        height: min(560px, parent.height - self.y - 24px);
+        border-radius: 14px;
+        background: Theme.pane;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 30px;
+        drop-shadow-color: #0008;
+        clip: true;
+        accessible-role: groupbox;
+        accessible-label: "Find in chat history";
+        TouchArea { }
+
+        // Copies go through a text field: Slint has no clipboard API of its own.
+        clipboard := TextInput {
+            x: 0;
+            y: 0;
+            width: 1px;
+            height: 1px;
+            opacity: 0;
+            read-only: true;
+            single-line: true;
+            accessible-role: none;
+        }
+
+        FocusScope {
+            // Seen before the text field, so it keeps typing and we keep the arrows.
+            capture-key-pressed(e) => {
+                if (e.text == Key.Escape) { root.close(); return accept; }
+                if (e.text == Key.UpArrow) { root.step(-1); return accept; }
+                if (e.text == Key.DownArrow) { root.step(1); return accept; }
+                if (e.text == Key.Return && FinderState.items.length > 0) {
+                    // ⌘/Ctrl+Return shows a link's message in its chat.
+                    if ((e.modifiers.control || e.modifiers.meta) && root.links) {
+                        if (FinderState.items[FinderState.index].can-jump) {
+                            FinderState.jump(FinderState.index);
+                        }
+                    } else {
+                        root.activate(FinderState.index);
+                    }
+                    return accept;
+                }
+                return reject;
+            }
+
+            VerticalLayout {
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 8px;
+                    padding-top: 8px;
+                    spacing: 6px;
+                    alignment: start;
+                    FinderTab {
+                        text: "Links";
+                        active: root.links;
+                        touch: root.touch;
+                        clicked => { FinderState.switch-tab(0); input.focus(); }
+                    }
+                    FinderTab {
+                        text: "Messages";
+                        active: !root.links;
+                        touch: root.touch;
+                        clicked => { FinderState.switch-tab(1); input.focus(); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    ToolButton {
+                        icon: Icons.x;
+                        label: "Close";
+                        show-label: false;
+                        touch: root.touch;
+                        clicked => { root.close(); }
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    height: root.touch ? 56px : 46px;
+                    spacing: 10px;
+                    Rectangle {
+                        width: 17px;
+                        Icon { source: Icons.search; size: 17px; colorize: Theme.muted-text; }
+                    }
+                    Rectangle {
+                        if input.text == "": Text {
+                            x: 0;
+                            width: parent.width;
+                            text: root.links ? "Filter by address, sender or text" : "Search all messages of this server";
+                            color: Theme.dim-text;
+                            font-size: root.touch ? 16px : 15px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            accessible-role: none;
+                        }
+                        input := TextInput {
+                            text <=> FinderState.query;
+                            single-line: true;
+                            vertical-alignment: center;
+                            color: Theme.text;
+                            font-size: root.touch ? 16px : 15px;
+                            accessible-role: text-input;
+                            accessible-label: root.links ? "Filter links" : "Search messages";
+                            init => { self.focus(); }
+                            edited => {
+                                FinderState.filter(self.text);
+                                list.content-y = 0;
+                            }
+                        }
+                    }
+                }
+                Rectangle { height: 1px; background: Theme.border; }
+
+                list := ListView {
+                    vertical-stretch: 1;
+                    accessible-label: root.links ? "Links" : "Messages";
+                    for item[i] in FinderState.items: Rectangle {
+                        height: root.row-height;
+                        background: i == FinderState.index ? Theme.selection : transparent;
+                        accessible-role: list-item;
+                        accessible-label: item.plain;
+                        accessible-description: item.sender + ", " + item.chat + ", " + item.time;
+                        accessible-item-selected: i == FinderState.index;
+                        accessible-action-default => { root.activate(i); }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                FinderState.index = i;
+                                root.activate(i);
+                            }
+                            moved => { FinderState.index = i; }
+                        }
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 10px;
+                            padding-top: 8px;
+                            padding-bottom: 8px;
+                            spacing: 12px;
+                            Rectangle {
+                                width: 16px;
+                                Icon {
+                                    y: 2px;
+                                    source: root.links ? Icons.link : Icons.chat;
+                                    size: 16px;
+                                    colorize: i == FinderState.index ? Theme.accent : Theme.muted-text;
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                alignment: center;
+                                // One or two lines of the title or the text around the match.
+                                Rectangle {
+                                    height: min(title.preferred-height, root.links ? 18px : 34px);
+                                    clip: true;
+                                    title := StyledText {
+                                        y: 0;
+                                        width: parent.width;
+                                        height: self.preferred-height;
+                                        text: item.title;
+                                        default-color: root.links && item.plain != item.url ? Theme.link : Theme.text;
+                                        default-font-size: 13.5px;
+                                    }
+                                }
+                                if root.links && item.plain != item.url: Text {
+                                    text: item.url;
+                                    color: Theme.muted-text;
+                                    font-size: 12px;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: root.copied != "" && root.copied == item.url ? "Copied to the clipboard"
+                                        : item.sender + " · " + item.chat + " · " + item.time;
+                                    color: root.copied != "" && root.copied == item.url ? Theme.talking-text : Theme.dim-text;
+                                    font-size: 11.5px;
+                                    overflow: elide;
+                                }
+                            }
+                            if root.links: VerticalLayout {
+                                alignment: center;
+                                ToolButton {
+                                    icon: Icons.external-link;
+                                    label: "Open";
+                                    tooltip: "Open " + item.url + " in the browser";
+                                    show-label: false;
+                                    touch: root.touch;
+                                    clicked => { FinderState.open-link(i); }
+                                }
+                            }
+                            if root.links: VerticalLayout {
+                                alignment: center;
+                                ToolButton {
+                                    icon: Icons.copy;
+                                    label: "Copy address";
+                                    tooltip: "Copy " + item.url;
+                                    show-label: false;
+                                    touch: root.touch;
+                                    clicked => { root.copy(item.url); }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                ToolButton {
+                                    icon: Icons.chat;
+                                    label: "Show in chat";
+                                    tooltip: item.can-jump ? "Show the message in " + item.chat
+                                        : "Join " + item.chat + " to see it in its chat";
+                                    show-label: !root.touch;
+                                    fg: item.can-jump ? Theme.text : Theme.dim-text;
+                                    touch: root.touch;
+                                    clicked => {
+                                        if (item.can-jump) { FinderState.jump(i); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if FinderState.items.length == 0: Text {
+                    text: FinderState.summary;
+                    color: Theme.dim-text;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                    height: 96px;
+                }
+                Rectangle { height: 1px; background: Theme.border; }
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    height: 32px;
+                    spacing: 12px;
+                    if FinderState.items.length > 0: Text {
+                        text: FinderState.summary;
+                        color: Theme.dim-text;
+                        font-size: 11.5px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if !root.touch: Text {
+                        horizontal-stretch: 1;
+                        horizontal-alignment: right;
+                        text: root.links ? "↑ ↓ to choose · Return to open · ⌘Return to show in chat · Esc to close"
+                            : "↑ ↓ to choose · Return to show in chat · Esc to close";
+                        color: Theme.dim-text;
+                        font-size: 11.5px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+}

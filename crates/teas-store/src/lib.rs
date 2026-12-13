@@ -3,18 +3,21 @@
 //! - [`Paths`]: the directories the platform layer hands us. Nothing in this crate
 //!   hard-codes a location, so it works inside the iOS sandbox.
 //! - [`Database`]: SQLite with versioned migrations for bookmarks, identities, message
-//!   history (with FTS5 full-text search), per-user volume and channel passwords.
+//!   history (with FTS5 full-text search and an index of posted links), per-user volume
+//!   and channel passwords.
+//! - [`links`]: which web addresses a message contains.
 //! - [`Settings`]: one typed struct saved as TOML.
 //! - [`SecretStore`]: identity keys and passwords in the OS keychain.
 
 mod db;
+pub mod links;
 mod paths;
 mod secret_file;
 mod secrets;
 mod settings;
 
 pub use db::{
-	Bookmark, BookmarkId, ChatKind, Database, IdentityId, IdentityRecord, MessageRecord,
+	Bookmark, BookmarkId, ChatKind, Database, IdentityId, IdentityRecord, LinkHit, MessageRecord,
 	NewMessage, SCHEMA_VERSION, SearchHit,
 };
 pub use paths::Paths;

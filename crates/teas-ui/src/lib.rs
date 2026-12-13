@@ -22,6 +22,7 @@ mod desktop;
 mod details;
 pub mod fake;
 mod files_ui;
+mod finder;
 mod groups_ui;
 pub mod highlight;
 mod icons;
@@ -154,6 +155,8 @@ struct Ui {
 	sounds: RefCell<sounds_ui::Sounds>,
 	/// The palette's commands and the rows shown (indexes into them).
 	palette: RefCell<(Vec<palette::Entry>, Vec<usize>)>,
+	/// The history finder's rows.
+	finder: RefCell<finder::Finder>,
 	/// Our screen shares, per server tab.
 	sharing: RefCell<HashMap<ConnectionId, share_ui::OwnShare>>,
 	/// The screen viewer, while open.
@@ -290,6 +293,7 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 		import: RefCell::new((Vec::new(), Rc::new(VecModel::default()))),
 		sounds: RefCell::default(),
 		palette: RefCell::default(),
+		finder: RefCell::default(),
 		sharing: RefCell::default(),
 		watching: RefCell::default(),
 		watch_generation: std::cell::Cell::new(0),
@@ -322,6 +326,7 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 	ui.connect_identity_callbacks(&window);
 	ui.connect_account_callbacks(&window);
 	ui.connect_files_callbacks(&window);
+	ui.connect_finder_callbacks(&window);
 	ui.chat.set_preview_requester(Box::new(|url| {
 		// Rows render while the model is borrowed: ask from the event loop.
 		let url = url.to_string();

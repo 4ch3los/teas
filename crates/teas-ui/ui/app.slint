@@ -8,6 +8,7 @@ import { FilesView } from "files.slint";
 import { ClientGroupsView, GroupsView, PermissionsView } from "groups.slint";
 import { BansView } from "bans.slint";
 import { CommandPalette } from "palette.slint";
+import { HistoryFinder, FinderState } from "finder.slint";
 import { SettingsView, FirstRun } from "settings.slint";
 import { ImportIdentities, ExportIdentity } from "identities.slint";
 import { ChannelTree } from "tree.slint";
@@ -15,6 +16,7 @@ import { ChatView } from "chat.slint";
 import { StatusBar } from "status.slint";
 import { ScreenView, ScreenChooser } from "screen.slint";
 
+export { FinderState, FinderItem } from "finder.slint";
 export { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, DetailFact, DetailTag, DetailTagRow, DetailMember, ServerHeader, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UserAction, PromptInfo, BookmarkSection, AccountState, ChannelDraft, FileItem, TransferItem, PaletteItem, GroupChoice, GroupListItem, MemberItem, PermissionItem }
 
 // Small caps heading over a section of the details panel.
@@ -1170,6 +1172,7 @@ export component AppWindow inherits Window {
                 if (e.text == "m" || e.text == "M") { root.toggle-mic(); return accept; }
                 if (e.text == "d" || e.text == "D") { root.toggle-speakers(); return accept; }
                 if (e.text == "a" || e.text == "A") { root.toggle-away(); return accept; }
+                if ((e.text == "f" || e.text == "F") && root.screen == Screen.server) { FinderState.open(-1); return accept; }
             }
             if (e.modifiers.control || e.modifiers.meta) && !e.modifiers.shift {
                 if (e.text == ",") { root.open-settings(); return accept; }
@@ -1934,6 +1937,10 @@ export component AppWindow inherits Window {
         filter(q) => { root.palette-filter(q); }
         run(i) => { root.palette-run(i); }
         close => { root.showing-palette = false; }
+    }
+
+    if FinderState.showing: HistoryFinder {
+        touch: root.compact;
     }
 
     if root.prompting: Sheet {

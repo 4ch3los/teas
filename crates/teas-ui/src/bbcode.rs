@@ -156,40 +156,10 @@ fn color_value(arg: &str) -> Option<String> {
 }
 
 /// Web links in a message, for previews: `[url=…]`, `[url]…[/url]` and bare `http(s)://`
-/// addresses, in order, each once, at most `max`. Pictures (`[img]`) and code are left out;
-/// they are shown in their own way.
-pub fn links(body: &str, max: usize) -> Vec<String> {
-	// Drop what must not be previewed, case-insensitively.
-	let mut text = body.to_string();
-	for (open, close) in [("[img]", "[/img]"), ("[code", "[/code]")] {
-		loop {
-			let lower = text.to_ascii_lowercase();
-			let Some(start) = lower.find(open) else { break };
-			let end = lower[start..].find(close).map_or(text.len(), |e| start + e + close.len());
-			text.replace_range(start..end, " ");
-		}
-	}
-	let mut out: Vec<String> = Vec::new();
-	let mut rest = text.as_str();
-	while let Some(pos) = find_url(rest) {
-		let len = rest[pos..]
-			.find(|c: char| c.is_whitespace() || matches!(c, '"' | '<' | '>' | '[' | ']'))
-			.unwrap_or(rest.len() - pos);
-		let mut url = &rest[pos..pos + len];
-		while url.ends_with(['.', ',', ')', '!', '?', ':', ';', '\'']) {
-			url = &url[..url.len() - 1];
-		}
-		// "https://" alone is no link.
-		if url.len() > "https://".len() && !out.iter().any(|u| u == url) {
-			out.push(url.to_string());
-			if out.len() == max {
-				break;
-			}
-		}
-		rest = &rest[pos + len.max(1)..];
-	}
-	out
-}
+/// addresses, in order, each once, at most `max`. The same rules index links in the stored
+/// history, so they live in the store.
+pub use teas_store::links::extract as links;
+use teas_store::links::find_url;
 
 /// Turn bare `http(s)://` URLs in plain text into links, escaping everything else.
 fn linkify(text: &str, out: &mut String) {
@@ -208,15 +178,6 @@ fn linkify(text: &str, out: &mut String) {
 		rest = &rest[pos + url.len()..];
 	}
 	out.push_str(&escape(rest));
-}
-
-fn find_url(s: &str) -> Option<usize> {
-	let a = s.find("https://");
-	let b = s.find("http://");
-	match (a, b) {
-		(Some(a), Some(b)) => Some(a.min(b)),
-		(a, b) => a.or(b),
-	}
 }
 
 struct Converter {
@@ -404,15 +365,9 @@ mod tests {
 
 	#[test]
 	fn links_for_previews() {
-		let body = "see [url=https://a.example/x]this[/url], [url]https://b.example[/url] and \
-			https://c.example/page. again https://a.example/x [img]https://d.example/p.png[/img] \
-			[code]https://e.example[/code] https://";
-		assert_eq!(
-			super::links(body, 5),
-			["https://a.example/x", "https://b.example", "https://c.example/page"]
-		);
-		assert_eq!(super::links(body, 1), ["https://a.example/x"]);
-		assert!(super::links("no links here", 3).is_empty());
+		let body =
+			"[url=https://a.example/x]a[/url] https://b.example [img]https://c.example[/img]";
+		assert_eq!(super::links(body, 5), ["https://a.example/x", "https://b.example"]);
 	}
 
 	#[test]

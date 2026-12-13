@@ -471,6 +471,17 @@ impl Ui {
 			self.toggle_screen_share();
 			return;
 		}
+		// finder, finder:<query> (links) or finder-messages:<query>
+		if let Some(rest) = what.strip_prefix("finder") {
+			let (tab, query) = match rest.strip_prefix("-messages") {
+				Some(q) => (1, q.trim_start_matches(':')),
+				None => (0, rest.trim_start_matches(':')),
+			};
+			let finder = slint::ComponentHandle::global::<crate::FinderState>(&w);
+			finder.set_query(query.into());
+			self.open_finder(tab);
+			return;
+		}
 		if let Some(rest) = what.strip_prefix("palette") {
 			self.open_palette();
 			let query = rest.trim_start_matches(':');
