@@ -2,8 +2,8 @@
 
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 use teas_client::{
-	ChannelInfo, ChannelLifetime, ClientDetails, ClientInfo, GroupInfo, ServerInfo, ServerState,
-	parse_spacer,
+	ChannelInfo, ChannelLifetime, ClientConnection, ClientDetails, ClientInfo, GroupInfo,
+	ServerInfo, ServerState, parse_spacer,
 };
 
 use crate::chat_model::RawMessage;
@@ -272,6 +272,7 @@ pub fn server(rows: usize, rng: &mut Rng) -> ServerState {
 					last_connected: 1_763_000_000 - i64::from(id) * 3_600,
 					connections: 12 + u32::from(id) * 7,
 				}),
+				connection: Some(demo_connection(id)),
 				icon: 0,
 			},
 		);
@@ -329,6 +330,39 @@ fn body(rng: &mut Rng, i: i64) -> String {
 }
 
 /// `count` messages with ids ending just below `before_id`, oldest first.
+/// Plausible connection statistics, counted on from now. Every seventh user shows only
+/// what servers send before a client has reported its numbers; every fourth one their
+/// address, as if we had the permission to see it.
+fn demo_connection(id: u16) -> ClientConnection {
+	use std::time::Duration;
+	let n = u64::from(id);
+	let connected = Duration::from_secs(n * 1_237 % 30_000 + 40);
+	let idle = Duration::from_secs(if id == 1 { 0 } else { n * 311 % 2_400 });
+	let mut c = ClientConnection {
+		connected: Some(connected),
+		idle: Some(idle.min(connected)),
+		received_ms: crate::now_ms(),
+		..Default::default()
+	};
+	if id.is_multiple_of(7) && id != 1 {
+		return c;
+	}
+	let secs = connected.as_secs();
+	let rate_in = 600 + n * 397 % 6_000;
+	let rate_out = 250 + n * 131 % 2_500;
+	c.ping = Some(Duration::from_micros(8_000 + n * 7_919 % 90_000));
+	c.ping_deviation = Some(Duration::from_micros(300 + n * 733 % 6_000));
+	c.packet_loss = Some(if id.is_multiple_of(5) { (n * 17 % 300) as u32 } else { 0 });
+	c.bandwidth_received = Some(rate_in);
+	c.bandwidth_sent = Some(rate_out);
+	c.bytes_received = Some(rate_in * secs / 3);
+	c.bytes_sent = Some(rate_out * secs / 3);
+	if id.is_multiple_of(4) {
+		c.address = Some(format!("198.51.100.{}", n % 250 + 1));
+	}
+	c
+}
+
 pub fn messages(count: usize, before_id: i64, rng: &mut Rng) -> Vec<RawMessage> {
 	let now = std::time::SystemTime::now()
 		.duration_since(std::time::UNIX_EPOCH)

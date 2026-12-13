@@ -2,13 +2,17 @@
 //! or user, or an overview of the server with nothing selected. Avatars and the host banner
 //! are downloaded when first shown.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use slint::{
 	Color, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, StyledText, VecModel,
 };
-use teas_client::{Action, ChannelKind, ChannelLifetime, ClientInfo, ServerState, TreeRow};
+use teas_client::{
+	Action, ChannelKind, ChannelLifetime, ClientConnection, ClientInfo, ServerState, TreeRow,
+};
 
 use crate::bbcode::{self, Part};
 use crate::tree::TreeViewState;
@@ -23,6 +27,15 @@ const MEMBER_AVATARS: usize = 10;
 const TAG_ROW_CHARS: usize = 32;
 /// Pictures are scaled down to fit this many pixels.
 const MAX_PICTURE: u32 = 1024;
+/// While a user is shown, their connection statistics are asked for again this often
+/// (in seconds of the one-second tick that keeps their durations counting).
+const CONNECTION_REFRESH: u32 = 5;
+
+thread_local! {
+	/// Ticks once a second while a user is shown.
+	static CONNECTION_TICK: slint::Timer = slint::Timer::default();
+	static TICKS: Cell<u32> = const { Cell::new(0) };
+}
 
 /// Pictures for the panel, shared by all tabs.
 #[derive(Default)]
@@ -74,6 +87,8 @@ pub(crate) struct Shown {
 	/// Text and kind (0 server group, 1 channel group).
 	tags: Vec<Tag>,
 	facts: Vec<(&'static str, String)>,
+	/// Users: how their connection is doing.
+	connection: Vec<(&'static str, String)>,
 	members: Vec<Member>,
 	volume: f32,
 	local_muted: bool,
@@ -115,15 +130,8 @@ impl Shown {
 			has_description: !self.description.is_empty(),
 			description_title: self.description_title.into(),
 			tag_rows: model(tag_rows(&self.tags)),
-			facts: model(
-				self.facts
-					.iter()
-					.map(|(label, value)| DetailFact {
-						label: (*label).into(),
-						value: value.as_str().into(),
-					})
-					.collect(),
-			),
+			facts: model(fact_list(&self.facts)),
+			connection: model(fact_list(&self.connection)),
 			members: model(
 				self.members
 					.iter()
@@ -148,6 +156,13 @@ impl Shown {
 			has_password: self.has_password,
 		}
 	}
+}
+
+fn fact_list(facts: &[(&'static str, String)]) -> Vec<DetailFact> {
+	facts
+		.iter()
+		.map(|(label, value)| DetailFact { label: (*label).into(), value: value.as_str().into() })
+		.collect()
 }
 
 fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
@@ -203,6 +218,126 @@ fn date(unix: i64) -> String {
 	let t = t.to_offset(UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC));
 	let month = t.month().to_string();
 	format!("{} {} {}", t.day(), &month[..3], t.year())
+}
+
+/// "3 s", "4m 12s", "2h 14m", "3d 5h": two units at most, so it stays short.
+fn duration(d: Duration) -> String {
+	let s = d.as_secs();
+	match s {
+		0..60 => format!("{s} s"),
+		60..3_600 => format!("{}m {}s", s / 60, s % 60),
+		3_600..86_400 => format!("{}h {}m", s / 3_600, s % 3_600 / 60),
+		_ => format!("{}d {}h", s / 86_400, s % 86_400 / 3_600),
+	}
+}
+
+/// "512 B", "1.2 KiB", "3.4 MiB".
+fn bytes(n: u64) -> String {
+	const UNITS: [&str; 4] = ["KiB", "MiB", "GiB", "TiB"];
+	if n < 1024 {
+		return format!("{n} B");
+	}
+	let mut value = n as f64 / 1024.0;
+	let mut unit = 0;
+	while value >= 1024.0 && unit < UNITS.len() - 1 {
+		value /= 1024.0;
+		unit += 1;
+	}
+	format!("{value:.1} {}", UNITS[unit])
+}
+
+/// "23 ms", or "0.4 ms" on a short line.
+fn millis(d: Duration) -> String {
+	let ms = d.as_secs_f64() * 1000.0;
+	if ms < 10.0 { format!("{ms:.1} ms") } else { format!("{ms:.0} ms") }
+}
+
+/// Hundredths of a percent as "0.4 %".
+fn percent(hundredths: u32) -> String {
+	format!("{:.1} %", f64::from(hundredths) / 100.0)
+}
+
+/// "in · out" when both are known, else whichever is.
+fn in_out(received: Option<u64>, sent: Option<u64>, unit: &str) -> Option<String> {
+	match (received, sent) {
+		(Some(r), Some(s)) => Some(format!("{}{unit} in · {}{unit} out", bytes(r), bytes(s))),
+		(Some(r), None) => Some(format!("{}{unit} in", bytes(r))),
+		(None, Some(s)) => Some(format!("{}{unit} out", bytes(s))),
+		(None, None) => None,
+	}
+}
+
+/// "14:02" today, else "12 Mar 2021", in local time.
+fn since(unix_ms: i64, now_ms: i64) -> String {
+	use time::{OffsetDateTime, UtcOffset};
+	let offset = UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC);
+	let at = |ms: i64| {
+		OffsetDateTime::from_unix_timestamp(ms.div_euclid(1000)).ok().map(|t| t.to_offset(offset))
+	};
+	match (at(unix_ms), at(now_ms)) {
+		(Some(t), Some(now)) if t.date() == now.date() => {
+			format!("{:02}:{:02}", t.hour(), t.minute())
+		}
+		_ => date(unix_ms.div_euclid(1000)),
+	}
+}
+
+/// The "Connection" section of a user: what the server told, counted on to `now_ms`.
+/// Numbers we may not see were never sent and are left out.
+fn connection_facts(
+	conn: Option<&ClientConnection>,
+	details: Option<&teas_client::ClientDetails>,
+	is_self: bool,
+	talking: bool,
+	now_ms: i64,
+) -> Vec<(&'static str, String)> {
+	let mut facts = Vec::new();
+	if let Some(c) = conn {
+		if let Some(d) = c.connected_at(now_ms) {
+			let start = now_ms - d.as_millis() as i64;
+			facts.push((
+				"Connected for",
+				format!("{} · since {}", duration(d), since(start, now_ms)),
+			));
+		}
+		// Talking is activity the server only learns of at the next request.
+		if talking {
+			facts.push(("Idle for", "Talking now".into()));
+		} else if let Some(d) = c.idle_at(now_ms) {
+			facts.push(("Idle for", duration(d)));
+		}
+		if let Some(ping) = c.ping {
+			let value = match c.ping_deviation {
+				Some(dev) => format!("{} ± {}", millis(ping), millis(dev)),
+				None => millis(ping),
+			};
+			facts.push(("Ping", value));
+		}
+		if let Some(loss) = c.packet_loss {
+			facts.push(("Packet loss", percent(loss)));
+		}
+		if let Some(v) = in_out(c.bandwidth_received, c.bandwidth_sent, "/s") {
+			facts.push(("Bandwidth", v));
+		}
+		if let Some(v) = in_out(c.bytes_received, c.bytes_sent, "") {
+			facts.push(("Transferred", v));
+		}
+		if let Some(address) = &c.address {
+			facts.push(("Address", address.clone()));
+		}
+	}
+	if let Some(d) = details {
+		if d.connections > 0 {
+			facts.push(("Connections", d.connections.to_string()));
+		}
+		if d.created > 0 {
+			facts.push(("First seen", date(d.created)));
+		}
+		if d.last_connected > 0 && !is_self {
+			facts.push(("Last connected", date(d.last_connected)));
+		}
+	}
+	facts
 }
 
 /// "3.6.2 on Windows", without the build number.
@@ -370,15 +505,6 @@ fn client(state: &ServerState, view: &TreeViewState, media: &Media, id: u16) -> 
 		if !client.is_empty() {
 			facts.push(("Client", client));
 		}
-		if d.created > 0 {
-			facts.push(("First seen", date(d.created)));
-		}
-		if d.last_connected > 0 && !is_self {
-			facts.push(("Last connected", date(d.last_connected)));
-		}
-		if d.connections > 0 {
-			facts.push(("Connections", d.connections.to_string()));
-		}
 	}
 	if c.talk_power != 0 {
 		facts.push(("Talk power", c.talk_power.to_string()));
@@ -405,6 +531,13 @@ fn client(state: &ServerState, view: &TreeViewState, media: &Media, id: u16) -> 
 		description_title: "ABOUT",
 		tags,
 		facts,
+		connection: connection_facts(
+			c.connection.as_ref(),
+			c.details.as_ref(),
+			is_self,
+			talking,
+			crate::now_ms(),
+		),
 		volume: view.volumes.get(&id).copied().unwrap_or(100.0),
 		local_muted: view.local_muted.contains(&id),
 		whispered: view.whisper.clients.contains(&id),
@@ -444,6 +577,15 @@ pub(crate) fn decode(data: &[u8]) -> Option<Image> {
 	Some(Image::from_rgba8(buf))
 }
 
+fn start_connection_tick() {
+	TICKS.with(|t| t.set(0));
+	CONNECTION_TICK.with(|t| {
+		t.start(slint::TimerMode::Repeated, Duration::from_secs(1), || {
+			crate::with_ui(|ui| ui.connection_tick());
+		});
+	});
+}
+
 impl Ui {
 	/// Show the channel or user of a tree row.
 	pub(crate) fn show_details(&self, index: i32) {
@@ -460,12 +602,33 @@ impl Ui {
 		let connection = self.connection();
 		match kind {
 			DetailsKind::Client => {
-				self.dispatch(Action::RequestClientDetails { connection, client: id as u16 })
+				self.dispatch(Action::RequestClientDetails { connection, client: id as u16 });
+				self.dispatch(Action::RequestConnectionInfo { connection, client: id as u16 });
+				start_connection_tick();
 			}
 			DetailsKind::Channel => {
 				self.dispatch(Action::RequestChannelDescription { connection, channel: id as u64 })
 			}
 			DetailsKind::None => {}
+		}
+		self.refresh_details();
+	}
+
+	/// Once a second while a user is shown: count their durations on, and now and then ask
+	/// for fresh numbers. Stops once something else is shown.
+	fn connection_tick(&self) {
+		let (kind, id) = self.details_selection.get();
+		if kind != DetailsKind::Client {
+			CONNECTION_TICK.with(|t| t.stop());
+			return;
+		}
+		let ticks = TICKS.with(|t| {
+			t.set(t.get().wrapping_add(1));
+			t.get()
+		});
+		if ticks.is_multiple_of(CONNECTION_REFRESH) {
+			let connection = self.connection();
+			self.dispatch(Action::RequestConnectionInfo { connection, client: id as u16 });
 		}
 		self.refresh_details();
 	}
@@ -718,6 +881,56 @@ mod tests {
 	fn software_drops_the_build() {
 		assert_eq!(software("3.6.2 [Build: 1695203293]", "Windows"), "3.6.2 on Windows");
 		assert_eq!(software("", "Linux"), "Linux");
+	}
+
+	#[test]
+	fn durations_read_short() {
+		let s = Duration::from_secs;
+		assert_eq!(duration(s(0)), "0 s");
+		assert_eq!(duration(s(3)), "3 s");
+		assert_eq!(duration(s(252)), "4m 12s");
+		assert_eq!(duration(s(2 * 3_600 + 14 * 60 + 59)), "2h 14m");
+		assert_eq!(duration(s(3 * 86_400 + 5 * 3_600)), "3d 5h");
+	}
+
+	#[test]
+	fn byte_counts_use_binary_units() {
+		assert_eq!(bytes(0), "0 B");
+		assert_eq!(bytes(1023), "1023 B");
+		assert_eq!(bytes(1229), "1.2 KiB");
+		assert_eq!(bytes(3 * 1024 * 1024 + 400 * 1024), "3.4 MiB");
+		assert_eq!(in_out(Some(1229), Some(300), "/s").unwrap(), "1.2 KiB/s in · 300 B/s out");
+		assert_eq!(in_out(None, Some(300), "").unwrap(), "300 B out");
+		assert_eq!(in_out(None, None, ""), None);
+	}
+
+	#[test]
+	fn ping_and_loss() {
+		assert_eq!(millis(Duration::from_micros(23_400)), "23 ms");
+		assert_eq!(millis(Duration::from_micros(420)), "0.4 ms");
+		assert_eq!(percent(40), "0.4 %");
+		assert_eq!(percent(0), "0.0 %");
+	}
+
+	#[test]
+	fn connection_section_counts_on_and_hides_the_unknown() {
+		let conn = ClientConnection {
+			connected: Some(Duration::from_secs(60)),
+			idle: Some(Duration::from_secs(10)),
+			ping: Some(Duration::from_millis(30)),
+			received_ms: 1_000_000,
+			..Default::default()
+		};
+		let facts = connection_facts(Some(&conn), None, false, false, 1_005_000);
+		let labels: Vec<_> = facts.iter().map(|(l, _)| *l).collect();
+		assert_eq!(labels, ["Connected for", "Idle for", "Ping"]);
+		assert!(facts[0].1.starts_with("1m 5s · since "));
+		assert_eq!(facts[1].1, "15 s");
+		assert_eq!(facts[2].1, "30 ms");
+
+		let facts = connection_facts(Some(&conn), None, false, true, 1_005_000);
+		assert_eq!(facts[1].1, "Talking now");
+		assert!(connection_facts(None, None, false, false, 0).is_empty());
 	}
 
 	#[test]

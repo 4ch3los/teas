@@ -251,6 +251,8 @@ export struct DetailsInfo {
     description-title: string,
     tag-rows: [DetailTagRow],
     facts: [DetailFact],
+    // Users: connected and idle time, ping, loss and traffic, as far as we may see them.
+    connection: [DetailFact],
     members: [DetailMember],
     // Local playback volume in percent (clients only).
     volume: float,

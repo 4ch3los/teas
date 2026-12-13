@@ -612,6 +612,12 @@ component Details inherits Rectangle {
                 FactList { facts: info.facts; }
             }
 
+            if info.connection.length > 0: VerticalLayout {
+                spacing: 8px;
+                SectionTitle { text: "CONNECTION"; }
+                FactList { facts: info.connection; }
+            }
+
             if info.kind == DetailsKind.none: Text {
                 text: "Select a channel or user to see details. Double-click a channel to join it, drag a user onto a channel to move them, drop files on the chat.";
                 color: Theme.dim-text;

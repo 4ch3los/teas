@@ -1,6 +1,7 @@
 //! Typed, front-end friendly server state built from `tsclientlib`'s book.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 /// Our id for one server tab. Stable for the life of the tab, across reconnects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -95,6 +96,69 @@ pub struct ClientDetails {
 	pub connections: u32,
 }
 
+/// How a client's connection to the server is doing, asked for with
+/// [`crate::Action::RequestConnectionInfo`].
+///
+/// Every number is `None` when the server did not send it: servers hold most of them back
+/// until the client has reported its statistics once, and the address needs a permission.
+/// "Sent" and "received" are seen from that client.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClientConnection {
+	/// How long the client has been connected and idle, as of [`Self::received_ms`].
+	pub connected: Option<Duration>,
+	pub idle: Option<Duration>,
+	pub ping: Option<Duration>,
+	pub ping_deviation: Option<Duration>,
+	/// Lost packets in hundredths of a percent, the worse of both directions.
+	pub packet_loss: Option<u32>,
+	/// Bytes per second, averaged over the last second.
+	pub bandwidth_sent: Option<u64>,
+	pub bandwidth_received: Option<u64>,
+	/// Bytes since the client connected.
+	pub bytes_sent: Option<u64>,
+	pub bytes_received: Option<u64>,
+	/// IP address, if we may see it.
+	pub address: Option<String>,
+	/// When the numbers arrived, in Unix milliseconds: durations grow from here.
+	pub received_ms: i64,
+}
+
+impl ClientConnection {
+	/// Connected and idle time as of `now_ms`, counted on from when the numbers arrived.
+	pub fn connected_at(&self, now_ms: i64) -> Option<Duration> {
+		self.connected.map(|d| d + self.age(now_ms))
+	}
+
+	pub fn idle_at(&self, now_ms: i64) -> Option<Duration> {
+		self.idle.map(|d| d + self.age(now_ms))
+	}
+
+	fn age(&self, now_ms: i64) -> Duration {
+		Duration::from_millis(now_ms.saturating_sub(self.received_ms).max(0) as u64)
+	}
+
+	/// The same numbers, ignoring when they arrived.
+	fn same_numbers(&self, other: &Self) -> bool {
+		Self { received_ms: 0, ..self.clone() } == Self { received_ms: 0, ..other.clone() }
+	}
+
+	/// Override what we measure better ourselves: our own ping, loss and traffic.
+	pub(crate) fn overlay(&mut self, local: &ClientConnection) {
+		macro_rules! take {
+			($($f:ident),*) => { $(if local.$f.is_some() { self.$f = local.$f.clone(); })* };
+		}
+		take!(
+			ping,
+			ping_deviation,
+			packet_loss,
+			bandwidth_sent,
+			bandwidth_received,
+			bytes_sent,
+			bytes_received
+		);
+	}
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClientInfo {
 	pub id: u16,
@@ -119,6 +183,8 @@ pub struct ClientInfo {
 	pub description: String,
 	pub is_recording: bool,
 	pub details: Option<ClientDetails>,
+	/// Connection statistics, once asked for.
+	pub connection: Option<ClientConnection>,
 	/// Icon id set for this client; 0 for none.
 	pub icon: u32,
 }
@@ -184,6 +250,19 @@ pub enum TreeRow {
 }
 
 impl ServerState {
+	/// Date connection statistics: numbers that changed since `previous` arrived at `now_ms`,
+	/// the others keep the time they arrived at.
+	pub(crate) fn stamp_connections(&mut self, previous: &ServerState, now_ms: i64) {
+		for c in self.clients.values_mut() {
+			let Some(conn) = &mut c.connection else { continue };
+			let before = previous.clients.get(&c.id).and_then(|p| p.connection.as_ref());
+			conn.received_ms = match before {
+				Some(b) if b.same_numbers(conn) => b.received_ms,
+				_ => now_ms,
+			};
+		}
+	}
+
 	pub fn own_channel(&self) -> Option<u64> {
 		self.clients.get(&self.own_client).map(|c| c.channel)
 	}
@@ -316,6 +395,7 @@ impl ServerState {
 					last_connected: d.last_connected.unix_timestamp(),
 					connections: d.connections_total,
 				}),
+				connection: c.connection_data.as_ref().map(connection_from_book),
 			})
 			.map(|c| (c.id, c))
 			.collect();
@@ -374,6 +454,51 @@ impl ServerState {
 				})
 				.collect(),
 		}
+	}
+}
+
+/// Sum the parts that were sent; `None` if none was.
+fn sum(parts: &[Option<u64>]) -> Option<u64> {
+	parts.iter().flatten().copied().reduce(u64::saturating_add)
+}
+
+/// A fraction of lost packets (0 to 1) in hundredths of a percent.
+pub(crate) fn loss(fraction: f32) -> u32 {
+	if fraction.is_finite() { (fraction.clamp(0.0, 1.0) * 10_000.0).round() as u32 } else { 0 }
+}
+
+fn duration(d: time::Duration) -> Duration {
+	d.try_into().unwrap_or_default()
+}
+
+fn connection_from_book(d: &tsclientlib::data::ConnectionClientData) -> ClientConnection {
+	let to_server = loss(d.client_to_server_packetloss_total);
+	ClientConnection {
+		connected: d.connected_time.map(duration),
+		idle: Some(duration(d.idle_time)),
+		ping: d.ping.map(duration),
+		ping_deviation: d.ping_deviation.map(duration),
+		packet_loss: Some(
+			d.server_to_client_packetloss_total.map_or(to_server, |l| loss(l).max(to_server)),
+		),
+		bandwidth_sent: sum(&[
+			d.bandwidth_sent_last_second_speech,
+			d.bandwidth_sent_last_second_keepalive,
+			d.bandwidth_sent_last_second_control,
+		]),
+		bandwidth_received: sum(&[
+			d.bandwidth_received_last_second_speech,
+			d.bandwidth_received_last_second_keepalive,
+			d.bandwidth_received_last_second_control,
+		]),
+		bytes_sent: sum(&[d.bytes_sent_speech, d.bytes_sent_keepalive, d.bytes_sent_control]),
+		bytes_received: sum(&[
+			d.bytes_received_speech,
+			d.bytes_received_keepalive,
+			d.bytes_received_control,
+		]),
+		address: d.client_address.map(|a| a.ip().to_string()),
+		received_ms: 0,
 	}
 }
 
@@ -525,6 +650,57 @@ pub(crate) mod tests {
 		assert!(!rows.contains(&TreeRow::Channel { id: 31, depth: 1 }));
 		assert!(!rows.contains(&TreeRow::Client { id: 5, depth: 2 }));
 		assert!(rows.contains(&TreeRow::Channel { id: 30, depth: 0 }));
+	}
+
+	#[test]
+	fn connection_numbers_keep_the_time_they_arrived() {
+		let numbers = |idle: u64| ClientConnection {
+			connected: Some(Duration::from_secs(100)),
+			idle: Some(Duration::from_secs(idle)),
+			..Default::default()
+		};
+		let mut before = sample();
+		before.clients.get_mut(&2).unwrap().connection = Some(numbers(5));
+		before.stamp_connections(&ServerState::default(), 1_000);
+
+		// The same numbers again (another batch of events): still from then.
+		let mut same = before.clone();
+		same.clients.get_mut(&2).unwrap().connection.as_mut().unwrap().received_ms = 0;
+		same.stamp_connections(&before, 9_000);
+		let conn = same.clients[&2].connection.clone().unwrap();
+		assert_eq!(conn.received_ms, 1_000);
+		assert_eq!(conn.connected_at(9_000), Some(Duration::from_secs(108)));
+		assert_eq!(conn.idle_at(9_000), Some(Duration::from_secs(13)));
+
+		// A fresh answer: from now.
+		let mut fresh = before.clone();
+		fresh.clients.get_mut(&2).unwrap().connection = Some(numbers(0));
+		fresh.stamp_connections(&before, 9_000);
+		assert_eq!(fresh.clients[&2].connection.as_ref().unwrap().received_ms, 9_000);
+	}
+
+	#[test]
+	fn connection_parts_and_loss() {
+		assert_eq!(sum(&[None, None]), None);
+		assert_eq!(sum(&[Some(3), None, Some(4)]), Some(7));
+		assert_eq!(loss(0.0042), 42);
+		assert_eq!(loss(f32::NAN), 0);
+		assert_eq!(loss(2.0), 10_000);
+
+		let mut server = ClientConnection {
+			idle: Some(Duration::from_secs(7)),
+			ping: Some(Duration::from_millis(40)),
+			..Default::default()
+		};
+		let local = ClientConnection {
+			ping: Some(Duration::from_millis(12)),
+			bandwidth_sent: Some(900),
+			..Default::default()
+		};
+		server.overlay(&local);
+		assert_eq!(server.ping, Some(Duration::from_millis(12)));
+		assert_eq!(server.bandwidth_sent, Some(900));
+		assert_eq!(server.idle, Some(Duration::from_secs(7)));
 	}
 
 	#[test]
