@@ -27,6 +27,7 @@ mod groups_ui;
 pub mod highlight;
 mod icons;
 mod identities_ui;
+mod move_ui;
 mod palette;
 mod prefs;
 mod settings_ui;
@@ -526,13 +527,19 @@ impl Ui {
 	}
 
 	fn refresh_tree(&self) {
+		self.refresh_move_hint();
 		let (items, rows) = {
 			let state = self.state.borrow();
 			let media = self.media.borrow();
 			tree_items(&state, &self.view.borrow(), &media.for_server(&state.uid))
 		};
-		self.tree_model.set_vec(items);
-		*self.rows.borrow_mut() = rows;
+		// While a user is dragged, rows coming or going would rebuild the list and with it
+		// the row the drag started on; hold such changes back until the drop.
+		let dragging = self.view.borrow().moving.as_ref().is_some_and(|m| m.dragging);
+		if !dragging || items.len() == self.tree_model.row_count() {
+			tree::update_model(&self.tree_model, items);
+			*self.rows.borrow_mut() = rows;
+		}
 		self.want_pictures();
 
 		let (online, me) = {
@@ -606,21 +613,13 @@ impl Ui {
 			ui.view.borrow_mut().toggle(id as u64);
 			ui.refresh_tree();
 		}));
-		w.on_tree_select(cb!(|ui, index| ui.show_details(index)));
+		w.on_tree_select(cb!(|ui, index| ui.tree_clicked(index)));
 		w.on_details_select_client(cb!(|ui, id| ui.select_member(id)));
 		w.on_join_channel(cb!(|ui, id| ui.join(id as u64)));
 		w.on_client_drag_data(|id| {
 			DataTransfer::from(SharedString::from(format!("teas-client:{id}")))
 		});
-		w.on_client_dropped(cb!(|ui, data, channel| {
-			let Ok(text) = data.plain_text() else { return };
-			let Some(client) =
-				text.strip_prefix("teas-client:").and_then(|s| s.parse::<u16>().ok())
-			else {
-				return;
-			};
-			ui.move_client(client, channel as u64);
-		}));
+		w.on_client_dropped(cb!(|ui, data, channel| ui.dropped_on_channel(&data, channel as u64)));
 		w.on_send_message(cb!(|ui, text| ui.send(text.to_string())));
 		w.on_load_older(cb!(|ui| ui.load_older()));
 		w.on_link_clicked(cb!(|ui, url| ui.link_clicked(&url)));

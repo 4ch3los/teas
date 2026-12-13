@@ -48,6 +48,12 @@ export struct TreeItem {
     has-icon: bool,
     // Group and client icons (clients).
     badges: [TreeBadge],
+    // Part of a selection of several users (clients).
+    in-selection: bool,
+    // Being moved to another channel right now (clients).
+    moving: bool,
+    // In our channel (clients).
+    here: bool,
 }
 
 // What can be done to a user or channel, from the tree's context menu or the details panel.
@@ -97,6 +103,20 @@ export enum UserAction {
     // The server's bans; the id is the ban.
     manage-bans,
     remove-ban,
+    // Moving users, from the tree. The id is the user acted on; a multi-selection that
+    // includes them comes along.
+    move-to-my-channel,
+    // Start choosing a channel for them.
+    move-to,
+    // A drag of them began / ended (dropped or not).
+    move-drag-start,
+    move-drag-end,
+    // The channel was chosen (the id is the channel), or the move given up.
+    move-here,
+    move-cancel,
+    // Ctrl/Cmd- and Shift-click on a user in the tree.
+    select-toggle,
+    select-range,
 }
 
 // The dialog asking for the text of a poke, kick or ban. Rust fills it.
