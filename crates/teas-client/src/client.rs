@@ -319,6 +319,9 @@ impl Client {
 			Action::RequestClientDetails { connection, client } => {
 				inner.send(connection, Command::ClientDetails(client));
 			}
+			Action::RequestConnectionInfo { connection, client } => {
+				inner.send(connection, Command::ConnectionInfo(client));
+			}
 			Action::RequestChannelDescription { connection, channel } => {
 				inner.send(connection, Command::ChannelDescription(channel));
 			}

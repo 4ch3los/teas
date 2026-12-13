@@ -42,8 +42,9 @@ pub use preview::{LinkPreview, fetch as fetch_link_preview};
 pub use replay::{RecordedLine, Recording, ReplayError, redact_command};
 pub use sound_event::SoundEvent;
 pub use state::{
-	ChannelInfo, ChannelKind, ChannelLifetime, ClientDetails, ClientInfo, ConnectionId,
-	ConnectionStatus, GroupInfo, ServerInfo, ServerState, SpacerAlign, TreeRow, parse_spacer,
+	ChannelInfo, ChannelKind, ChannelLifetime, ClientConnection, ClientDetails, ClientInfo,
+	ConnectionId, ConnectionStatus, GroupInfo, ServerInfo, ServerState, SpacerAlign, TreeRow,
+	parse_spacer,
 };
 pub use voice::{VoiceIo, VoicePhase, VoiceState};
 

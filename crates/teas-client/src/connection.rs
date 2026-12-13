@@ -30,7 +30,7 @@ use crate::media::{MediaQueue, Wanted};
 use crate::notify::Notification;
 use crate::permissions::{GroupKind, PermCommand, PermState};
 use crate::server_log;
-use crate::state::{ConnectionId, ConnectionStatus, ServerState};
+use crate::state::{ClientConnection, ConnectionId, ConnectionStatus, ServerState};
 
 /// Give up after this many reconnect attempts in a row.
 const MAX_ATTEMPTS: u32 = 8;
@@ -96,6 +96,7 @@ pub(crate) enum Command {
 		output: bool,
 	},
 	ClientDetails(u16),
+	ConnectionInfo(u16),
 	ChannelDescription(u64),
 	FetchAvatar(u16),
 	FetchIcon(u32),
@@ -112,6 +113,8 @@ pub(crate) struct Shared {
 	pub out_of_view: server_log::OutOfView,
 	/// Groups we deleted: the book only ever adds groups.
 	pub deleted_groups: HashSet<(GroupKind, u64)>,
+	/// Our own connection as we measure it, laid over what the server says about us.
+	pub own_connection: Option<ClientConnection>,
 }
 
 /// How a session with the server ended.
@@ -283,6 +286,7 @@ fn command_name(c: &Command) -> &'static str {
 		Command::Perms(c) => c.name(),
 		Command::SetMuted { .. } => "set mute",
 		Command::ClientDetails(_) => "get user details",
+		Command::ConnectionInfo(_) => "get connection info",
 		Command::ChannelDescription(_) => "get channel description",
 		Command::FetchAvatar(_) => "download avatar",
 		Command::FetchIcon(_) => "download icon",
@@ -387,6 +391,7 @@ async fn session(
 	}
 
 	set_status(id, shared, ctx, ConnectionStatus::Connected);
+	shared.write().unwrap().own_connection = None;
 	subscribe_all(id, &mut con, ctx);
 	if let Ok(book) = con.get_state() {
 		session_started(id, book, shared, ctx);
@@ -462,6 +467,24 @@ async fn session(
 				}
 			}
 			Step::Cmd(Some(Command::FetchIcon(icon))) => media.want(Wanted::Icon(icon), &mut con),
+			Step::Cmd(Some(Command::ConnectionInfo(client))) => {
+				// Our own numbers are fresher measured here than relayed by the server, which
+				// still tells our idle time.
+				if let Ok(book) = con.get_state()
+					&& book.own_client.0 == client
+					&& let Ok(stats) = con.get_network_stats()
+				{
+					shared.write().unwrap().own_connection = Some(local_connection(stats));
+					publish_state(id, book, shared, ctx);
+				}
+				// Sent without waiting for the result: without the permission there is
+				// just less to show.
+				let part = c2s::OutClientConnectionInfoRequestPart { client_id: ClientId(client) };
+				let msg = c2s::OutClientConnectionInfoRequestMessage::new(&mut iter::once(part));
+				if let Err(e) = msg.send(&mut con) {
+					debug!(%e, "cannot ask for connection info");
+				}
+			}
 			Step::MediaFreed => media.freed(&mut con),
 			Step::Cmd(Some(Command::SetAvatar(Some(image)))) => {
 				match con.upload_file(
@@ -851,6 +874,7 @@ fn apply_command(
 		| Command::ForceReconnect
 		| Command::FetchAvatar(_)
 		| Command::FetchIcon(_)
+		| Command::ConnectionInfo(_)
 		| Command::SetAvatar(Some(_))
 		| Command::Files(_)
 		| Command::Perms(_)
@@ -914,6 +938,26 @@ pub(crate) fn apply_book_events(
 	removed
 }
 
+/// Our own connection as `tsproto` measures it.
+fn local_connection(stats: &tsclientlib::ConnectionStats) -> ClientConnection {
+	use tsclientlib::PacketStat as P;
+	let second = stats.get_last_second_bytes();
+	let sum = |values: &[u64], of: [P; 3]| of.iter().map(|p| values[*p as usize]).sum::<u64>();
+	let second: Vec<u64> = second.iter().map(|b| u64::from(*b)).collect();
+	let outgoing = [P::OutSpeech, P::OutKeepalive, P::OutControl];
+	let incoming = [P::InSpeech, P::InKeepalive, P::InControl];
+	ClientConnection {
+		ping: Some(stats.rtt),
+		ping_deviation: Some(stats.rtt_dev),
+		packet_loss: Some(crate::state::loss(stats.get_packetloss())),
+		bandwidth_sent: Some(sum(&second, outgoing)),
+		bandwidth_received: Some(sum(&second, incoming)),
+		bytes_sent: Some(sum(&stats.total_bytes, outgoing)),
+		bytes_received: Some(sum(&stats.total_bytes, incoming)),
+		..Default::default()
+	}
+}
+
 /// Why the server removed our own client, and whether reconnecting can help.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Removal {
@@ -965,6 +1009,12 @@ pub(crate) fn publish_state(
 			GroupKind::Channel => state.channel_groups.remove(group),
 		};
 	}
+	if let Some(local) = &shared.own_connection
+		&& let Some(own) = state.clients.get_mut(&state.own_client)
+	{
+		own.connection.get_or_insert_with(Default::default).overlay(local);
+	}
+	state.stamp_connections(&shared.state, now_ms());
 	let state = Arc::new(state);
 	shared.state = state.clone();
 	drop(shared);

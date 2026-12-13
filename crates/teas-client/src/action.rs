@@ -326,6 +326,13 @@ pub enum Action {
 		connection: ConnectionId,
 		client: u16,
 	},
+	/// Ask the server how a client's connection is doing; the numbers arrive in
+	/// [`crate::ClientInfo::connection`] with the next state. Ask again to refresh them.
+	/// For our own client, ping, loss and traffic come from our own measurements.
+	RequestConnectionInfo {
+		connection: ConnectionId,
+		client: u16,
+	},
 	/// Ask the server for a channel's description; it arrives in
 	/// [`crate::ChannelInfo::description`] with the next state.
 	RequestChannelDescription {
