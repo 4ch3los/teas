@@ -386,7 +386,9 @@ mod tests {
 		eprintln!("demo history of 10 000 made in {made:?}, queried in {queried:?}");
 		assert_eq!(links.len(), MAX_ROWS);
 		assert!(links.iter().all(|l| l.message.target == "3"));
-		assert!(!filtered.is_empty() && filtered.iter().all(|l| l.url.contains("example.com/patch")));
+		assert!(
+			!filtered.is_empty() && filtered.iter().all(|l| l.url.contains("example.com/patch"))
+		);
 		assert!(!found.is_empty());
 		let first = &links[0].message;
 		let from = db.messages_from(DEMO_SERVER, ChatKind::Channel, "3", first.id, 10).unwrap();

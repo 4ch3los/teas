@@ -465,11 +465,12 @@ mod tests {
 		sel.click(11, SelectClick::Toggle, &order);
 		assert_eq!(sel.ids(), [13]);
 
-		// Shift-click spans from the last click, either way round.
+		// Shift-click spans from the last click without Shift (11, even though that click
+		// removed it), either way round, and keeps that anchor.
 		sel.click(10, SelectClick::Range, &order);
-		assert_eq!(sel.ids(), [10, 11, 12, 13]);
+		assert_eq!(sel.ids(), [10, 11]);
 		sel.click(14, SelectClick::Range, &order);
-		assert_eq!(sel.ids(), [13, 14]);
+		assert_eq!(sel.ids(), [11, 12, 13, 14]);
 
 		// A plain click starts over.
 		sel.click(12, SelectClick::Only, &order);
