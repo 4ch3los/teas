@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use crate::bans::{Ban, BanListError};
 use crate::chat::{ChatKey, ChatMessage};
 use crate::files::{FileEntry, TransferInfo};
 use crate::permissions::{
@@ -123,6 +124,12 @@ pub enum Notification {
 		group: u64,
 		members: Result<Vec<GroupMember>, String>,
 	},
+	/// The server's bans ([`crate::Action::ListBans`]), in the server's order. An empty
+	/// list is `Ok`; an error says whether the permission is missing.
+	Bans {
+		connection: ConnectionId,
+		bans: Result<Vec<Ban>, BanListError>,
+	},
 	/// A transfer started, moved on, or ended.
 	Transfer(TransferInfo),
 	/// Something worth a sound or a spoken line, named like TeamSpeak 3 sound pack events.
@@ -146,7 +153,8 @@ impl Notification {
 			| Notification::FilesChanged { connection, .. }
 			| Notification::PermissionDefinitions { connection, .. }
 			| Notification::Permissions { connection, .. }
-			| Notification::GroupMembers { connection, .. } => Some(*connection),
+			| Notification::GroupMembers { connection, .. }
+			| Notification::Bans { connection, .. } => Some(*connection),
 			Notification::Transfer(t) => Some(t.connection),
 			Notification::Sound(e) => e.connection,
 			Notification::OwnTalking { .. }

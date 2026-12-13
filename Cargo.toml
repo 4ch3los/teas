@@ -28,8 +28,11 @@ teas-store = { path = "crates/teas-store" }
 # Pinned to a git revision because the crates.io release is years behind master. The fork is
 # upstream ee3bc6f plus one commit that keeps the kick and ban reason message
 # (docs/upstream/tsclientlib-reason-message.patch); switch back once upstream has it.
-tsclientlib = { git = "https://github.com/4ch3los/tsclientlib", rev = "cd44dda6a662161b173385474433524e015258cc", default-features = false, features = ["audio", "default-tls"] }
+tsclientlib = { git = "https://github.com/4ch3los/tsclientlib", rev = "cd44dda6a662161b173385474433524e015258cc", default-features = false, features = ["audio", "default-tls", "unstable"] }
 tsproto-packets = { git = "https://github.com/4ch3los/tsclientlib", rev = "cd44dda6a662161b173385474433524e015258cc" }
+# For a listener on received commands that tsclientlib cannot parse (the ban list); with
+# tsclientlib's `unstable` feature, which gives access to the protocol connection.
+tsproto = { git = "https://github.com/4ch3los/tsclientlib", rev = "cd44dda6a662161b173385474433524e015258cc" }
 
 aes = "0.8"
 aes-gcm = "0.10"

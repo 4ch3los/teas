@@ -6,6 +6,7 @@
 mod account;
 mod action;
 mod admin;
+mod bans;
 mod bookmark;
 mod chat;
 mod client;
@@ -27,6 +28,7 @@ mod voice;
 
 pub use account::{Account, AccountError, SyncReport};
 pub use action::{Action, ChannelProperties, ConnectParams, LifecycleEvent, MessageTarget};
+pub use bans::{Ban, BanListError};
 pub use bookmark::{BookmarkError, Bookmarks, PasswordChange};
 pub use chat::{ChatBuffers, ChatKey, ChatMessage};
 pub use client::{Client, ClientConfig};

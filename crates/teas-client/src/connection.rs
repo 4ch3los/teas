@@ -23,6 +23,7 @@ use tsproto_packets::packets::AudioData;
 
 use crate::action::{ChannelProperties, ConnectParams, MessageTarget};
 use crate::admin;
+use crate::bans::{BanCommand, BanState};
 use crate::chat::{ChatBuffers, ChatKey, ChatMessage};
 use crate::client::Inner;
 use crate::files::{FileCommand, FileState};
@@ -91,6 +92,7 @@ pub(crate) enum Command {
 	SetAvatar(Option<Arc<[u8]>>),
 	Files(FileCommand),
 	Perms(PermCommand),
+	Bans(BanCommand),
 	SetMuted {
 		input: bool,
 		output: bool,
@@ -281,6 +283,7 @@ fn command_name(c: &Command) -> &'static str {
 		Command::SetAvatar(_) => "change your avatar",
 		Command::Files(c) => c.name(),
 		Command::Perms(c) => c.name(),
+		Command::Bans(c) => c.name(),
 		Command::SetMuted { .. } => "set mute",
 		Command::ClientDetails(_) => "get user details",
 		Command::ChannelDescription(_) => "get channel description",
@@ -404,6 +407,7 @@ async fn session(
 	// Avatars and icons, a few at a time.
 	let mut media = MediaQueue::new(id);
 	let mut perms = PermState::new(id);
+	let mut bans = BanState::new(id);
 	let mut removed_by_server: Option<Removal> = None;
 	// Our avatar on its way to the server, and the uploads that finished.
 	let mut avatar_upload: Option<(FiletransferHandle, Arc<[u8]>)> = None;
@@ -496,6 +500,7 @@ async fn session(
 			Step::TransferEnded(t, outcome) => files.ended(t, outcome, ctx),
 			Step::Cmd(Some(Command::Files(cmd))) => files.command(&mut con, cmd, ctx),
 			Step::Cmd(Some(Command::Perms(cmd))) => perms.command(&mut con, cmd, ctx),
+			Step::Cmd(Some(Command::Bans(cmd))) => bans.command(&mut con, cmd, ctx),
 			Step::AvatarUploaded(Err(error)) => ctx.publish(Notification::CommandFailed {
 				connection: id,
 				what: "change your avatar".into(),
@@ -623,6 +628,7 @@ async fn session(
 				StreamItem::MessageResult(handle, result) => {
 					if files.result(handle, &result, ctx)
 						|| perms.result(&mut con, handle, &result, ctx, shared)
+						|| bans.result(&mut con, handle, &result, ctx)
 					{
 						continue;
 					}
@@ -854,6 +860,7 @@ fn apply_command(
 		| Command::SetAvatar(Some(_))
 		| Command::Files(_)
 		| Command::Perms(_)
+		| Command::Bans(_)
 		| Command::Audio(_) => Ok(None),
 	}
 }

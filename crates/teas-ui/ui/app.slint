@@ -1,11 +1,12 @@
 import { Button, AboutSlint, Slider, Palette, ComboBox, ScrollView } from "std-widgets.slint";
-import { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, DetailFact, DetailTag, DetailTagRow, DetailMember, ServerHeader, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UserAction, PromptInfo, IdentityItem, ImportItem, BookmarkSection, AccountState, ChannelDraft, FileItem, TransferItem, PaletteItem, SoundEventItem, GroupChoice, GroupListItem, MemberItem, PermissionItem, ScreenStream, ShareSource } from "types.slint";
+import { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, DetailFact, DetailTag, DetailTagRow, DetailMember, ServerHeader, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UserAction, PromptInfo, IdentityItem, ImportItem, BookmarkSection, AccountState, ChannelDraft, FileItem, TransferItem, PaletteItem, SoundEventItem, GroupChoice, GroupListItem, MemberItem, PermissionItem, ScreenStream, ShareSource, BanItem } from "types.slint";
 import { Theme, Icons } from "theme.slint";
 import { Avatar, Icon, ToolButton, Field, PushButton, Sheet } from "widgets.slint";
 import { StartScreen, BookmarkEditor } from "start.slint";
 import { ChannelEditor } from "channel.slint";
 import { FilesView } from "files.slint";
 import { ClientGroupsView, GroupsView, PermissionsView } from "groups.slint";
+import { BansView } from "bans.slint";
 import { CommandPalette } from "palette.slint";
 import { SettingsView, FirstRun } from "settings.slint";
 import { ImportIdentities, ExportIdentity } from "identities.slint";
@@ -251,6 +252,11 @@ component Details inherits Rectangle {
                     text: "Groups and permissions";
                     touch: root.touch;
                     clicked => { root.action(UserAction.manage-groups, 0); }
+                }
+                PushButton {
+                    text: "Bans";
+                    touch: root.touch;
+                    clicked => { root.action(UserAction.manage-bans, 0); }
                 }
             }
 
@@ -1001,6 +1007,20 @@ export component AppWindow inherits Window {
     callback group-remove-member(MemberItem);
     callback groups-closed();
 
+    // The server's bans. Rust fills them and sets `showing-bans`.
+    in-out property <bool> showing-bans;
+    in property <[BanItem]> ban-items;
+    in property <int> ban-total;
+    in property <bool> bans-loading;
+    in property <string> bans-error;
+    in property <bool> bans-denied;
+    in property <string> bans-notice;
+    in-out property <string> bans-query;
+    callback bans-refresh();
+    callback bans-filter();
+    callback bans-unban(BanItem);
+    callback bans-closed();
+
     // The permission editor. Rust fills it and sets `showing-permissions`.
     in-out property <bool> showing-permissions;
     in property <string> perm-title;
@@ -1610,6 +1630,46 @@ export component AppWindow inherits Window {
                 permissions => { root.user-action(UserAction.group-permissions, root.group-selected); }
                 add-member => { root.user-action(UserAction.add-group-member, root.group-selected); }
                 remove-member(m) => { root.group-remove-member(m); }
+            }
+        }
+    }
+
+    if root.showing-bans: Rectangle {
+        background: root.compact ? Theme.pane : #0009;
+        TouchArea {
+            clicked => {
+                root.showing-bans = false;
+                root.bans-closed();
+            }
+        }
+        Rectangle {
+            width: root.compact ? root.width : min(640px, root.width - 48px);
+            height: root.compact ? root.height : min(600px, root.height - 48px);
+            border-radius: root.compact ? 0px : 14px;
+            clip: true;
+            border-width: root.compact ? 0px : 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: root.compact ? 0px : 30px;
+            drop-shadow-color: #0008;
+            TouchArea { }
+            BansView {
+                y: root.compact ? root.safe-area-insets.top : 0px;
+                height: parent.height - self.y - (root.compact ? root.safe-area-insets.bottom : 0px);
+                touch: root.compact;
+                items: root.ban-items;
+                total: root.ban-total;
+                loading: root.bans-loading;
+                error: root.bans-error;
+                denied: root.bans-denied;
+                notice: root.bans-notice;
+                query <=> root.bans-query;
+                close => {
+                    root.showing-bans = false;
+                    root.bans-closed();
+                }
+                refresh => { root.bans-refresh(); }
+                filter => { root.bans-filter(); }
+                unban(b) => { root.bans-unban(b); }
             }
         }
     }

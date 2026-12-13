@@ -28,6 +28,7 @@ time.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "net"] }
 tracing.workspace = true
 tsclientlib.workspace = true
+tsproto.workspace = true
 tsproto-packets.workspace = true
 
 [dev-dependencies]

@@ -94,6 +94,9 @@ export enum UserAction {
     delete-group,
     group-permissions,
     add-group-member,
+    // The server's bans; the id is the ban.
+    manage-bans,
+    remove-ban,
 }
 
 // The dialog asking for the text of a poke, kick or ban. Rust fills it.
@@ -530,4 +533,20 @@ export struct PermissionItem {
     skip: bool,
     // The power needed to change this permission ("grant"); empty when not set.
     grant-text: string,
+}
+
+// One ban of the server's list. Rust fills it.
+export struct BanItem {
+    // The ban's id on the server.
+    id: int,
+    // Who or what is banned: the nickname they had, else the name, uid or address.
+    title: string,
+    // What the ban matches: "Unique id …", "Address …", "Name …".
+    targets: string,
+    reason: string,
+    // "Banned by Kai on 12 Nov 2026, 14:03 · ends 19 Nov 2026, 14:03".
+    banned-by: string,
+    // "Permanent", "6 days left" or "Ended".
+    expires: string,
+    permanent: bool,
 }

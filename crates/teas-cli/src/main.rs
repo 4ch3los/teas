@@ -946,6 +946,7 @@ async fn connect(paths: Paths, resolver: Resolver, opts: ConnectOpts) -> Result<
 	eprintln!(
 		"    targets: sg:<id> cg:<id> ch:<id> cl:<database id> cc:<channel id>:<database id>"
 	);
+	eprintln!("  /bans /unban <ban id> /unbanall");
 	eprintln!(
 		"  /ls <channel id> [path] /mkdir /rm <channel id> <path> /mv <channel id> <from> <to>"
 	);
@@ -1113,6 +1114,27 @@ async fn connect(paths: Paths, resolver: Resolver, opts: ConnectOpts) -> Result<
 							}
 						}
 						Err(e) => println!("[members] {kind:?} {group}: {e}"),
+					},
+					Notification::Bans { bans, .. } => match bans {
+						Ok(bans) => {
+							println!("[bans] {}", bans.len());
+							let now = std::time::SystemTime::now()
+								.duration_since(std::time::UNIX_EPOCH)
+								.map_or(0, |d| d.as_secs() as i64);
+							for b in bans {
+								let ends = match b.remaining(now) {
+									None => "permanent".to_string(),
+									Some(0) => "ended".to_string(),
+									Some(s) => format!("{s} s left"),
+								};
+								println!(
+									"  #{} {:?} uid={:?} ip={:?} name={:?} by {:?}, {ends}, reason {:?}",
+									b.id, b.last_nickname, b.uid, b.ip, b.name, b.invoker_name, b.reason
+								);
+							}
+						}
+						Err(e) if e.permission_denied => println!("[bans] not allowed: {}", e.message),
+						Err(e) => println!("[bans] {}", e.message),
 					},
 					Notification::FilesChanged { channel, path, .. } => {
 						println!("[files] #{channel} {path} changed");
@@ -1498,6 +1520,12 @@ fn perm_command(
 			_ => Err("usage: /setcg <group id> <channel id> <database id>"),
 		},
 		"/permdefs" => Ok(Action::ListPermissionDefinitions { connection }),
+		"/bans" => Ok(Action::ListBans { connection }),
+		"/unban" => match num(0).and_then(|b| u32::try_from(b).ok()) {
+			Some(ban) => Ok(Action::RemoveBan { connection, ban }),
+			None => Err("usage: /unban <ban id>"),
+		},
+		"/unbanall" => Ok(Action::RemoveAllBans { connection }),
 		"/perms" => match words.first().and_then(|w| parse_target(w)) {
 			Some(target) => Ok(Action::ListPermissions { connection, target }),
 			None => Err("usage: /perms <target>"),

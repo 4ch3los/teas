@@ -26,6 +26,7 @@ pub(crate) enum Run {
 	CreateChannel,
 	EditDescription,
 	ManageGroups,
+	ManageBans,
 	ToggleScreenShare,
 	Join(u64),
 	Message(u16),
@@ -188,6 +189,7 @@ impl Ui {
 				"",
 				Run::ManageGroups,
 			);
+			action("Bans", "banned unban ban list admin", "", Run::ManageBans);
 			action("Disconnect", "leave quit close", "", Run::Disconnect);
 		}
 		action("Show transfers", "downloads uploads files", "", Run::ShowTransfers);
@@ -340,6 +342,7 @@ impl Ui {
 			Run::CreateChannel => self.new_channel(0),
 			Run::EditDescription => self.open_description_prompt(None),
 			Run::ManageGroups => self.open_groups(),
+			Run::ManageBans => self.open_bans(),
 			Run::ToggleScreenShare => self.toggle_screen_share(),
 			Run::Join(channel) => self.join(channel),
 			Run::Message(client) => self.message_client(client),
