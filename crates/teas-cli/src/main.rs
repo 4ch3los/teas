@@ -896,7 +896,11 @@ async fn connect(paths: Paths, resolver: Resolver, opts: ConnectOpts) -> Result<
 			cap.set_noise_suppression(settings.audio.noise_suppression);
 			cap.set_gain(settings.audio.input_gain);
 		}
-		engine.mixer().set_master_volume(settings.audio.master_volume);
+		{
+			let mut mixer = engine.mixer();
+			mixer.set_master_volume(settings.audio.master_volume);
+			mixer.set_leveling(settings.audio.even_out_voices);
+		}
 		let engine: Arc<dyn VoiceIo> = Arc::new(engine);
 		config.audio = Some(engine.clone());
 		config.audio_packets = Some(rx);

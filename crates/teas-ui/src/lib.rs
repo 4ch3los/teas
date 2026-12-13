@@ -39,6 +39,7 @@ mod tabs;
 ))]
 mod tray;
 pub mod tree;
+mod user_audio;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -175,6 +176,8 @@ struct Ui {
 	media: RefCell<details::Media>,
 	/// A redraw for arrived pictures is scheduled.
 	redraw_pending: std::cell::Cell<bool>,
+	/// Users' own volumes and mutes, saved by unique id.
+	user_audio: RefCell<user_audio::UserAudio>,
 	#[cfg(all(
 		feature = "desktop",
 		any(target_os = "macos", target_os = "windows", target_os = "linux")
@@ -296,6 +299,7 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 		details_shown: RefCell::default(),
 		media: RefCell::default(),
 		redraw_pending: std::cell::Cell::new(false),
+		user_audio: RefCell::default(),
 		#[cfg(all(
 			feature = "desktop",
 			any(target_os = "macos", target_os = "windows", target_os = "linux")
@@ -493,6 +497,7 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 	}
 
 	window.run()?;
+	with_ui(|ui| ui.flush_user_audio());
 	UI.with(|u| u.borrow_mut().take());
 	Ok(())
 }
@@ -745,6 +750,7 @@ impl Ui {
 				client,
 				volume: percent / 100.0,
 			});
+			ui.save_user_audio(client, false);
 		}));
 		w.on_push_to_talk(cb!(|ui, pressed| ui.push_to_talk(pressed)));
 		w.on_settings_changed(cb!(|ui| ui.on_settings_changed()));
@@ -1300,6 +1306,15 @@ impl Ui {
 		}
 		if let Notification::State { connection, state } = &n {
 			self.screen_share_state(*connection, state);
+			self.restore_user_audio(*connection, state);
+		}
+		// A new session forgets everyone's volume in the mixer; apply the saved ones again.
+		if let Notification::Status {
+			connection,
+			status: ConnectionStatus::Connecting | ConnectionStatus::Reconnecting { .. },
+		} = &n
+		{
+			self.forget_user_audio(*connection);
 		}
 		// Notifications for other tabs update their parked state; closed tabs are ignored.
 		if let Some(c) = n.connection()

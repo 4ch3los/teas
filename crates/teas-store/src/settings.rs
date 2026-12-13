@@ -118,6 +118,10 @@ pub struct AudioSettings {
 	pub master_volume: f32,
 	/// Microphone gain, 0.0..=2.0.
 	pub input_gain: f32,
+	/// Even out voices: raise quiet talkers and lower loud ones automatically, on top of
+	/// each user's own volume. Off by default: it changes what people sound like, and it
+	/// can raise the background noise of someone who transmits continuously.
+	pub even_out_voices: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -208,6 +212,7 @@ impl Default for AudioSettings {
 			noise_suppression: true,
 			master_volume: 1.0,
 			input_gain: 1.0,
+			even_out_voices: false,
 		}
 	}
 }
@@ -268,6 +273,7 @@ mod tests {
 		assert_eq!(s.nickname, "x");
 		assert_eq!(s.audio.activation, ActivationMode::Continuous);
 		assert_eq!(s.audio.master_volume, 1.0);
+		assert!(!s.audio.even_out_voices);
 		assert_eq!(s.version, Settings::CURRENT_VERSION);
 	}
 }

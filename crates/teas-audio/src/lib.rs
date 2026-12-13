@@ -4,7 +4,8 @@
 //!
 //! - [`CaptureProcessor`]: gain, noise suppression, loudness, voice activation,
 //!   transmission mode and Opus encoding. Fed with mono 48 kHz samples, emits packets.
-//! - [`Mixer`]: per-talker jitter buffers (from `tsclientlib`), per-user and master volume.
+//! - [`Mixer`]: per-talker jitter buffers (from `tsclientlib`), per-user and master volume,
+//!   and optionally a [`Leveler`] per talker that evens out how loud people are.
 //! - [`AudioEngine`]: owns the `cpal` streams on a dedicated thread and connects them to
 //!   the two parts above.
 //! - [`Cue`] and [`Speaker`]: notification sounds (mixed into playback) and spoken lines.
@@ -15,6 +16,7 @@ mod capture;
 mod cue;
 mod devices;
 mod engine;
+mod leveler;
 mod mixer;
 mod resample;
 mod session;
@@ -24,6 +26,7 @@ pub use capture::{CaptureProcessor, Level, TransmitMode, WhisperTarget};
 pub use cue::{Cue, CueError, Tone, decode as decode_cue};
 pub use devices::{DeviceInfo, input_devices, output_devices};
 pub use engine::{AudioEngine, EngineConfig};
+pub use leveler::Leveler;
 pub use mixer::{Mixer, TalkerId};
 pub use resample::Resampler;
 pub use session::{AudioSession, NoopSession, SessionEvent, platform_session};

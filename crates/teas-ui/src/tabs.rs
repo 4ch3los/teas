@@ -253,6 +253,7 @@ impl Ui {
 		}
 		self.forget_whisper(id);
 		self.screen_share_closed(id);
+		self.forget_user_audio(id);
 		self.tabs.borrow_mut().retain(|t| t.id != id);
 		self.parked.borrow_mut().remove(&id);
 		if self.active_tab() != Some(id) {
