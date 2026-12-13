@@ -139,6 +139,9 @@ cat >"$APP/Info.plist" <<PLIST
 	<key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
 	<key>UILaunchScreen</key><dict/>
 	<key>UIRequiresFullScreen</key><false/>
+	<!-- Keeps the app, and with it the server connection, running in the background while the
+	     voice-chat audio session is active; without it iOS suspends the app within seconds. -->
+	<key>UIBackgroundModes</key><array><string>audio</string></array>
 	<!-- iOS 27 stops apps without the scene lifecycle; Slint brings the scene delegate. -->
 	<key>UIApplicationSceneManifest</key><dict>
 		<key>UIApplicationSupportsMultipleScenes</key><false/>
