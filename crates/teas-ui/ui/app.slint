@@ -1190,11 +1190,16 @@ export component AppWindow inherits Window {
 
         VerticalLayout {
             // Keep clear of the notch, status bar and home indicator on phones, and of the
-            // on-screen keyboard while it is shown. All zero on desktop.
+            // on-screen keyboard while it is shown. All zero on desktop. The keyboard size only
+            // counts while a text field has focus: on iOS Slint follows the keyboard's animation
+            // frame by frame, and a hide it doesn't see (such as in the background) leaves the
+            // old height behind, which kept an empty band at the bottom of the screen.
             padding-top: root.safe-area-insets.top;
             padding-left: root.safe-area-insets.left;
             padding-right: root.safe-area-insets.right;
-            padding-bottom: max(root.safe-area-insets.bottom, root.virtual-keyboard-size.height);
+            padding-bottom: TextInputInterface.text-input-focused
+                ? max(root.safe-area-insets.bottom, root.virtual-keyboard-size.height)
+                : root.safe-area-insets.bottom;
 
             if root.server-tabs.length > 0: ServerTabStrip {
                 tabs: root.server-tabs;
