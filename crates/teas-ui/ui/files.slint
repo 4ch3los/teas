@@ -192,6 +192,8 @@ export component FilesView inherits Rectangle {
     in property <bool> has-finished;
     // 0 files, 1 transfers.
     in-out property <int> tab;
+    // True while files are being dragged over the window from the OS.
+    in property <bool> file-drag-hover;
     callback close();
     callback open(FileItem);
     callback crumb(int);
@@ -213,7 +215,7 @@ export component FilesView inherits Rectangle {
     accessible-label: root.title;
 
     // Files dropped from the system go into the folder shown.
-    DropArea {
+    drop := DropArea {
         can-drop(e) => { return root.tab == 0 && !root.needs-password ? DragAction.copy : DragAction.none; }
         dropped(e) => {
             root.files-dropped(e.data);
@@ -375,6 +377,18 @@ export component FilesView inherits Rectangle {
                 vertical-alignment: center;
                 wrap: word-wrap;
                 width: parent.width - 48px;
+            }
+            if drop.has-drag || root.file-drag-hover: Rectangle {
+                background: Theme.accent-soft;
+                opacity: 0.92;
+                border-width: 2px;
+                border-color: Theme.accent;
+                border-radius: 10px;
+                Text {
+                    text: "Drop files to upload to this folder";
+                    font-weight: 600;
+                    color: Theme.text;
+                }
             }
         }
 

@@ -363,6 +363,8 @@ export component ChatView inherits Rectangle {
     in property <bool> scot-enabled;
     // Non-empty while images are being uploaded to scot.
     in property <string> scot-uploading;
+    // True while files are being dragged over the window from the OS.
+    in property <bool> file-drag-hover;
     // Bumped by Rust when new messages arrive; the view follows if it was at the bottom.
     in property <int> revision;
     callback send(string);
@@ -549,7 +551,7 @@ export component ChatView inherits Rectangle {
                 }
             }
 
-            if drop.has-drag: Rectangle {
+            if drop.has-drag || root.file-drag-hover: Rectangle {
                 background: Theme.accent-soft;
                 opacity: 0.92;
                 border-width: 2px;

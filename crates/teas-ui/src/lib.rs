@@ -236,6 +236,38 @@ fn with_ui(f: impl FnOnce(&Rc<Ui>)) {
 	})
 }
 
+/// Bridge OS file drag-and-drop events from winit to Slint.
+///
+/// Slint's winit backend does not forward `WindowEvent::HoveredFile`,
+/// `HoveredFileCancelled` or `DroppedFile` to `DropArea` items yet, so intercept them
+/// directly on the window.
+#[cfg(all(
+	feature = "desktop",
+	any(target_os = "macos", target_os = "windows", target_os = "linux")
+))]
+fn install_file_drop_handler(window: &AppWindow) {
+	use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
+
+	window.window().on_winit_window_event(move |_slint_window, event| {
+		match event {
+			WindowEvent::HoveredFile(path) => {
+				tracing::debug!(path = %path.display(), "OS file drag hover");
+				with_ui(|ui| ui.set_file_drag_hover(true));
+			}
+			WindowEvent::HoveredFileCancelled => {
+				tracing::debug!("OS file drag cancelled");
+				with_ui(|ui| ui.set_file_drag_hover(false));
+			}
+			WindowEvent::DroppedFile(path) => {
+				tracing::debug!(path = %path.display(), "OS file dropped");
+				with_ui(|ui| ui.queue_os_file_drop(path.clone()));
+			}
+			_ => {}
+		}
+		EventResult::Propagate
+	});
+}
+
 /// Start the UI and run the event loop until the window closes.
 pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 	let window = AppWindow::new()?;
@@ -359,6 +391,11 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 	ui.connect_update_callbacks(&window);
 	ui.connect_files_callbacks(&window);
 	ui.connect_finder_callbacks(&window);
+	#[cfg(all(
+		feature = "desktop",
+		any(target_os = "macos", target_os = "windows", target_os = "linux")
+	))]
+	install_file_drop_handler(&window);
 	ui.chat.set_preview_requester(Box::new(|url| {
 		// Rows render while the model is borrowed: ask from the event loop.
 		let url = url.to_string();

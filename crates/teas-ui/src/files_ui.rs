@@ -542,7 +542,7 @@ impl Ui {
 	}
 
 	/// Upload into the folder shown in the browser.
-	fn upload_into_view(&self, local: &Path) {
+	pub(crate) fn upload_into_view(&self, local: &Path) {
 		let (connection, channel, dir, taken) = {
 			let f = self.files.borrow();
 			let taken: Vec<String> = f.view.entries.iter().map(|e| e.name.clone()).collect();

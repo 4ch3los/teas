@@ -23,6 +23,13 @@ pub(crate) struct ScotView {
 	next_upload_id: u64,
 	/// In-flight uploads: `(id, display_name)`.
 	active_uploads: Vec<(u64, String)>,
+	/// Paths accumulated from consecutive `winit::event::WindowEvent::DroppedFile` events
+	/// in a single OS drop before flushing on the event loop.
+	#[cfg(all(
+		feature = "desktop",
+		any(target_os = "macos", target_os = "windows", target_os = "linux")
+	))]
+	pending_drop: Vec<PathBuf>,
 }
 
 enum ScotSource {
@@ -270,6 +277,62 @@ impl Ui {
 		);
 	}
 
+	/// Toggle the drop highlight when the OS drags files over or away from the window.
+	#[cfg(all(
+		feature = "desktop",
+		any(target_os = "macos", target_os = "windows", target_os = "linux")
+	))]
+	pub(crate) fn set_file_drag_hover(&self, hovering: bool) {
+		if let Some(w) = self.window() {
+			w.set_file_drag_hover(hovering);
+		}
+	}
+
+	/// Collect one `WindowEvent::DroppedFile` path and schedule a flush once all files from
+	/// the drop gesture have arrived.
+	#[cfg(all(
+		feature = "desktop",
+		any(target_os = "macos", target_os = "windows", target_os = "linux")
+	))]
+	pub(crate) fn queue_os_file_drop(&self, path: PathBuf) {
+		let schedule = {
+			let mut v = self.scot.borrow_mut();
+			let first = v.pending_drop.is_empty();
+			v.pending_drop.push(path);
+			first
+		};
+		if schedule {
+			let _ = slint::invoke_from_event_loop(|| {
+				with_ui(|ui| {
+					ui.set_file_drag_hover(false);
+					let paths = std::mem::take(&mut ui.scot.borrow_mut().pending_drop);
+					ui.handle_os_file_drop(paths);
+				});
+			});
+		}
+	}
+
+	/// Route files dropped from the OS to the open Files sheet or the active chat.
+	#[cfg(all(
+		feature = "desktop",
+		any(target_os = "macos", target_os = "windows", target_os = "linux")
+	))]
+	pub(crate) fn handle_os_file_drop(&self, paths: Vec<PathBuf>) {
+		if paths.is_empty() {
+			return;
+		}
+		let Some(w) = self.window() else { return };
+		if w.get_files_accepts_file_drop() {
+			for path in paths {
+				self.upload_into_view(&path);
+			}
+			return;
+		}
+		if w.get_chat_accepts_file_drop() {
+			self.handle_chat_dropped_paths(paths);
+		}
+	}
+
 	/// Files or an image dropped onto the chat: images upload to scot (when configured) and
 	/// share their link in the active chat; everything else uploads to the channel's files.
 	pub(crate) fn handle_chat_drop(&self, data: DataTransfer) {
@@ -304,6 +367,15 @@ impl Ui {
 				return;
 			}
 			self.push_local("Teas", "Dropped something that is not a file.".into());
+			return;
+		}
+
+		self.handle_chat_dropped_paths(paths);
+	}
+
+	/// Upload dropped image files to scot (when configured) and other files to the channel.
+	pub(crate) fn handle_chat_dropped_paths(&self, paths: Vec<PathBuf>) {
+		if paths.is_empty() {
 			return;
 		}
 

@@ -968,6 +968,33 @@ export component AppWindow inherits Window {
     callback load-older();
     callback link-clicked(string);
     callback files-dropped(data-transfer);
+    // True while OS files are dragged over the window (delivered via winit).
+    in-out property <bool> file-drag-hover;
+    property <bool> blocking-sheet-open: root.showing-client-groups
+        || root.showing-groups
+        || root.showing-bans
+        || root.showing-share-chooser
+        || root.showing-screen
+        || root.showing-permissions
+        || root.editing-channel
+        || root.editing
+        || root.asking-password
+        || root.showing-palette
+        || root.prompting
+        || root.showing-settings
+        || root.importing
+        || root.exporting
+        || root.confirming-delete
+        || root.first-run
+        || root.show-about;
+    out property <bool> files-accepts-file-drop: root.showing-files
+        && root.files-tab == 0
+        && !root.files-needs-password
+        && !root.blocking-sheet-open;
+    out property <bool> chat-accepts-file-drop: root.screen == Screen.server
+        && (!root.compact || root.page == 1)
+        && !root.showing-files
+        && !root.blocking-sheet-open;
     callback toggle-mic();
     callback toggle-speakers();
     callback toggle-away();
@@ -1484,6 +1511,7 @@ export component AppWindow inherits Window {
                     loading-older: root.loading-older;
                     scot-enabled: root.scot-enabled;
                     scot-uploading: root.scot-uploading;
+                    file-drag-hover: root.file-drag-hover && root.chat-accepts-file-drop;
                     revision: root.chat-revision;
                     send(t) => { root.send-message(t); }
                     select-chat(i) => { root.select-chat(i); }
@@ -1582,6 +1610,7 @@ export component AppWindow inherits Window {
                     loading-older: root.loading-older;
                     scot-enabled: root.scot-enabled;
                     scot-uploading: root.scot-uploading;
+                    file-drag-hover: root.file-drag-hover && root.chat-accepts-file-drop;
                     revision: root.chat-revision;
                     send(t) => { root.send-message(t); }
                     select-chat(i) => { root.select-chat(i); }
@@ -1654,6 +1683,7 @@ export component AppWindow inherits Window {
                 transfers: root.transfers;
                 has-finished: root.transfers-finished;
                 tab <=> root.files-tab;
+                file-drag-hover: root.file-drag-hover && root.files-accepts-file-drop;
                 close => {
                     root.showing-files = false;
                     root.files-closed();
