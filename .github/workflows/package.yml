@@ -7,11 +7,13 @@
 # Tag vX.Y.Z (must match the version in Cargo.toml): a draft release with the packages, to
 #   check and publish by hand.
 #
-# macOS signing is optional. Without these secrets the app is signed ad hoc; with them it is
-# signed with the Developer ID and notarised:
-#   MACOS_CERTIFICATE           base64 of the "Developer ID Application" certificate (.p12)
+# macOS signing is optional. Without these secrets the app is signed ad hoc; with a
+# self-signed (or Apple Development) code signing certificate, permissions persist across
+# auto-updates; with a Developer ID Application certificate it also gets the hardened runtime
+# and notarisation:
+#   MACOS_CERTIFICATE           base64 of a code signing certificate (.p12)
 #   MACOS_CERTIFICATE_PASSWORD  its export password
-#   APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD   notarisation (app-specific password)
+#   APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD   notarisation (Developer ID only)
 name: Package
 
 on:
@@ -63,10 +65,21 @@ jobs:
           rm "$RUNNER_TEMP/certificate.p12"
           security set-key-partition-list -S apple-tool:,apple: -k "$password" "$keychain" >/dev/null
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
-          identity=$(security find-identity -v -p codesigning "$keychain" |
-            sed -n 's/.*"\(Developer ID Application: .*\)"$/\1/p' | head -n 1)
-          [ -n "$identity" ] || { echo "no Developer ID Application identity in the certificate"; exit 1; }
-          echo "TEAS_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+          dev_id=$(security find-identity -v -p codesigning "$keychain" |
+            sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -n 1)
+          if [ -n "$dev_id" ]; then
+            echo "TEAS_SIGN_IDENTITY=$dev_id" >> "$GITHUB_ENV"
+            echo "TEAS_SIGN_DEVELOPER_ID=1" >> "$GITHUB_ENV"
+          else
+            # Self-signed certs are untrusted in the temporary keychain, so omit `-v` and
+            # pass the SHA-1 hash to codesign.
+            hash=$(security find-identity -p codesigning "$keychain" |
+              awk '/^[[:space:]]*[0-9]+\)/ { print $2; exit }')
+            [ -n "$hash" ] || { echo "no code signing identity in the certificate"; exit 1; }
+            echo "TEAS_SIGN_IDENTITY=$hash" >> "$GITHUB_ENV"
+            echo "TEAS_SIGN_DEVELOPER_ID=0" >> "$GITHUB_ENV"
+          fi
+          echo "TEAS_SIGN_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
       - name: Package
         env:
           TEAS_NOTARY_APPLE_ID: ${{ secrets.APPLE_ID }}
