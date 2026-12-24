@@ -28,6 +28,7 @@ pub(crate) enum Run {
 	ManageGroups,
 	ManageBans,
 	ToggleScreenShare,
+	CheckForUpdates,
 	/// The history finder on a tab: 0 links, 1 messages.
 	Find(i32),
 	Join(u64),
@@ -202,6 +203,14 @@ impl Ui {
 			action("Disconnect", "leave quit close", "", Run::Disconnect);
 		}
 		action("Show transfers", "downloads uploads files", "", Run::ShowTransfers);
+		if teas_client::update::is_supported() && cfg!(feature = "desktop") {
+			action(
+				"Check for updates",
+				"upgrade version release preview",
+				"",
+				Run::CheckForUpdates,
+			);
+		}
 		action("Connect to a server", "new tab bookmark address", "⌘T", Run::NewTab);
 		for (i, page) in
 			["General", "Audio", "Hotkeys", "Notifications", "Identities", "Account", "Privacy"]
@@ -211,7 +220,11 @@ impl Ui {
 			out.push(Entry {
 				title: format!("Settings: {page}"),
 				kind: "Settings",
-				keywords: "preferences options".into(),
+				keywords: if i == 0 {
+					"preferences options scot image upload screen share".into()
+				} else {
+					"preferences options".into()
+				},
 				shortcut: if i == 0 { "⌘," } else { "" },
 				icon: 6,
 				run: Run::Settings(i as i32),
@@ -353,6 +366,13 @@ impl Ui {
 			Run::ManageGroups => self.open_groups(),
 			Run::ManageBans => self.open_bans(),
 			Run::ToggleScreenShare => self.toggle_screen_share(),
+			Run::CheckForUpdates => {
+				self.open_settings();
+				if let Some(w) = self.window() {
+					w.set_settings_page(0);
+				}
+				self.check_for_updates(false);
+			}
 			Run::Find(tab) => self.open_finder(tab),
 			Run::Join(channel) => self.join(channel),
 			Run::Message(client) => self.message_client(client),

@@ -16,6 +16,7 @@ VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$ROOT/Cargo.toml" | head -n 1)
 # must be numbers.
 NUMERIC_VERSION=${VERSION%%-*}
 BUILD=$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 0)
+FULL_SHA=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo "")
 SHA=$(git -C "$ROOT" rev-parse --short=8 HEAD 2>/dev/null || echo unknown)
 if git -C "$ROOT" describe --exact-match --tags --match "v$VERSION" HEAD >/dev/null 2>&1; then
 	LABEL=$VERSION
@@ -25,4 +26,5 @@ fi
 DIST="$ROOT/target/dist"
 mkdir -p "$DIST"
 export TEAS_BUILD_LABEL="$LABEL"
+export TEAS_BUILD_COMMIT="$FULL_SHA"
 echo "Packaging Teas $LABEL"

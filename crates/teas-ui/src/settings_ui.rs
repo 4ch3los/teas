@@ -95,6 +95,14 @@ impl Ui {
 		if after.screen_share != before.screen_share {
 			self.refresh_share_status();
 		}
+		if after.scot.server != before.scot.server {
+			self.scot_server_changed();
+		} else if after.scot != before.scot {
+			self.refresh_scot();
+		}
+		if after.updates.channel != before.updates.channel {
+			self.on_update_channel_changed();
+		}
 		if after.audio != before.audio {
 			let devices_changed = after.audio.input_device != before.audio.input_device
 				|| after.audio.output_device != before.audio.output_device;

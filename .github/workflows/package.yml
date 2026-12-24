@@ -144,6 +144,8 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: Checksums
+        run: (cd dist && sha256sum * > SHA256SUMS)
       - name: Draft release
         if: github.ref_type == 'tag'
         run: |

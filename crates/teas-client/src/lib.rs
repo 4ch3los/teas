@@ -19,11 +19,13 @@ mod notify;
 mod permissions;
 mod preview;
 mod replay;
+pub mod scot;
 pub mod screen_share;
 mod server_log;
 mod sound_event;
 mod state;
 pub mod teamspeak;
+pub mod update;
 mod voice;
 
 pub use account::{Account, AccountError, SyncReport};

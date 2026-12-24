@@ -27,6 +27,8 @@ pub struct Settings {
 	pub account: AccountSettings,
 	pub sounds: SoundSettings,
 	pub screen_share: ScreenShareSettings,
+	pub scot: ScotSettings,
+	pub updates: UpdateSettings,
 }
 
 /// Screen sharing through a Screego server.
@@ -35,6 +37,47 @@ pub struct Settings {
 pub struct ScreenShareSettings {
 	/// The Screego server's address, like `screen.example.org`; empty turns sharing off.
 	pub server: String,
+}
+
+/// Image sharing through a scot server (<https://gitlab.com/4ch3los/scot>).
+///
+/// The API token is kept in the secret store (`SecretKey::ScotToken`), not here.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScotSettings {
+	/// The scot server's address, like `scot.example.com`; empty turns image uploads off.
+	pub server: String,
+	/// Encrypt uploads end-to-end before sending; the key stays in the link's `#fragment`.
+	pub encrypt: bool,
+}
+
+/// Automatic update checks against GitHub releases (desktop only).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateSettings {
+	/// Check for a newer version when Teas starts.
+	pub check_on_start: bool,
+	/// Which release track to follow.
+	pub channel: UpdateChannel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum UpdateChannel {
+	Stable,
+	Preview,
+}
+
+impl Default for UpdateChannel {
+	fn default() -> Self {
+		if env!("CARGO_PKG_VERSION").contains('-') { Self::Preview } else { Self::Stable }
+	}
+}
+
+impl Default for UpdateSettings {
+	fn default() -> Self {
+		Self { check_on_start: true, channel: UpdateChannel::default() }
+	}
 }
 
 /// Notification sounds and spoken lines.
@@ -198,6 +241,8 @@ impl Default for Settings {
 			account: AccountSettings::default(),
 			sounds: SoundSettings::default(),
 			screen_share: ScreenShareSettings::default(),
+			scot: ScotSettings::default(),
+			updates: UpdateSettings::default(),
 		}
 	}
 }

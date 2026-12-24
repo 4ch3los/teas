@@ -30,6 +30,7 @@ mod identities_ui;
 mod move_ui;
 mod palette;
 mod prefs;
+mod scot_ui;
 mod settings_ui;
 mod share_ui;
 mod sound_packs;
@@ -42,6 +43,7 @@ mod tabs;
 ))]
 mod tray;
 pub mod tree;
+mod update_ui;
 mod user_audio;
 
 use std::cell::RefCell;
@@ -65,6 +67,26 @@ use crate::fake::Rng;
 use crate::tree::{TreeViewState, tree_items};
 
 slint::include_modules!();
+
+/// "0.1.0", or "0.1.0-preview.412-1a2b3c4d" for builds the packaging scripts make from a
+/// commit without a release tag (they set `TEAS_BUILD_LABEL`).
+pub const VERSION: &str = match option_env!("TEAS_BUILD_LABEL") {
+	Some(label) => label,
+	None => env!("CARGO_PKG_VERSION"),
+};
+
+/// Full git commit SHA embedded by packaging scripts (`TEAS_BUILD_COMMIT`), or empty for
+/// local development builds.
+pub const COMMIT: &str = match option_env!("TEAS_BUILD_COMMIT") {
+	Some(sha) => sha,
+	None => "",
+};
+
+/// GitHub repository (`owner/name`) checked for desktop updates (`TEAS_UPDATE_REPO`).
+pub const UPDATE_REPO: &str = match option_env!("TEAS_UPDATE_REPO") {
+	Some(repo) => repo,
+	None => teas_client::update::DEFAULT_REPO,
+};
 
 /// How to start the UI.
 #[derive(Clone, Debug, Default)]
@@ -150,6 +172,10 @@ struct Ui {
 	preparing: std::cell::Cell<bool>,
 	/// The myTeamSpeak account's sign-in and sync state.
 	account_view: RefCell<account_ui::AccountView>,
+	/// scot image upload state and in-flight uploads.
+	scot: RefCell<scot_ui::ScotView>,
+	/// Desktop auto-updater state.
+	update: RefCell<update_ui::UpdateView>,
 	/// What the import sheet offers, and its rows (with the selection).
 	import: RefCell<(Vec<teas_client::ImportCandidate>, Rc<VecModel<ImportItem>>)>,
 	/// The sound pack in use, the packs to choose from, and the speech voice.
@@ -214,6 +240,7 @@ fn with_ui(f: impl FnOnce(&Rc<Ui>)) {
 pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 	let window = AppWindow::new()?;
 	window.set_force_compact(opts.compact);
+	window.set_app_version(VERSION.into());
 
 	let chat = ChatModel::new(Box::new(fake::demo_image));
 	let tree_model = Rc::new(VecModel::default());
@@ -291,6 +318,8 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 		identity_jobs: std::cell::Cell::new(0),
 		preparing: std::cell::Cell::new(false),
 		account_view: RefCell::default(),
+		scot: RefCell::default(),
+		update: RefCell::default(),
 		import: RefCell::new((Vec::new(), Rc::new(VecModel::default()))),
 		sounds: RefCell::default(),
 		palette: RefCell::default(),
@@ -326,6 +355,8 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 	ui.connect_callbacks(&window);
 	ui.connect_identity_callbacks(&window);
 	ui.connect_account_callbacks(&window);
+	ui.connect_scot_callbacks(&window);
+	ui.connect_update_callbacks(&window);
 	ui.connect_files_callbacks(&window);
 	ui.connect_finder_callbacks(&window);
 	ui.chat.set_preview_requester(Box::new(|url| {
@@ -352,6 +383,8 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 		ui.refresh_identities();
 		ui.fill_identity_levels();
 		ui.init_account();
+		ui.init_scot();
+		ui.init_updates();
 		ui.init_sounds();
 		ui.refresh_sound_events();
 	}
@@ -628,15 +661,7 @@ impl Ui {
 		w.on_screen_open_browser(cb!(|ui| ui.screen_open_browser()));
 		w.on_share_source(cb!(|ui, index| ui.share_source(index)));
 		w.on_share_chooser_closed(cb!(|ui| ui.share_chooser_closed()));
-		w.on_files_dropped(cb!(|ui, data| {
-			let paths: Vec<std::path::PathBuf> =
-				data.file_paths().map(|paths| paths.map(Into::into).collect()).unwrap_or_default();
-			if paths.is_empty() {
-				ui.push_local("Teas", "Dropped something that is not a file.".into());
-			} else {
-				ui.upload_to_own_channel(paths);
-			}
-		}));
+		w.on_files_dropped(cb!(|ui, data| ui.handle_chat_drop(data)));
 		w.on_toggle_mic(cb!(|ui| {
 			let muted = !ui.window().map(|w| w.get_status().input_muted).unwrap_or(false);
 			ui.set_status(|s| s.input_muted = muted);

@@ -14,15 +14,20 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use teas_client::ConnectParams;
-
-/// "0.1.0", or "0.1.0-preview.412-1a2b3c4d" for builds the packaging scripts make from a
-/// commit without a release tag (they set `TEAS_BUILD_LABEL`).
-const VERSION: &str = match option_env!("TEAS_BUILD_LABEL") {
-	Some(label) => label,
-	None => env!("CARGO_PKG_VERSION"),
-};
+use teas_ui::VERSION;
 
 fn main() -> anyhow::Result<()> {
+	// If relaunched by the auto-updater, wait until the previous process exits before
+	// opening audio devices or the database.
+	let raw_args: Vec<String> = std::env::args().skip(1).collect();
+	for pair in raw_args.windows(2) {
+		if pair[0] == "--wait-pid"
+			&& let Ok(pid) = pair[1].parse::<u32>()
+		{
+			teas_client::update::wait_for_pid_exit(pid);
+		}
+	}
+	teas_client::update::cleanup_old_binary();
 	let filter = || {
 		tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
 			"warn,teas=info,rtc=error,rtc_dtls=error,rtc_mdns=error,rtc_ice=error,webrtc=error"
@@ -54,7 +59,7 @@ fn main() -> anyhow::Result<()> {
 		..Default::default()
 	};
 	let mut params = ConnectParams::default();
-	let mut args = std::env::args().skip(1);
+	let mut args = raw_args.into_iter();
 	while let Some(arg) = args.next() {
 		let mut value =
 			|name: &str| args.next().ok_or_else(|| anyhow::anyhow!("{name} needs a value"));
@@ -63,6 +68,9 @@ fn main() -> anyhow::Result<()> {
 			"--nickname" => params.nickname = value("--nickname")?,
 			"--channel" => params.default_channel = Some(value("--channel")?),
 			"--password" => params.server_password = Some(value("--password")?),
+			"--wait-pid" => {
+				let _ = value("--wait-pid")?;
+			}
 			"--demo" => opts.demo = true,
 			// Voice is on by default; `--audio` is kept for old scripts.
 			"--audio" => opts.audio = true,

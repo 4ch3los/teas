@@ -25,7 +25,8 @@ pub use secret_file::EncryptedFileSecrets;
 pub use secrets::{MemorySecrets, SecretKey, SecretStore, default_secret_store, secret_store};
 pub use settings::{
 	AccountSettings, ActivationMode, Appearance, AudioSettings, HotkeySettings,
-	NotificationSettings, PrivacySettings, ScreenShareSettings, Settings, SoundSettings, Theme,
+	NotificationSettings, PrivacySettings, ScotSettings, ScreenShareSettings, Settings,
+	SoundSettings, Theme, UpdateChannel, UpdateSettings,
 };
 
 /// Errors produced by the store.

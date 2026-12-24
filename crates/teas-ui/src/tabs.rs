@@ -105,6 +105,20 @@ impl Ui {
 		self.parked.borrow().contains_key(&id)
 	}
 
+	/// Show a local note on `connection` (now if on screen, or when its tab returns).
+	pub(crate) fn push_connection_note(
+		&self,
+		connection: ConnectionId,
+		sender: &str,
+		body: String,
+	) {
+		if self.active_tab() == Some(connection) {
+			self.push_local(sender, body);
+		} else if let Some(p) = self.parked.borrow_mut().get_mut(&connection) {
+			p.notes.push((sender.into(), body));
+		}
+	}
+
 	/// Move the tab on screen out of the `Ui` fields. Leaves them blank.
 	fn park_active(&self) {
 		let Some(id) = self.active_tab() else { return };

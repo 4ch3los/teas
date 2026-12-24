@@ -19,6 +19,8 @@ pub enum SecretKey {
 	/// What signing in to myTeamSpeak left: derived keys and the session, never the typed
 	/// password.
 	MyTeamSpeak,
+	/// API token for uploading images to a scot server.
+	ScotToken,
 }
 
 impl SecretKey {
@@ -30,6 +32,7 @@ impl SecretKey {
 				format!("channel/{server_uid}/{channel_id}")
 			}
 			SecretKey::MyTeamSpeak => "myteamspeak/account".to_owned(),
+			SecretKey::ScotToken => "scot/token".to_owned(),
 		}
 	}
 }

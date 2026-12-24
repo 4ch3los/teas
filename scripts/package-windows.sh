@@ -30,6 +30,7 @@ wix build -arch x64 \
 	-d "LicensePath=$(winpath "$ROOT/LICENSE")" \
 	-o "$(winpath "$MSI")" \
 	"$(winpath "$ROOT/packaging/windows/teas.wxs")"
+rm -f "$DIST/"*.wixpdb
 echo "Built $MSI"
 
 # Portable: the program and the licence files, nothing installed.

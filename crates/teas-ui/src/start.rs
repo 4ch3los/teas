@@ -9,7 +9,8 @@ use anyhow::Context;
 use slint::SharedString;
 use teas_client::{Account, Bookmarks, ConnectParams, Identities, IdentityInfo, PasswordChange};
 use teas_store::{
-	Bookmark, BookmarkId, Database, IdentityId, MemorySecrets, Paths, SecretStore, Settings,
+	Bookmark, BookmarkId, Database, IdentityId, MemorySecrets, Paths, SecretKey, SecretStore,
+	Settings,
 };
 
 use crate::chat_model::{avatar_color, initial};
@@ -29,6 +30,8 @@ pub struct Store {
 	pub identities: Identities,
 	/// The myTeamSpeak account; signing in and syncing use the network and the keychain.
 	pub account: Arc<Account>,
+	/// OS keychain or encrypted secrets file; access only off the UI thread.
+	pub secrets: Arc<dyn SecretStore>,
 	settings_file: Option<PathBuf>,
 	/// Which bookmarks have a saved server password, as far as known: kept up to date by
 	/// `save` and `delete`, filled from the keychain by `load_password_flags`.
@@ -81,9 +84,21 @@ impl Store {
 		let db = Arc::new(Mutex::new(db));
 		let identities = Identities::new(db.clone(), secrets.clone());
 		let bookmarks = Bookmarks::new(db.clone(), secrets.clone(), identities.clone());
-		let account =
-			Arc::new(Account::new(db.clone(), secrets, identities.clone(), bookmarks.clone()));
-		Self { db, bookmarks, identities, account, settings_file, passwords: Arc::default() }
+		let account = Arc::new(Account::new(
+			db.clone(),
+			secrets.clone(),
+			identities.clone(),
+			bookmarks.clone(),
+		));
+		Self {
+			db,
+			bookmarks,
+			identities,
+			account,
+			secrets,
+			settings_file,
+			passwords: Arc::default(),
+		}
 	}
 
 	pub fn items(&self) -> Vec<BookmarkItem> {
@@ -348,6 +363,23 @@ impl Store {
 			tracing::warn!(%e, "cannot save the settings");
 		}
 	}
+
+	/// The saved scot API token, if any. May wait on the keychain.
+	pub fn scot_token(&self) -> anyhow::Result<Option<String>> {
+		Ok(self.secrets.get(&SecretKey::ScotToken)?.filter(|t| !t.trim().is_empty()))
+	}
+
+	/// Save the scot API token in the keychain. May wait on the keychain.
+	pub fn set_scot_token(&self, token: &str) -> anyhow::Result<()> {
+		self.secrets.set(&SecretKey::ScotToken, token.trim())?;
+		Ok(())
+	}
+
+	/// Forget the saved scot API token. May wait on the keychain.
+	pub fn clear_scot_token(&self) -> anyhow::Result<()> {
+		self.secrets.delete(&SecretKey::ScotToken)?;
+		Ok(())
+	}
 }
 
 /// Bookmarks by folder for the start screen: those in no folder first, then the folders in
@@ -552,5 +584,15 @@ mod tests {
 		assert_eq!(d.id, -1);
 		assert_eq!(d.address, "203.0.113.4");
 		assert_eq!(d.nickname, "Teas user");
+	}
+
+	#[test]
+	fn scot_token_round_trip() {
+		let (_dir, s) = store();
+		assert_eq!(s.scot_token().unwrap(), None);
+		s.set_scot_token("  scot_abc123  ").unwrap();
+		assert_eq!(s.scot_token().unwrap().as_deref(), Some("scot_abc123"));
+		s.clear_scot_token().unwrap();
+		assert_eq!(s.scot_token().unwrap(), None);
 	}
 }

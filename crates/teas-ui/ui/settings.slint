@@ -1,5 +1,5 @@
 import { ComboBox, Slider, Switch, ScrollView } from "std-widgets.slint";
-import { SettingsData, IdentityItem, AccountState, SoundEventItem } from "types.slint";
+import { SettingsData, IdentityItem, AccountState, SoundEventItem, UpdateState } from "types.slint";
 import { IdentitiesPage } from "identities.slint";
 import { AccountPage } from "account.slint";
 import { Theme, Icons } from "theme.slint";
@@ -265,6 +265,20 @@ export component SettingsView inherits Rectangle {
     callback sound-event-toggled(string, bool);
     // What deleting the history did, shown under the button.
     in property <string> history-note;
+    // scot image upload integration (Settings → General).
+    in property <bool> scot-has-token;
+    in property <bool> scot-busy;
+    in property <string> scot-status;
+    in property <bool> scot-failed;
+    callback scot-save-token(string);
+    callback scot-clear-token();
+    callback scot-test(string);
+    // Desktop auto-updater (Settings → General).
+    in property <string> app-version;
+    in property <UpdateState> update;
+    callback update-check();
+    callback update-install();
+    callback update-open-release();
 
     background: Theme.pane;
     accessible-role: groupbox;
@@ -424,6 +438,194 @@ export component SettingsView inherits Rectangle {
                                 touch: root.touch;
                                 edited => {
                                     root.data.screen-share-server = self.text;
+                                    root.changed();
+                                }
+                            }
+                        }
+                    }
+                    if root.page == 0: Group {
+                        title: "IMAGE SHARING";
+                        Row {
+                            label: "scot server";
+                            hint: "Drop images onto a chat to upload them to your scot server and share the link. Leave empty to turn off.";
+                            Field {
+                                width: root.touch ? 160px : 240px;
+                                text: root.data.scot-server;
+                                placeholder: "scot.example.com";
+                                touch: root.touch;
+                                edited => {
+                                    root.data.scot-server = self.text;
+                                    root.changed();
+                                }
+                            }
+                        }
+                        Line { }
+                        Row {
+                            label: "API token";
+                            hint: !root.scot-failed && root.scot-status != ""
+                                ? root.scot-status
+                                : root.scot-has-token
+                                    ? "Saved in your keychain. Create tokens in scot under Settings → API tokens."
+                                    : "Stored in your keychain. Create one in scot under Settings → API tokens.";
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 6px;
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    scot-token := Field {
+                                        width: root.touch ? 140px : 200px;
+                                        password: true;
+                                        placeholder: root.scot-has-token ? "Saved; paste to replace" : "scot_…";
+                                        touch: root.touch;
+                                        accepted => {
+                                            if (self.text != "" && !root.scot-busy) {
+                                                root.scot-save-token(self.text);
+                                                self.text = "";
+                                            }
+                                        }
+                                    }
+                                    PushButton {
+                                        text: "Save";
+                                        primary: scot-token.text != "";
+                                        enabled: scot-token.text != "" && !root.scot-busy;
+                                        touch: root.touch;
+                                        clicked => {
+                                            root.scot-save-token(scot-token.text);
+                                            scot-token.text = "";
+                                        }
+                                    }
+                                }
+                                if root.scot-has-token || scot-token.text != "": HorizontalLayout {
+                                    alignment: end;
+                                    spacing: 6px;
+                                    PushButton {
+                                        text: root.scot-busy ? "Testing…" : "Test";
+                                        enabled: root.data.scot-server != "" && (root.scot-has-token || scot-token.text != "") && !root.scot-busy;
+                                        touch: root.touch;
+                                        clicked => {
+                                            root.scot-test(scot-token.text);
+                                        }
+                                    }
+                                    if root.scot-has-token: PushButton {
+                                        text: "Forget";
+                                        danger: true;
+                                        enabled: !root.scot-busy;
+                                        touch: root.touch;
+                                        clicked => {
+                                            scot-token.text = "";
+                                            root.scot-clear-token();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if root.scot-failed && root.scot-status != "": Rectangle {
+                            background: Theme.danger-soft;
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                padding-top: 8px;
+                                padding-bottom: 8px;
+                                Text {
+                                    text: root.scot-status;
+                                    color: Theme.danger;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                        Line { }
+                        Row {
+                            label: "Encrypt uploads end-to-end";
+                            hint: "Encrypts images on this device; the key stays in the link fragment. Inline previews will not show.";
+                            Switch {
+                                checked: root.data.scot-encrypt;
+                                toggled => {
+                                    root.data.scot-encrypt = self.checked;
+                                    root.changed();
+                                }
+                            }
+                        }
+                    }
+                    if root.page == 0 && root.update.supported: Group {
+                        title: "UPDATES";
+                        Row {
+                            label: "Teas " + root.app-version;
+                            hint: !root.update.failed && root.update.status != ""
+                                ? root.update.status
+                                : "Updates are downloaded from GitHub Releases and verified by SHA-256.";
+                            HorizontalLayout {
+                                spacing: 6px;
+                                if root.update.available && !root.update.busy: PushButton {
+                                    text: "Install & restart";
+                                    primary: true;
+                                    touch: root.touch;
+                                    clicked => { root.update-install(); }
+                                }
+                                if root.update.has-link: PushButton {
+                                    text: "Release";
+                                    touch: root.touch;
+                                    clicked => { root.update-open-release(); }
+                                }
+                                PushButton {
+                                    text: root.update.busy ? "Working…" : "Check now";
+                                    enabled: !root.update.busy;
+                                    touch: root.touch;
+                                    clicked => { root.update-check(); }
+                                }
+                            }
+                        }
+                        if root.update.busy && root.update.progress >= 0: Rectangle {
+                            height: 4px;
+                            background: Theme.border;
+                            Rectangle {
+                                x: 0;
+                                width: parent.width * clamp(root.update.progress, 0, 1);
+                                background: Theme.accent;
+                            }
+                        }
+                        if root.update.failed && root.update.status != "": Rectangle {
+                            background: Theme.danger-soft;
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                padding-top: 8px;
+                                padding-bottom: 8px;
+                                Text {
+                                    text: root.update.status;
+                                    color: Theme.danger;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                        Line { }
+                        Row {
+                            label: "Release channel";
+                            hint: root.data.update-channel == 1
+                                ? "Rolling builds from main, replaced on every push."
+                                : "Tagged releases only.";
+                            HorizontalLayout {
+                                spacing: 6px;
+                                for c[i] in ["Stable", "Preview"]: PushButton {
+                                    text: c;
+                                    primary: root.data.update-channel == i;
+                                    enabled: !root.update.busy;
+                                    touch: root.touch;
+                                    clicked => {
+                                        root.data.update-channel = i;
+                                        root.changed();
+                                    }
+                                }
+                            }
+                        }
+                        Line { }
+                        Row {
+                            label: "Check automatically on start";
+                            Switch {
+                                checked: root.data.update-check-on-start;
+                                toggled => {
+                                    root.data.update-check-on-start = self.checked;
                                     root.changed();
                                 }
                             }

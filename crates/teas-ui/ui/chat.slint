@@ -359,6 +359,10 @@ export component ChatView inherits Rectangle {
     in property <string> title;
     in property <bool> loading-older;
     in property <bool> touch;
+    // scot image sharing is configured; dropped images upload and share their link.
+    in property <bool> scot-enabled;
+    // Non-empty while images are being uploaded to scot.
+    in property <string> scot-uploading;
     // Bumped by Rust when new messages arrive; the view follows if it was at the bottom.
     in property <int> revision;
     callback send(string);
@@ -525,13 +529,39 @@ export component ChatView inherits Rectangle {
                 TouchArea { clicked => { root.scroll-to-bottom(); } }
             }
 
+            if root.scot-uploading != "": Rectangle {
+                y: parent.height - self.height - 10px;
+                height: 26px;
+                width: min(parent.width - 32px, scot-pill-text.preferred-width + 24px);
+                border-radius: 13px;
+                background: Theme.raised;
+                border-width: 1px;
+                border-color: Theme.accent-line;
+                drop-shadow-blur: 6px;
+                drop-shadow-offset-y: 2px;
+                drop-shadow-color: #0003;
+                scot-pill-text := Text {
+                    text: root.scot-uploading;
+                    font-size: 11.5px;
+                    font-weight: 600;
+                    color: Theme.text;
+                    overflow: elide;
+                }
+            }
+
             if drop.has-drag: Rectangle {
                 background: Theme.accent-soft;
                 opacity: 0.92;
                 border-width: 2px;
                 border-color: Theme.accent;
                 border-radius: 10px;
-                Text { text: "Drop files to upload to this channel"; font-weight: 600; color: Theme.text; }
+                Text {
+                    text: root.scot-enabled
+                        ? "Drop images to share via scot, or other files to upload to this channel"
+                        : "Drop files to upload to this channel";
+                    font-weight: 600;
+                    color: Theme.text;
+                }
             }
         }
 

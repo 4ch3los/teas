@@ -468,6 +468,28 @@ export struct SettingsData {
     sound-volume: float,
     // Address of the Screego server for screen sharing; empty turns it off.
     screen-share-server: string,
+    // Address of the scot server for chat image uploads; empty turns it off.
+    scot-server: string,
+    // Encrypt scot uploads end-to-end before sending.
+    scot-encrypt: bool,
+    // Automatic update checks on desktop.
+    update-check-on-start: bool,
+    // 0 stable, 1 preview.
+    update-channel: int,
+}
+
+// Live state of the desktop auto-updater.
+export struct UpdateState {
+    available: bool,
+    show-banner: bool,
+    version: string,
+    status: string,
+    failed: bool,
+    busy: bool,
+    // 0..1 while downloading; negative when idle or indeterminate.
+    progress: float,
+    has-link: bool,
+    supported: bool,
 }
 
 // One event in the sound settings, by its TeamSpeak 3 name.

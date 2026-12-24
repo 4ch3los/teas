@@ -1,4 +1,7 @@
 fn main() {
+	println!("cargo:rerun-if-env-changed=TEAS_BUILD_LABEL");
+	println!("cargo:rerun-if-env-changed=TEAS_BUILD_COMMIT");
+	println!("cargo:rerun-if-env-changed=TEAS_UPDATE_REPO");
 	// Pick the widget style that looks most at home on each platform.
 	let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
 	let style = match target_os.as_str() {

@@ -13,7 +13,7 @@ members = [
 version = "0.0.1-SNAPSHOT"
 edition = "2024"
 license = "Apache-2.0"
-repository = "https://github.com/teas-client/teas"
+repository = "https://github.com/4ch3los/teas"
 rust-version = "1.90"
 publish = false
 
@@ -53,6 +53,7 @@ directories = "6"
 futures = "0.3"
 rusqlite = { version = "0.42", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 slint = "1.18"
 slint-build = "1.18"
 tempfile = "3"

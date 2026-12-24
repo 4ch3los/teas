@@ -2,7 +2,7 @@
 
 use slint::SharedString;
 use slint::platform::Key;
-use teas_store::{ActivationMode, Settings, Theme};
+use teas_store::{ActivationMode, Settings, Theme, UpdateChannel};
 
 use crate::SettingsData;
 use crate::audio::{DEFAULT_DEVICE, device_setting};
@@ -42,6 +42,13 @@ pub fn to_data(s: &Settings) -> SettingsData {
 		sound_pack: 0,
 		sound_volume: (s.sounds.volume * 100.0).round(),
 		screen_share_server: s.screen_share.server.as_str().into(),
+		scot_server: s.scot.server.as_str().into(),
+		scot_encrypt: s.scot.encrypt,
+		update_check_on_start: s.updates.check_on_start,
+		update_channel: match s.updates.channel {
+			UpdateChannel::Stable => 0,
+			UpdateChannel::Preview => 1,
+		},
 	}
 }
 
@@ -76,6 +83,13 @@ pub fn apply_data(d: &SettingsData, s: &mut Settings) {
 	s.privacy.load_remote_content = d.link_previews;
 	s.sounds.volume = (d.sound_volume / 100.0).clamp(0.0, 1.0);
 	s.screen_share.server = d.screen_share_server.trim().to_string();
+	s.scot.server = d.scot_server.trim().to_string();
+	s.scot.encrypt = d.scot_encrypt;
+	s.updates.check_on_start = d.update_check_on_start;
+	s.updates.channel = match d.update_channel {
+		0 => UpdateChannel::Stable,
+		_ => UpdateChannel::Preview,
+	};
 }
 
 /// Name a key press as a shortcut, like `Alt+Space` or `Cmd+Shift+M`, in the form the
@@ -151,6 +165,10 @@ mod tests {
 		s.audio.even_out_voices = true;
 		s.hotkeys.push_to_talk = Some("Alt+Space".into());
 		s.appearance.theme = Theme::Dark;
+		s.scot.server = "scot.example.com".into();
+		s.scot.encrypt = true;
+		s.updates.check_on_start = false;
+		s.updates.channel = UpdateChannel::Stable;
 		let d = to_data(&s);
 		assert_eq!(d.output_device, DEFAULT_DEVICE);
 		assert_eq!(d.input_gain, 150.0);

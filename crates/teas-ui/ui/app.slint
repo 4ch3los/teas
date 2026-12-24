@@ -1,5 +1,5 @@
 import { Button, AboutSlint, Slider, Palette, ComboBox, ScrollView } from "std-widgets.slint";
-import { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, DetailFact, DetailTag, DetailTagRow, DetailMember, ServerHeader, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UserAction, PromptInfo, IdentityItem, ImportItem, BookmarkSection, AccountState, ChannelDraft, FileItem, TransferItem, PaletteItem, SoundEventItem, GroupChoice, GroupListItem, MemberItem, PermissionItem, ScreenStream, ShareSource, BanItem } from "types.slint";
+import { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, DetailFact, DetailTag, DetailTagRow, DetailMember, ServerHeader, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UpdateState, UserAction, PromptInfo, IdentityItem, ImportItem, BookmarkSection, AccountState, ChannelDraft, FileItem, TransferItem, PaletteItem, SoundEventItem, GroupChoice, GroupListItem, MemberItem, PermissionItem, ScreenStream, ShareSource, BanItem } from "types.slint";
 import { Theme, Icons } from "theme.slint";
 import { Avatar, Icon, ToolButton, Field, PushButton, Sheet } from "widgets.slint";
 import { StartScreen, BookmarkEditor } from "start.slint";
@@ -17,7 +17,7 @@ import { StatusBar } from "status.slint";
 import { ScreenView, ScreenChooser } from "screen.slint";
 
 export { FinderState, FinderItem } from "finder.slint";
-export { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, DetailFact, DetailTag, DetailTagRow, DetailMember, ServerHeader, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UserAction, PromptInfo, BookmarkSection, AccountState, ChannelDraft, FileItem, TransferItem, PaletteItem, GroupChoice, GroupListItem, MemberItem, PermissionItem }
+export { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, DetailFact, DetailTag, DetailTagRow, DetailMember, ServerHeader, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UpdateState, UserAction, PromptInfo, BookmarkSection, AccountState, ChannelDraft, FileItem, TransferItem, PaletteItem, GroupChoice, GroupListItem, MemberItem, PermissionItem }
 
 // Small caps heading over a section of the details panel.
 component SectionTitle inherits Text {
@@ -844,6 +844,67 @@ component ConnectionBanner inherits Rectangle {
     }
 }
 
+// Shown at the top when a newer desktop build is available.
+component UpdateBanner inherits Rectangle {
+    in property <UpdateState> update;
+    in property <bool> touch;
+    callback install();
+    callback open-release();
+    callback dismiss();
+
+    background: update.failed ? Theme.danger-soft : Theme.accent-soft;
+    accessible-role: groupbox;
+    accessible-label: update.status;
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+    VerticalLayout {
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 10px;
+            padding-top: 7px;
+            padding-bottom: 7px;
+            spacing: 8px;
+            Text {
+                text: update.status != "" ? update.status : "Teas " + update.version + " is available.";
+                color: update.failed ? Theme.danger : Theme.accent;
+                font-weight: 600;
+                vertical-alignment: center;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
+            if update.has-link && !update.busy: PushButton {
+                touch: root.touch;
+                height: root.touch ? Theme.touch : 28px;
+                text: "Release notes";
+                clicked => { root.open-release(); }
+            }
+            if update.available && !update.busy: PushButton {
+                touch: root.touch;
+                height: root.touch ? Theme.touch : 28px;
+                text: "Update & restart";
+                primary: true;
+                clicked => { root.install(); }
+            }
+            if !update.busy: ToolButton {
+                icon: Icons.x;
+                label: "Dismiss update notice";
+                show-label: false;
+                touch: root.touch;
+                fg: update.failed ? Theme.danger : Theme.accent;
+                clicked => { root.dismiss(); }
+            }
+        }
+        if update.busy && update.progress >= 0: Rectangle {
+            height: 3px;
+            background: transparent;
+            Rectangle {
+                x: 0;
+                width: parent.width * clamp(update.progress, 0, 1);
+                background: Theme.accent;
+            }
+        }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "Teas";
     // Title bar and taskbar on Windows and Linux; macOS takes the bundle's icon.
@@ -1100,6 +1161,23 @@ export component AppWindow inherits Window {
     callback open-settings();
     callback first-run-done();
     pure callback describe-key(string, bool, bool, bool, bool) -> string;
+    // scot image upload integration.
+    in property <bool> scot-has-token;
+    in property <bool> scot-busy;
+    in property <string> scot-status;
+    in property <bool> scot-failed;
+    in property <bool> scot-enabled;
+    in property <string> scot-uploading;
+    callback scot-save-token(string);
+    callback scot-clear-token();
+    callback scot-test(string);
+    // Desktop auto-updater.
+    in property <string> app-version;
+    in property <UpdateState> update;
+    callback update-check();
+    callback update-install();
+    callback update-dismiss();
+    callback update-open-release();
 
     function apply-theme() {
         if (root.settings.theme == 1) {
@@ -1208,6 +1286,14 @@ export component AppWindow inherits Window {
                 select(id) => { root.select-tab(id); }
                 close(id) => { root.close-tab(id); }
                 new-tab => { root.new-tab(); }
+            }
+
+            if root.update.show-banner: UpdateBanner {
+                update: root.update;
+                touch: root.compact;
+                install => { root.update-install(); }
+                open-release => { root.update-open-release(); }
+                dismiss => { root.update-dismiss(); }
             }
 
             // ---- Start screen ------------------------------------------------------
@@ -1396,6 +1482,8 @@ export component AppWindow inherits Window {
                     can-send: root.can-send;
                     title: root.chat-title;
                     loading-older: root.loading-older;
+                    scot-enabled: root.scot-enabled;
+                    scot-uploading: root.scot-uploading;
                     revision: root.chat-revision;
                     send(t) => { root.send-message(t); }
                     select-chat(i) => { root.select-chat(i); }
@@ -1492,6 +1580,8 @@ export component AppWindow inherits Window {
                     can-send: root.can-send;
                     title: root.chat-title;
                     loading-older: root.loading-older;
+                    scot-enabled: root.scot-enabled;
+                    scot-uploading: root.scot-uploading;
                     revision: root.chat-revision;
                     send(t) => { root.send-message(t); }
                     select-chat(i) => { root.select-chat(i); }
@@ -2051,6 +2141,18 @@ export component AppWindow inherits Window {
                 account-sync-on-start(on) => { root.account-sync-on-start(on); }
                 delete-history => { root.user-action(UserAction.delete-history, 0); }
                 history-note: root.history-note;
+                scot-has-token: root.scot-has-token;
+                scot-busy: root.scot-busy;
+                scot-status: root.scot-status;
+                scot-failed: root.scot-failed;
+                scot-save-token(t) => { root.scot-save-token(t); }
+                scot-clear-token => { root.scot-clear-token(); }
+                scot-test(t) => { root.scot-test(t); }
+                app-version: root.app-version;
+                update: root.update;
+                update-check => { root.update-check(); }
+                update-install => { root.update-install(); }
+                update-open-release => { root.update-open-release(); }
                 sound-packs: root.sound-packs;
                 sound-note: root.sound-note;
                 sound-events: root.sound-events;
@@ -2191,6 +2293,11 @@ export component AppWindow inherits Window {
                 padding: 16px;
                 spacing: 8px;
                 Text { text: "Teas"; font-size: 20px; font-weight: 700; }
+                if root.app-version != "": Text {
+                    text: "Version " + root.app-version;
+                    font-size: 12px;
+                    color: Theme.dim-text;
+                }
                 Text {
                     text: "Open-source voice and text chat, compatible with TeamSpeak 3 servers. Licensed under Apache-2.0. Not affiliated with TeamSpeak Systems GmbH.";
                     wrap: word-wrap;
