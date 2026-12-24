@@ -338,7 +338,7 @@ async fn session(
 		} else {
 			params.nickname.clone()
 		})
-		.input_muted(voice.input_muted)
+		.input_muted(voice.mic_off())
 		.output_muted(voice.output_muted)
 		.log_commands(params.verbose >= 1)
 		.log_packets(params.verbose >= 2)

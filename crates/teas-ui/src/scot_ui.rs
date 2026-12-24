@@ -3,6 +3,7 @@
 //! When a scot server URL and API token are configured in Settings → General, dropping
 //! images onto the chat uploads them to scot in the background and sends the resulting link
 //! to the active chat. Other dropped files keep uploading to the channel's TeamSpeak files.
+//! Images and videos pasted into the message field are shared the same way.
 
 use std::io::Cursor;
 use std::path::PathBuf;
@@ -33,20 +34,47 @@ pub(crate) struct ScotView {
 }
 
 enum ScotSource {
-	File { id: u64, name: String, path: PathBuf },
-	Bytes { id: u64, name: String, data: Vec<u8> },
+	File {
+		id: u64,
+		name: String,
+		path: PathBuf,
+	},
+	Bytes {
+		id: u64,
+		name: String,
+		data: Vec<u8>,
+	},
+	/// A picture from the clipboard, encoded as PNG off the UI thread.
+	#[cfg_attr(
+		not(all(
+			feature = "desktop",
+			any(target_os = "macos", target_os = "windows", target_os = "linux")
+		)),
+		allow(dead_code)
+	)]
+	Pixels {
+		id: u64,
+		name: String,
+		width: u32,
+		height: u32,
+		rgba: Vec<u8>,
+	},
 }
 
 impl ScotSource {
 	fn id(&self) -> u64 {
 		match self {
-			ScotSource::File { id, .. } | ScotSource::Bytes { id, .. } => *id,
+			ScotSource::File { id, .. }
+			| ScotSource::Bytes { id, .. }
+			| ScotSource::Pixels { id, .. } => *id,
 		}
 	}
 
 	fn name(&self) -> &str {
 		match self {
-			ScotSource::File { name, .. } | ScotSource::Bytes { name, .. } => name,
+			ScotSource::File { name, .. }
+			| ScotSource::Bytes { name, .. }
+			| ScotSource::Pixels { name, .. } => name,
 		}
 	}
 }
@@ -105,7 +133,7 @@ impl Ui {
 		let uploading = match v.active_uploads.as_slice() {
 			[] => String::new(),
 			[(_, name)] => format!("Uploading {name} to scot…"),
-			many => format!("Uploading {} images to scot…", many.len()),
+			many => format!("Uploading {} files to scot…", many.len()),
 		};
 		w.set_scot_has_token(v.has_token);
 		w.set_scot_busy(v.busy);
@@ -388,13 +416,7 @@ impl Ui {
 		let mut other = Vec::new();
 		for path in paths {
 			if scot::is_image_file(&path) {
-				let id = self.next_scot_upload_id();
-				let name = path
-					.file_name()
-					.map(|n| n.to_string_lossy().into_owned())
-					.filter(|n| !n.is_empty())
-					.unwrap_or_else(|| "image".into());
-				images.push(ScotSource::File { id, name, path });
+				images.push(self.scot_file(path));
 			} else {
 				other.push(path);
 			}
@@ -406,6 +428,56 @@ impl Ui {
 		if !other.is_empty() {
 			self.upload_to_own_channel(other);
 		}
+	}
+
+	/// Share the picture, or the image and video files, on the clipboard. `false` if there
+	/// are none; the text is pasted then.
+	#[cfg(all(
+		feature = "desktop",
+		any(target_os = "macos", target_os = "windows", target_os = "linux")
+	))]
+	pub(crate) fn paste_media(&self) -> bool {
+		let Some(media) = clipboard_media() else { return false };
+		if !self.scot_enabled() {
+			self.push_local(
+				"Teas",
+				"Configure a scot server and API token in Settings to share pasted images and videos.".into(),
+			);
+			return true;
+		}
+		match media {
+			ClipboardMedia::Files { media, other } => {
+				self.upload_images_to_scot(media.into_iter().map(|p| self.scot_file(p)).collect());
+				if !other.is_empty() {
+					self.upload_to_own_channel(other);
+				}
+			}
+			ClipboardMedia::Picture { width, height, rgba } => {
+				let id = self.next_scot_upload_id();
+				let name = "image.png".into();
+				let picture = ScotSource::Pixels { id, name, width, height, rgba };
+				self.upload_images_to_scot(vec![picture]);
+			}
+		}
+		true
+	}
+
+	/// Phones paste text only.
+	#[cfg(not(all(
+		feature = "desktop",
+		any(target_os = "macos", target_os = "windows", target_os = "linux")
+	)))]
+	pub(crate) fn paste_media(&self) -> bool {
+		false
+	}
+
+	fn scot_file(&self, path: PathBuf) -> ScotSource {
+		let name = path
+			.file_name()
+			.map(|n| n.to_string_lossy().into_owned())
+			.filter(|n| !n.is_empty())
+			.unwrap_or_else(|| "image".into());
+		ScotSource::File { id: self.next_scot_upload_id(), name, path }
 	}
 
 	fn next_scot_upload_id(&self) -> u64 {
@@ -455,10 +527,29 @@ impl Ui {
 							let name = item.name().to_string();
 							let result = match item {
 								ScotSource::File { path, .. } => {
-									scot::upload_file(&server, &token, &path, options).await
+									scot::upload_file(&server, &token, &path, options)
+										.await
+										.map_err(|e| e.to_string())
 								}
 								ScotSource::Bytes { name, data, .. } => {
-									scot::upload_bytes(&server, &token, &name, data, options).await
+									scot::upload_bytes(&server, &token, &name, data, options)
+										.await
+										.map_err(|e| e.to_string())
+								}
+								ScotSource::Pixels { name, width, height, rgba, .. } => {
+									let png = tokio::task::spawn_blocking(move || {
+										encode_png(width, height, rgba)
+									})
+									.await
+									.unwrap_or_else(|e| Err(e.to_string()));
+									match png {
+										Ok(data) => scot::upload_bytes(
+											&server, &token, &name, data, options,
+										)
+										.await
+										.map_err(|e| e.to_string()),
+										Err(e) => Err(e),
+									}
 								}
 							};
 							let target = target.clone();
@@ -520,12 +611,62 @@ impl Ui {
 	}
 }
 
+/// What the clipboard holds that scot can share.
+#[cfg(all(
+	feature = "desktop",
+	any(target_os = "macos", target_os = "windows", target_os = "linux")
+))]
+enum ClipboardMedia {
+	/// Copied files with at least one image or video among them.
+	Files {
+		media: Vec<PathBuf>,
+		other: Vec<PathBuf>,
+	},
+	Picture {
+		width: u32,
+		height: u32,
+		rgba: Vec<u8>,
+	},
+}
+
+#[cfg(all(
+	feature = "desktop",
+	any(target_os = "macos", target_os = "windows", target_os = "linux")
+))]
+fn clipboard_media() -> Option<ClipboardMedia> {
+	let mut clipboard = arboard::Clipboard::new()
+		.inspect_err(|e| tracing::warn!(%e, "cannot open the clipboard"))
+		.ok()?;
+	// Files first: file managers also put their names there as text.
+	if let Ok(paths) = clipboard.get().file_list() {
+		let (media, other): (Vec<_>, Vec<_>) =
+			paths.into_iter().partition(|p| scot::is_media_file(p));
+		if !media.is_empty() {
+			return Some(ClipboardMedia::Files { media, other });
+		}
+	}
+	// Office programs add a picture of copied text; the text is what is meant.
+	if clipboard.get_text().is_ok_and(|t| !t.is_empty()) {
+		return None;
+	}
+	let picture = clipboard.get_image().ok()?;
+	Some(ClipboardMedia::Picture {
+		width: u32::try_from(picture.width).ok()?,
+		height: u32::try_from(picture.height).ok()?,
+		rgba: picture.bytes.into_owned(),
+	})
+}
+
 fn encode_slint_image_png(img: &slint::Image) -> Result<Vec<u8>, String> {
-	let buf = img.to_rgba8().ok_or_else(|| "Could not read the dropped image.".to_string())?;
-	let rgba = image::RgbaImage::from_raw(buf.width(), buf.height(), buf.as_bytes().to_vec())
-		.ok_or_else(|| "Could not read the dropped image.".to_string())?;
+	let buf = img.to_rgba8().ok_or_else(|| "Could not read the image.".to_string())?;
+	encode_png(buf.width(), buf.height(), buf.as_bytes().to_vec())
+}
+
+fn encode_png(width: u32, height: u32, rgba: Vec<u8>) -> Result<Vec<u8>, String> {
+	let rgba = image::RgbaImage::from_raw(width, height, rgba)
+		.ok_or_else(|| "Could not read the image.".to_string())?;
 	let mut out = Cursor::new(Vec::new());
 	rgba.write_to(&mut out, image::ImageFormat::Png)
-		.map_err(|e| format!("Could not encode the dropped image: {e}"))?;
+		.map_err(|e| format!("Could not encode the image: {e}"))?;
 	Ok(out.into_inner())
 }

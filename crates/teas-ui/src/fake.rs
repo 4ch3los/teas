@@ -378,6 +378,7 @@ pub fn messages(count: usize, before_id: i64, rng: &mut Rng) -> Vec<RawMessage> 
 			RawMessage {
 				id,
 				sender: sender.to_string(),
+				sender_uid: String::new(),
 				body: body(rng, id),
 				// About one message every 40 s back from now.
 				sent_at: now - (before_id - id) * 40_000,
@@ -396,6 +397,7 @@ pub fn next_message(id: i64, rng: &mut Rng) -> RawMessage {
 	RawMessage {
 		id,
 		sender: rng.pick(NAMES).to_string(),
+		sender_uid: String::new(),
 		body: body(rng, id),
 		sent_at: now,
 		own: false,

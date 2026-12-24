@@ -14,6 +14,7 @@ mod bans_ui;
 pub mod bbcode;
 mod channel_ui;
 pub mod chat_model;
+mod chat_ui;
 #[cfg(all(
 	feature = "desktop",
 	any(target_os = "macos", target_os = "windows", target_os = "linux")
@@ -163,6 +164,8 @@ struct Ui {
 	whisper_label: RefCell<String>,
 	/// The connection that carries our voice, as the client last reported it.
 	voice_connection: std::cell::Cell<Option<ConnectionId>>,
+	/// The microphone's own mute, which the status bar does not show while the sound is muted.
+	mic_muted: std::cell::Cell<bool>,
 	settings: RefCell<teas_store::Settings>,
 	/// Identities whose security level is being raised, with the target.
 	raising: RefCell<HashMap<teas_store::IdentityId, u8>>,
@@ -236,7 +239,7 @@ fn with_ui(f: impl FnOnce(&Rc<Ui>)) {
 	})
 }
 
-/// Bridge OS file drag-and-drop events from winit to Slint.
+/// Bridge OS file drag-and-drop events (and right clicks) from winit to Slint.
 ///
 /// Slint's winit backend does not forward `WindowEvent::HoveredFile`,
 /// `HoveredFileCancelled` or `DroppedFile` to `DropArea` items yet, so intercept them
@@ -245,9 +248,13 @@ fn with_ui(f: impl FnOnce(&Rc<Ui>)) {
 	feature = "desktop",
 	any(target_os = "macos", target_os = "windows", target_os = "linux")
 ))]
-fn install_file_drop_handler(window: &AppWindow) {
-	use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
+fn install_winit_event_handler(window: &AppWindow) {
+	use slint::winit_030::{
+		EventResult, WinitWindowAccessor,
+		winit::event::{ElementState, MouseButton, WindowEvent},
+	};
 
+	let weak = window.as_weak();
 	window.window().on_winit_window_event(move |_slint_window, event| {
 		match event {
 			WindowEvent::HoveredFile(path) => {
@@ -262,6 +269,20 @@ fn install_file_drop_handler(window: &AppWindow) {
 				tracing::debug!(path = %path.display(), "OS file dropped");
 				with_ui(|ui| ui.queue_os_file_drop(path.clone()));
 			}
+			// Slint's formatted text swallows right clicks, so the chat has to know about one
+			// before Slint handles it (see `ChatActions.right-down`).
+			WindowEvent::MouseInput { button: MouseButton::Right, state, .. } => match state {
+				ElementState::Pressed => {
+					if let Some(w) = weak.upgrade() {
+						w.global::<ChatActions>().set_right_down(true);
+					}
+				}
+				ElementState::Released => {
+					let _ = weak.upgrade_in_event_loop(|w| {
+						w.global::<ChatActions>().set_right_down(false);
+					});
+				}
+			},
 			_ => {}
 		}
 		EventResult::Propagate
@@ -345,6 +366,7 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 		whisper_tab: std::cell::Cell::new(None),
 		whisper_label: RefCell::default(),
 		voice_connection: std::cell::Cell::new(None),
+		mic_muted: std::cell::Cell::new(false),
 		settings: RefCell::new(settings),
 		raising: RefCell::default(),
 		identity_jobs: std::cell::Cell::new(0),
@@ -391,11 +413,12 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 	ui.connect_update_callbacks(&window);
 	ui.connect_files_callbacks(&window);
 	ui.connect_finder_callbacks(&window);
+	ui.connect_chat_callbacks(&window);
 	#[cfg(all(
 		feature = "desktop",
 		any(target_os = "macos", target_os = "windows", target_os = "linux")
 	))]
-	install_file_drop_handler(&window);
+	install_winit_event_handler(&window);
 	ui.chat.set_preview_requester(Box::new(|url| {
 		// Rows render while the model is borrowed: ask from the event loop.
 		let url = url.to_string();
@@ -561,6 +584,38 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 				with_ui(|ui| ui.snapshot_open(&what));
 			});
 		}
+		// TEAS_SNAPSHOT_DRAG=x1,y1,x2,y2 drags the mouse from one point to the other, to
+		// picture selected text; TEAS_SNAPSHOT_CLICK=x,y then right-clicks there, for menus.
+		let points = |name| -> Vec<f32> {
+			let v = std::env::var(name).unwrap_or_default();
+			v.split(',').filter_map(|n| n.parse().ok()).collect()
+		};
+		let (drag, click) = (points("TEAS_SNAPSHOT_DRAG"), points("TEAS_SNAPSHOT_CLICK"));
+		let pointer = window.as_weak();
+		Timer::single_shot(Duration::from_millis(delay / 2), move || {
+			use slint::platform::{PointerEventButton as Button, WindowEvent as Event};
+			let Some(w) = pointer.upgrade() else { return };
+			let at = |x, y| slint::LogicalPosition::new(x, y);
+			if let [x1, y1, x2, y2] = drag[..] {
+				let (from, to) = (at(x1, y1), at(x2, y2));
+				w.window().dispatch_event(Event::PointerMoved { position: from });
+				w.window()
+					.dispatch_event(Event::PointerPressed { position: from, button: Button::Left });
+				w.window().dispatch_event(Event::PointerMoved { position: to });
+				w.window()
+					.dispatch_event(Event::PointerReleased { position: to, button: Button::Left });
+			}
+			if let [x, y] = click[..] {
+				let position = at(x, y);
+				// As the winit hook does for real clicks.
+				w.global::<ChatActions>().set_right_down(true);
+				w.window().dispatch_event(Event::PointerMoved { position });
+				w.window()
+					.dispatch_event(Event::PointerPressed { position, button: Button::Right });
+				w.window()
+					.dispatch_event(Event::PointerReleased { position, button: Button::Right });
+			}
+		});
 		Timer::single_shot(Duration::from_millis(delay), move || {
 			if let Some(w) = weak.upgrade() {
 				match w.window().take_snapshot() {
@@ -594,6 +649,16 @@ impl Ui {
 			w.set_status(s);
 		}
 		self.sync_tray();
+	}
+
+	/// Show whether the microphone and the sound are muted. The microphone is also off
+	/// while the sound is (see `VoiceState::mic_off`), and returns to its own setting after.
+	fn show_muted(&self, mic: bool, sound: bool) {
+		self.mic_muted.set(mic);
+		self.set_status(|s| {
+			s.input_muted = mic || sound;
+			s.output_muted = sound;
+		});
 	}
 
 	fn refresh_tree(&self) {
@@ -700,15 +765,20 @@ impl Ui {
 		w.on_share_chooser_closed(cb!(|ui| ui.share_chooser_closed()));
 		w.on_files_dropped(cb!(|ui, data| ui.handle_chat_drop(data)));
 		w.on_toggle_mic(cb!(|ui| {
-			let muted = !ui.window().map(|w| w.get_status().input_muted).unwrap_or(false);
-			ui.set_status(|s| s.input_muted = muted);
+			let status = ui.window().map(|w| w.get_status()).unwrap_or_default();
+			let muted = !status.input_muted;
+			if status.output_muted {
+				// The microphone is off because the sound is: talking needs both.
+				ui.dispatch(Action::SetOutputMuted(false));
+			}
+			ui.show_muted(muted, false);
 			ui.dispatch(Action::SetInputMuted(muted));
 			ui.local_sound(if muted { "SOUND_CAPTURE_MUTED" } else { "SOUND_CAPTURE_UNMUTED" });
 			ui.sync_tray();
 		}));
 		w.on_toggle_speakers(cb!(|ui| {
 			let muted = !ui.window().map(|w| w.get_status().output_muted).unwrap_or(false);
-			ui.set_status(|s| s.output_muted = muted);
+			ui.show_muted(ui.mic_muted.get(), muted);
 			ui.dispatch(Action::SetOutputMuted(muted));
 			ui.local_sound(if muted { "SOUND_PLAYBACK_MUTED" } else { "SOUND_PLAYBACK_UNMUTED" });
 		}));
@@ -1046,6 +1116,7 @@ impl Ui {
 			self.chat.push(RawMessage {
 				id,
 				sender: "You".into(),
+				sender_uid: String::new(),
 				body: text,
 				sent_at: now_ms(),
 				own: true,
@@ -1069,6 +1140,7 @@ impl Ui {
 		self.chat.push(RawMessage {
 			id,
 			sender: sender.into(),
+			sender_uid: String::new(),
 			body,
 			sent_at: now_ms(),
 			own: false,
@@ -1494,10 +1566,7 @@ impl Ui {
 			}
 			Notification::Voice(v) => {
 				self.voice_connection.set(v.connection);
-				self.set_status(|s| {
-					s.input_muted = v.input_muted;
-					s.output_muted = v.output_muted;
-				});
+				self.show_muted(v.input_muted, v.output_muted);
 			}
 			Notification::Image { url, data } => self.on_image(url, data),
 			Notification::LinkPreview { url, preview } => {
@@ -1614,6 +1683,7 @@ fn history_page(
 			id: m.id,
 			own: own_uid == Some(m.sender_uid.as_str()),
 			sender: m.sender_name,
+			sender_uid: m.sender_uid,
 			body: m.body,
 			sent_at: m.sent_at,
 			event: m.event,

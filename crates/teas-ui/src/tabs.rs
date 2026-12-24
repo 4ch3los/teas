@@ -241,7 +241,12 @@ impl Ui {
 		*self.pending_join.borrow_mut() = p.pending_join;
 		self.set_active_tab(Some(id));
 		let nickname = p.status.nickname.clone();
-		self.set_status(|s| *s = p.status);
+		self.set_status(|s| {
+			// Muting is for all tabs; it may have changed since this one was parked.
+			let muted = (s.input_muted, s.output_muted);
+			*s = p.status;
+			(s.input_muted, s.output_muted) = muted;
+		});
 		self.show_whisper_label();
 		w.set_self_initial(chat_model::initial(&nickname));
 		w.set_self_color(chat_model::avatar_color(&nickname));
@@ -548,6 +553,7 @@ impl Ui {
 			self.chat.push(RawMessage {
 				id,
 				sender: message.sender_name,
+				sender_uid: message.sender_uid,
 				body: message.body,
 				sent_at: message.sent_at,
 				own: message.own,

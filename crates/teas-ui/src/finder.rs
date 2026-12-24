@@ -309,6 +309,7 @@ impl Ui {
 				id: r.id,
 				own: own.as_deref() == Some(r.sender_uid.as_str()),
 				sender: r.sender_name,
+				sender_uid: r.sender_uid,
 				body: r.body,
 				sent_at: r.sent_at,
 				event: r.event,

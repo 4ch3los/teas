@@ -1,13 +1,271 @@
 import { ListView } from "std-widgets.slint";
-import { MessageItem, SegmentKind, ChatTab, ChatTabKind } from "types.slint";
+import { MessageItem, MessageLink, SegmentKind, ChatPerson, ChatTab, ChatTabKind, UserAction } from "types.slint";
 import { Theme, Icons } from "theme.slint";
 import { Avatar, Icon, PushButton, ToolButton } from "widgets.slint";
 import { FinderState } from "finder.slint";
+
+// What the chat asks of Rust. A global, so rows and the composer can call it directly.
+export global ChatActions {
+    // The right mouse button is held; set before Slint handles the press.
+    in property <bool> right-down;
+    // Share the picture or media files on the clipboard; false if there are none.
+    callback paste-media() -> bool;
+    // Who wrote the message with this id.
+    callback person(int) -> ChatPerson;
+    // The whole message as plain text.
+    callback message-text(int) -> string;
+    // Part of a code block between two byte offsets, with normal spaces.
+    callback selected-code(string, int, int) -> string;
+    callback user-action(UserAction, int);
+}
+
+// Something that leads to a link: click to open, right-click for its menu.
+component LinkTouch inherits TouchArea {
+    callback menu();
+    mouse-cursor: pointer;
+    pointer-event(e) => {
+        if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) { root.menu(); }
+    }
+}
+
+// The area of one link in a text laid out in the plain font: up to three rectangles, for a
+// link wrapped over several lines.
+component LinkArea inherits Rectangle {
+    in property <MessageLink> link;
+    in property <string> text;
+    in property <length> font-size;
+    callback clicked();
+    callback menu();
+
+    // Top left corners of the first character and of the one after the last.
+    property <Point> from;
+    property <Point> to;
+    property <Point> measured;
+    property <length> line: line-text.preferred-height;
+
+    function measure() {
+        probe.set-selection-offsets(link.start, link.start);
+        root.from = root.measured;
+        probe.set-selection-offsets(link.end, link.end);
+        root.to = root.measured;
+    }
+    init => { root.measure(); }
+    changed width => { root.measure(); }
+    changed height => { root.measure(); }
+    changed text => { root.measure(); }
+    changed link => { root.measure(); }
+
+    probe := TextInput {
+        visible: false;
+        enabled: false;
+        read-only: true;
+        single-line: false;
+        wrap: word-wrap;
+        text: root.text;
+        font-size: root.font-size;
+        text-cursor-width: 0px;
+        accessible-role: none;
+        cursor-position-changed(p) => { root.measured = p; }
+    }
+    line-text := Text { visible: false; text: "X"; font-size: root.font-size; accessible-role: none; }
+
+    LinkTouch {
+        x: root.from.x;
+        y: root.from.y;
+        width: (root.to.y > root.from.y ? root.width : root.to.x) - root.from.x;
+        height: root.line;
+        clicked => { root.clicked(); }
+        menu => { root.menu(); }
+    }
+    if root.to.y > root.from.y + root.line * 1.5: LinkTouch {
+        x: 0;
+        y: root.from.y + root.line;
+        width: root.width;
+        height: root.to.y - self.y;
+        clicked => { root.clicked(); }
+        menu => { root.menu(); }
+    }
+    if root.to.y > root.from.y: LinkTouch {
+        x: 0;
+        y: root.to.y;
+        width: root.to.x;
+        height: root.line;
+        clicked => { root.clicked(); }
+        menu => { root.menu(); }
+    }
+}
+
+// Formatted text that can be selected with the mouse and has a context menu.
+//
+// Slint's `StyledText` cannot be selected, so an invisible text field with the same text
+// lies on top and draws only the selection. Bold and italic text is laid out differently
+// there: while some of it is selected, the plain text is shown instead. Phones keep the
+// bare text; dragging scrolls there.
+component SelectableText inherits TouchArea {
+    in property <MessageItem> msg;
+    in property <bool> touch;
+    in property <color> text-color: Theme.text;
+    in property <length> font-size: 1rem;
+    in property <string> font-family;
+    callback link-clicked(string);
+    callback copy-text(string);
+
+    property <bool> has-selection: input.anchor-position-byte-offset != input.cursor-position-byte-offset;
+    property <bool> show-plain: msg.restyled && root.has-selection;
+    // Where the links are is only known for text in the plain font. Otherwise the formatted
+    // text stays on top and handles its links itself.
+    property <bool> links-on-top: touch || (msg.restyled && msg.links.length > 0 && !root.has-selection);
+    // Lets the text field take focus from the menu, when the pointer may be elsewhere.
+    property <bool> focusing;
+    property <[MessageLink]> menu-links;
+
+    function open-menu(links: [MessageLink]) {
+        root.menu-links = links;
+        menu.show({ x: root.mouse-x, y: root.mouse-y });
+    }
+    function copy() {
+        if (msg.kind == SegmentKind.code) {
+            root.copy-text(ChatActions.selected-code(input.text, input.anchor-position-byte-offset, input.cursor-position-byte-offset));
+        } else {
+            input.copy();
+        }
+    }
+
+    enabled: !root.touch;
+
+    VerticalLayout {
+        StyledText {
+            opacity: root.show-plain ? 0 : 1;
+            text: msg.text;
+            default-color: root.text-color;
+            default-font-size: root.font-size;
+            default-font-family: root.font-family;
+            link-color: Theme.link;
+            link-clicked(url) => { root.link-clicked(url); }
+        }
+    }
+
+    // Between the two: the text field lets right clicks through, `StyledText` would not.
+    TouchArea {
+        enabled: !root.links-on-top;
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) { root.open-menu([]); }
+        }
+    }
+
+    input := TextInput {
+        visible: !root.links-on-top;
+        // Only under the pointer, so that Tab does not stop at every message.
+        enabled: root.has-hover || self.has-focus || root.focusing;
+        read-only: true;
+        single-line: false;
+        wrap: word-wrap;
+        text: msg.select-text;
+        font-size: root.font-size;
+        font-family: root.font-family;
+        // Not `transparent`: Slint then draws no selection either.
+        color: root.show-plain ? root.text-color : #00000001;
+        selection-foreground-color: self.color;
+        selection-background-color: Theme.text-selection;
+        text-cursor-width: 0px;
+        accessible-role: none;
+        key-pressed(e) => {
+            if (e.text == Key.Escape && root.has-selection) { self.clear-selection(); return accept; }
+            if (e.modifiers.control && e.text == "c" && msg.kind == SegmentKind.code) {
+                if (root.has-selection) { root.copy(); }
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    if !root.links-on-top: Rectangle {
+        for link in msg.links: LinkArea {
+            width: parent.width;
+            height: parent.height;
+            link: link;
+            text: msg.select-text;
+            font-size: root.font-size;
+            clicked => { root.link-clicked(link.url); }
+            menu => { root.open-menu([link]); }
+        }
+    }
+
+    // `StyledText` swallows right clicks: catch them here, with all links to choose from.
+    TouchArea {
+        enabled: root.links-on-top && !root.touch && ChatActions.right-down;
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) { root.open-menu(msg.links); }
+        }
+    }
+
+    menu := ContextMenuArea {
+        x: 0;
+        y: 0;
+        width: 0;
+        height: 0;
+        Menu {
+            for link in root.menu-links: MenuItem {
+                title: root.menu-links.length == 1 ? "Open Link" : "Open " + link.url;
+                activated => { root.link-clicked(link.url); }
+            }
+            for link in root.menu-links: MenuItem {
+                title: root.menu-links.length == 1 ? "Copy Link" : "Copy " + link.url;
+                activated => { root.copy-text(link.url); }
+            }
+            if root.menu-links.length > 0: MenuSeparator { }
+            MenuItem {
+                title: "Copy";
+                enabled: root.has-selection;
+                activated => { root.copy(); }
+            }
+            MenuItem {
+                title: "Copy Message";
+                activated => { root.copy-text(ChatActions.message-text(msg.id)); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: "Select All";
+                activated => {
+                    root.focusing = true;
+                    input.focus();
+                    input.select-all();
+                    root.focusing = false;
+                }
+            }
+        }
+    }
+}
+
+// The sender's name or picture: right-click for the menu, at a point in the window.
+component PersonTouch inherits TouchArea {
+    callback menu(Point);
+    pointer-event(e) => {
+        if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
+            root.menu({ x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y });
+        }
+    }
+}
 
 component MessageRow inherits HorizontalLayout {
     in property <MessageItem> msg;
     in property <bool> touch;
     callback link-clicked(string);
+    callback copy-text(string);
+
+    // Who the menu on the sender's name is about.
+    property <ChatPerson> person;
+
+    // Menus open at a point in window coordinates.
+    function open-person-menu(at: Point) {
+        root.person = ChatActions.person(msg.id);
+        if (root.person.name != "") {
+            person-menu.show({ x: at.x - person-menu.absolute-position.x, y: at.y - person-menu.absolute-position.y });
+        }
+    }
+    function open-link-menu(at: Point) {
+        link-menu.show({ x: at.x - link-menu.absolute-position.x, y: at.y - link-menu.absolute-position.y });
+    }
 
     property <length> avatar-size: touch ? 32px : 28px;
 
@@ -29,6 +287,80 @@ component MessageRow inherits HorizontalLayout {
             size: root.avatar-size;
             initial: msg.initial;
             fill: msg.avatar-color;
+            PersonTouch { menu(at) => { root.open-person-menu(at); } }
+        }
+
+        person-menu := ContextMenuArea {
+            x: 0;
+            y: 0;
+            width: 0;
+            height: 0;
+            Menu {
+                if !root.person.online: MenuItem {
+                    title: root.person.name + " is offline";
+                    enabled: false;
+                }
+                if root.person.online && !root.person.own: MenuItem {
+                    title: "Send Message";
+                    activated => { ChatActions.user-action(UserAction.message, root.person.client); }
+                }
+                if root.person.online && !root.person.own: MenuItem {
+                    title: "Poke…";
+                    activated => { ChatActions.user-action(UserAction.poke, root.person.client); }
+                }
+                if root.person.online && !root.person.own: MenuItem {
+                    title: root.person.whispered ? "Stop Whispering to " + root.person.name : "Whisper to " + root.person.name;
+                    activated => { ChatActions.user-action(root.person.whispered ? UserAction.unwhisper : UserAction.whisper, root.person.client); }
+                }
+                if root.person.online && !root.person.own: MenuItem {
+                    title: root.person.local-muted ? "Unmute for Me" : "Mute for Me";
+                    activated => { ChatActions.user-action(root.person.local-muted ? UserAction.unmute-local : UserAction.mute-local, root.person.client); }
+                }
+                if root.person.online && !root.person.own: MenuSeparator { }
+                if root.person.online && !root.person.own && !root.person.here: MenuItem {
+                    title: "Move to My Channel";
+                    activated => { ChatActions.user-action(UserAction.move-to-my-channel, root.person.client); }
+                }
+                if root.person.online && !root.person.own: MenuItem {
+                    title: "Kick from Channel…";
+                    activated => { ChatActions.user-action(UserAction.kick-channel, root.person.client); }
+                }
+                if root.person.online && !root.person.own: MenuItem {
+                    title: "Kick from Server…";
+                    activated => { ChatActions.user-action(UserAction.kick-server, root.person.client); }
+                }
+                if root.person.online && !root.person.own: MenuItem {
+                    title: "Ban…";
+                    activated => { ChatActions.user-action(UserAction.ban, root.person.client); }
+                }
+                if !root.person.online || !root.person.own: MenuSeparator { }
+                MenuItem {
+                    title: "Copy Name";
+                    activated => { root.copy-text(root.person.name); }
+                }
+                if root.person.uid != "": MenuItem {
+                    title: "Copy Unique ID";
+                    activated => { root.copy-text(root.person.uid); }
+                }
+            }
+        }
+
+        // For pictures and cards that lead to `msg.link`.
+        link-menu := ContextMenuArea {
+            x: 0;
+            y: 0;
+            width: 0;
+            height: 0;
+            Menu {
+                MenuItem {
+                    title: "Open Link";
+                    activated => { root.link-clicked(msg.link); }
+                }
+                MenuItem {
+                    title: "Copy Link";
+                    activated => { root.copy-text(msg.link); }
+                }
+            }
         }
     }
 
@@ -42,6 +374,7 @@ component MessageRow inherits HorizontalLayout {
                 text: msg.sender;
                 color: Theme.text;
                 font-weight: 600;
+                PersonTouch { menu(at) => { root.open-person-menu(at); } }
             }
             Text {
                 text: msg.time;
@@ -52,23 +385,24 @@ component MessageRow inherits HorizontalLayout {
             }
         }
 
-        if msg.kind == SegmentKind.text && !msg.event: StyledText {
-            text: msg.text;
-            default-color: Theme.text;
-            link-color: Theme.link;
+        if msg.kind == SegmentKind.text && !msg.event: SelectableText {
+            msg: msg;
+            touch: root.touch;
             link-clicked(url) => { root.link-clicked(url); }
+            copy-text(t) => { root.copy-text(t); }
         }
 
         // Something that happened, like a client connecting: one small, dim line.
         if msg.event: HorizontalLayout {
             spacing: 8px;
-            StyledText {
+            SelectableText {
                 horizontal-stretch: 1;
-                text: msg.text;
-                default-color: Theme.muted-text;
-                default-font-size: 12.5px;
-                link-color: Theme.link;
+                msg: msg;
+                touch: root.touch;
+                text-color: Theme.muted-text;
+                font-size: 12.5px;
                 link-clicked(url) => { root.link-clicked(url); }
+                copy-text(t) => { root.copy-text(t); }
             }
             Text {
                 text: msg.time;
@@ -91,11 +425,12 @@ component MessageRow inherits HorizontalLayout {
                     color: Theme.dim-text;
                     font-size: 11px;
                 }
-                StyledText {
-                    text: msg.text;
-                    default-color: Theme.text;
-                    default-font-family: Theme.mono-font;
-                    default-font-size: 12px;
+                SelectableText {
+                    msg: msg;
+                    touch: root.touch;
+                    font-family: Theme.mono-font;
+                    font-size: 12px;
+                    copy-text(t) => { root.copy-text(t); }
                 }
             }
         }
@@ -117,9 +452,9 @@ component MessageRow inherits HorizontalLayout {
                     accessible-role: image;
                     accessible-label: "Image from " + root.msg.sender;
                 }
-                if msg.link != "": TouchArea {
-                    mouse-cursor: pointer;
+                if msg.link != "": LinkTouch {
                     clicked => { root.link-clicked(msg.link); }
+                    menu => { root.open-link-menu({ x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y }); }
                 }
             }
         }
@@ -140,9 +475,9 @@ component MessageRow inherits HorizontalLayout {
                 accessible-label: msg.title + (msg.own ? ". Open" : ". Watch");
                 accessible-description: "Opens " + msg.site + " in the browser";
                 accessible-action-default => { root.link-clicked(msg.link); }
-                stream-ta := TouchArea {
-                    mouse-cursor: pointer;
+                stream-ta := LinkTouch {
                     clicked => { root.link-clicked(msg.link); }
+                    menu => { root.open-link-menu({ x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y }); }
                 }
                 HorizontalLayout {
                     Rectangle { width: 3px; background: Theme.accent; }
@@ -212,9 +547,9 @@ component MessageRow inherits HorizontalLayout {
                 accessible-label: msg.site + ": " + msg.title;
                 accessible-description: msg.description;
                 accessible-action-default => { root.link-clicked(msg.link); }
-                card-ta := TouchArea {
-                    mouse-cursor: pointer;
+                card-ta := LinkTouch {
                     clicked => { root.link-clicked(msg.link); }
+                    menu => { root.open-link-menu({ x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y }); }
                 }
                 HorizontalLayout {
                     Rectangle { width: 3px; background: Theme.accent-line; }
@@ -359,7 +694,7 @@ export component ChatView inherits Rectangle {
     in property <string> title;
     in property <bool> loading-older;
     in property <bool> touch;
-    // scot image sharing is configured; dropped images upload and share their link.
+    // scot image sharing is configured; dropped and pasted images upload and share their link.
     in property <bool> scot-enabled;
     // Non-empty while images are being uploaded to scot.
     in property <string> scot-uploading;
@@ -380,6 +715,26 @@ export component ChatView inherits Rectangle {
     public function scroll-to-bottom() {
         list.content-y = min(0px, list.visible-height - list.content-height);
         root.follow = true;
+    }
+
+    function copy-text(text: string) {
+        clipboard.text = text;
+        clipboard.select-all();
+        clipboard.copy();
+        clipboard.text = "";
+    }
+
+    function submit() {
+        if (input.text != "") {
+            root.send(input.text);
+            input.text = "";
+            root.scroll-to-bottom();
+        }
+    }
+    // Pictures and videos are shared right away, text goes into the message field.
+    function paste() {
+        input.focus();
+        if (!ChatActions.paste-media()) { input.paste(); }
     }
 
     function keep-following() {
@@ -500,7 +855,20 @@ export component ChatView inherits Rectangle {
                     msg: m;
                     touch: root.touch;
                     link-clicked(url) => { root.link-clicked(url); }
+                    copy-text(t) => { root.copy-text(t); }
                 }
+            }
+
+            // Copies go through a text field: Slint has no clipboard API of its own.
+            clipboard := TextInput {
+                x: 0;
+                y: 0;
+                width: 1px;
+                height: 1px;
+                opacity: 0;
+                enabled: false;
+                read-only: true;
+                accessible-role: none;
             }
 
             if root.loading-older: Rectangle {
@@ -595,19 +963,70 @@ export component ChatView inherits Rectangle {
                             overflow: elide;
                             accessible-role: none;
                         }
-                        input := TextInput {
-                            single-line: true;
+                        ContextMenuArea {
                             enabled: root.can-send;
-                            vertical-alignment: center;
-                            color: Theme.text;
-                            font-size: root.touch ? 15px : 13px;
-                            accessible-role: text-input;
-                            accessible-label: "Message text";
-                            accepted => {
-                                if (self.text != "") {
-                                    root.send(self.text);
-                                    self.text = "";
-                                    root.scroll-to-bottom();
+                            Menu {
+                                MenuItem {
+                                    title: "Send Now";
+                                    enabled: input.text != "";
+                                    activated => { root.submit(); }
+                                }
+                                MenuItem {
+                                    title: "Paste and Send Now";
+                                    activated => {
+                                        root.paste();
+                                        root.submit();
+                                    }
+                                }
+                                MenuSeparator { }
+                                MenuItem {
+                                    title: "Undo";
+                                    activated => { input.undo(); }
+                                }
+                                MenuItem {
+                                    title: "Redo";
+                                    activated => { input.redo(); }
+                                }
+                                MenuSeparator { }
+                                MenuItem {
+                                    title: "Cut";
+                                    enabled: input.anchor-position-byte-offset != input.cursor-position-byte-offset;
+                                    activated => { input.cut(); }
+                                }
+                                MenuItem {
+                                    title: "Copy";
+                                    enabled: input.anchor-position-byte-offset != input.cursor-position-byte-offset;
+                                    activated => { input.copy(); }
+                                }
+                                MenuItem {
+                                    title: "Paste";
+                                    activated => { root.paste(); }
+                                }
+                                MenuSeparator { }
+                                MenuItem {
+                                    title: "Select All";
+                                    enabled: input.text != "";
+                                    activated => {
+                                        input.focus();
+                                        input.select-all();
+                                    }
+                                }
+                            }
+                            input := TextInput {
+                                single-line: true;
+                                enabled: root.can-send;
+                                vertical-alignment: center;
+                                color: Theme.text;
+                                font-size: root.touch ? 15px : 13px;
+                                accessible-role: text-input;
+                                accessible-label: "Message text";
+                                accepted => { root.submit(); }
+                                key-pressed(e) => {
+                                    // Slint pastes text; it has no pictures. Cmd is `control` on macOS.
+                                    if (e.modifiers.control && !e.modifiers.alt && (e.text == "v" || e.text == "V") && ChatActions.paste-media()) {
+                                        return accept;
+                                    }
+                                    return reject;
                                 }
                             }
                         }
@@ -623,13 +1042,7 @@ export component ChatView inherits Rectangle {
                             accessible-label: "Send";
                             accessible-description: "Send message (Return)";
                             accessible-enabled: input.text != "";
-                            accessible-action-default => {
-                                if (input.text != "") {
-                                    root.send(input.text);
-                                    input.text = "";
-                                    root.scroll-to-bottom();
-                                }
-                            }
+                            accessible-action-default => { root.submit(); }
                             Icon {
                                 source: Icons.send;
                                 size: 15px;
@@ -637,11 +1050,7 @@ export component ChatView inherits Rectangle {
                             }
                             TouchArea {
                                 enabled: input.text != "";
-                                clicked => {
-                                    root.send(input.text);
-                                    input.text = "";
-                                    root.scroll-to-bottom();
-                                }
+                                clicked => { root.submit(); }
                             }
                         }
                     }

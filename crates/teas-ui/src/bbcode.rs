@@ -4,6 +4,8 @@
 //! italic, strikethrough, links, inline code) plus its `<u>` and `<font color>` tags. Code
 //! blocks and images become their own segments.
 
+use std::ops::Range;
+
 /// One piece of a message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -99,41 +101,67 @@ pub fn escape(text: &str) -> String {
 	out
 }
 
-/// Readable text of the Markdown this module produces, for screen readers.
-pub fn plain_from_markdown(md: &str) -> String {
-	let mut out = String::with_capacity(md.len());
-	let mut chars = md.chars().peekable();
-	while let Some(c) = chars.next() {
+/// Markdown this module produced, read back as the text it shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Shown {
+	pub text: String,
+	/// Byte ranges of `text` that are links, with their targets.
+	pub links: Vec<(Range<usize>, String)>,
+	/// There is any formatting or link; without, `text` can be shown as it is.
+	pub markup: bool,
+	/// Bold or italic: the text is not as wide as `text` in the plain font.
+	pub restyled: bool,
+}
+
+/// Read back the Markdown this module produces.
+pub fn read_markdown(md: &str) -> Shown {
+	let mut out = Shown::default();
+	let mut link_start = 0;
+	let mut rest = md;
+	while let Some(c) = rest.chars().next() {
+		rest = &rest[c.len_utf8()..];
 		match c {
-			'\\' => match chars.next() {
-				Some('\n') => out.push('\n'),
-				Some(n) => out.push(n),
-				None => {}
-			},
-			// Formatting markers and the link text brackets.
-			'*' | '~' | '[' => {}
-			// `](url)` of a link: skip the target.
+			'\\' => {
+				if let Some(n) = rest.chars().next() {
+					out.text.push(n);
+					rest = &rest[n.len_utf8()..];
+				}
+			}
+			'*' => {
+				out.markup = true;
+				out.restyled = true;
+			}
+			'~' => out.markup = true,
+			'[' => {
+				out.markup = true;
+				link_start = out.text.len();
+			}
+			// `](url)` of a link.
 			']' => {
-				if chars.peek() == Some(&'(') {
-					for n in chars.by_ref() {
-						if n == ')' {
-							break;
-						}
-					}
+				if let Some(target) = rest.strip_prefix('(') {
+					let end = target.find(')').unwrap_or(target.len());
+					out.links.push((link_start..out.text.len(), target[..end].to_string()));
+					rest = target.get(end + 1..).unwrap_or_default();
 				}
 			}
 			// Our only HTML is <u>, </u>, <font ...> and </font>.
 			'<' => {
-				for n in chars.by_ref() {
-					if n == '>' {
-						break;
-					}
-				}
+				out.markup = true;
+				rest = rest.split_once('>').map_or("", |(_, after)| after);
 			}
-			_ => out.push(c),
+			'&' => {
+				out.text.push('&');
+				rest = rest.strip_prefix("amp;").unwrap_or(rest);
+			}
+			_ => out.text.push(c),
 		}
 	}
-	out.replace("&amp;", "&")
+	out
+}
+
+/// Readable text of the Markdown this module produces, for screen readers.
+pub fn plain_from_markdown(md: &str) -> String {
+	read_markdown(md).text
 }
 
 fn escape_url(url: &str) -> String {
@@ -458,6 +486,27 @@ mod tests {
 				_ => unreachable!(),
 			};
 		assert_eq!(plain_from_markdown(&md), "Hi there a*b & c");
+	}
+
+	#[test]
+	fn links_are_found_in_the_shown_text() {
+		let read = |s: &str| match &parse(s)[0] {
+			Part::Text(md) => read_markdown(md),
+			_ => unreachable!(),
+		};
+		let s = read("ü [url=https://x.y/a_(b)?c=1&d=2]the*re[/url], https://a.b.");
+		assert_eq!(s.text, "ü the*re, https://a.b.");
+		let links: Vec<_> =
+			s.links.iter().map(|(r, url)| (&s.text[r.clone()], url.as_str())).collect();
+		assert_eq!(
+			links,
+			[("the*re", "https://x.y/a_%28b%29?c=1&d=2"), ("https://a.b", "https://a.b")]
+		);
+		assert!(s.markup && !s.restyled);
+		assert!(read("[b]x[/b]").restyled);
+		let plain = read("- a *b* &amp; [c]\n1. d");
+		assert_eq!(plain.text, "- a *b* &amp; [c]\n1. d");
+		assert!(!plain.markup && !plain.restyled);
 	}
 
 	#[test]

@@ -141,6 +141,27 @@ export struct PromptInfo {
 
 export enum SegmentKind { text, code, image, preview, stream }
 
+// A link in a chat row: byte offsets into `MessageItem.select-text`.
+export struct MessageLink {
+    start: int,
+    end: int,
+    url: string,
+}
+
+// Who wrote a message, for the menu on their name. An empty name: nobody.
+export struct ChatPerson {
+    name: string,
+    uid: string,
+    // Their client id while they are online.
+    client: int,
+    online: bool,
+    own: bool,
+    // In our channel.
+    here: bool,
+    whispered: bool,
+    local-muted: bool,
+}
+
 // One row of the chat list: one piece of a message (formatted text, a highlighted code
 // block or an inline image). A message with several pieces spans several rows; only the
 // first shows the sender header. Rows are flat on purpose: a repeater nested inside a
@@ -158,6 +179,11 @@ export struct MessageItem {
     text: styled-text,
     // Plain text of the row, for screen readers.
     plain: string,
+    // Text and code: the text to select, laid out like `text` unless `restyled` (bold text
+    // is wider than the plain font), and the links in it.
+    select-text: string,
+    restyled: bool,
+    links: [MessageLink],
     language: string,
     image: image,
     own: bool,

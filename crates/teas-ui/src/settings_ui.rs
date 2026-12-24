@@ -191,7 +191,7 @@ impl Ui {
 	}
 
 	pub(crate) fn push_to_talk(&self, pressed: bool) {
-		self.set_status(|s| s.talking = pressed);
+		self.set_status(|s| s.talking = pressed && !s.input_muted);
 		if let Some(a) = self.audio.borrow().as_ref() {
 			a.set_push_to_talk(pressed);
 		}

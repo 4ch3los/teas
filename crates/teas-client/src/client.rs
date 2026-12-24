@@ -60,7 +60,7 @@ impl Inner {
 			*v
 		};
 		if let Some(audio) = &self.audio {
-			audio.set_capture_muted(v.input_muted || v.phase != crate::voice::VoicePhase::Active);
+			audio.set_capture_muted(!v.captures());
 			audio.set_output_muted(!v.plays_from(ConnectionId(0)));
 		}
 		self.publish(Notification::Voice(v));
@@ -308,18 +308,12 @@ impl Client {
 			Action::SetInputMuted(m) => {
 				inner.update_voice(|v| v.input_muted = m);
 				let v = inner.voice();
-				inner.send_all(|| Command::SetMuted {
-					input: v.input_muted,
-					output: v.output_muted,
-				});
+				inner.send_all(|| Command::SetMuted { input: v.mic_off(), output: v.output_muted });
 			}
 			Action::SetOutputMuted(m) => {
 				inner.update_voice(|v| v.output_muted = m);
 				let v = inner.voice();
-				inner.send_all(|| Command::SetMuted {
-					input: v.input_muted,
-					output: v.output_muted,
-				});
+				inner.send_all(|| Command::SetMuted { input: v.mic_off(), output: v.output_muted });
 			}
 			Action::SetPushToTalk(pressed) => {
 				if let Some(a) = &inner.audio {

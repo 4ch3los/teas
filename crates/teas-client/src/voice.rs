@@ -31,9 +31,21 @@ impl Default for VoiceState {
 }
 
 impl VoiceState {
+	/// Whether the microphone is off for the user and everyone else: muted itself, or
+	/// because the sound is muted. Who cannot hear the others does not talk either; unmuting
+	/// the sound brings back the microphone's own setting (`input_muted`).
+	pub fn mic_off(&self) -> bool {
+		self.input_muted || self.output_muted
+	}
+
+	/// Whether captured audio is sent at all.
+	pub fn captures(&self) -> bool {
+		self.phase == VoicePhase::Active && !self.mic_off()
+	}
+
 	/// Whether captured audio should go to `connection`.
 	pub fn sends_to(&self, connection: ConnectionId) -> bool {
-		self.phase == VoicePhase::Active && self.connection == Some(connection) && !self.input_muted
+		self.captures() && self.connection == Some(connection)
 	}
 
 	/// Whether audio received on `connection` should be played.
@@ -157,6 +169,14 @@ mod tests {
 		v.input_muted = true;
 		assert!(!v.sends_to(a));
 		assert!(v.plays_from(a));
+
+		// Muting the sound silences the microphone too, without changing its own setting.
+		v.input_muted = false;
+		v.output_muted = true;
+		assert!(v.mic_off() && !v.captures() && !v.sends_to(a));
+		assert!(!v.input_muted);
+		v.output_muted = false;
+		assert!(v.sends_to(a));
 
 		v.connection_closed(b);
 		assert_eq!(v.connection, Some(a));

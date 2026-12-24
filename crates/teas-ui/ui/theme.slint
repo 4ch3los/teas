@@ -36,6 +36,8 @@ export global Theme {
     // Accent: `accent` for text and icons, `accent-fill` behind white text.
     out property <brush> accent: dark ? #7fa3ff : #2f5fe0;
     out property <brush> accent-fill: dark ? #3a66ee : #2f5fe0;
+    // Drawn over the text, so it lets the text through.
+    out property <color> text-selection: dark ? #7fa3ff55 : #2f5fe040;
     out property <brush> accent-soft: dark ? #1c2740 : #eef3ff;
     out property <brush> accent-line: dark ? #2c3d63 : #c9d8ff;
     out property <color> link: dark ? #8fb0ff : #2453cc;

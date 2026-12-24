@@ -45,6 +45,7 @@ reqwest = { version = "0.13", default-features = false, features = ["default-tls
 sha2 = "0.10"
 sha1 = "0.10"
 md5 = { package = "md-5", version = "0.10" }
+arboard = { version = "3.6", default-features = false, features = ["image-data", "wayland-data-control"] }
 audiopus = "0.3.0-rc.0"
 chacha20poly1305 = "0.10"
 clap = { version = "4", features = ["derive"] }

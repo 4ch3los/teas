@@ -12,18 +12,22 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use slint::{Color, Image, Model, ModelNotify, ModelTracker, SharedString, StyledText};
+use slint::{
+	Color, Image, Model, ModelNotify, ModelRc, ModelTracker, SharedString, StyledText, VecModel,
+};
 use teas_client::screen_share::{self, StreamLink};
 
 use crate::bbcode::{self, Part};
 use crate::highlight::highlight;
-use crate::{MessageItem, SegmentKind};
+use crate::{MessageItem, MessageLink, SegmentKind};
 
 /// A message as it comes from the client or the database.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RawMessage {
 	pub id: i64,
 	pub sender: String,
+	/// The sender's unique id; empty for our own notes and in the demo.
+	pub sender_uid: String,
 	pub body: String,
 	/// Unix time in milliseconds.
 	pub sent_at: i64,
@@ -268,6 +272,11 @@ impl ChatModel {
 		self.data.borrow().entries.is_empty()
 	}
 
+	/// The message shown with this id (see `MessageItem::id`).
+	pub fn message(&self, id: i32) -> Option<RawMessage> {
+		self.data.borrow().entries.iter().rev().map(|e| &e.msg).find(|m| m.id as i32 == id).cloned()
+	}
+
 	pub fn oldest_id(&self) -> Option<i64> {
 		self.data.borrow().entries.first().map(|e| e.msg.id)
 	}
@@ -389,6 +398,14 @@ impl ChatModel {
 				item.text = StyledText::from_markdown(&highlight(code, language, dark))
 					.unwrap_or_else(|_| StyledText::from_plain_text(code));
 				item.plain = code.as_str().into();
+				// Laid out like the highlighted code, which has non-breaking spaces. Tabs are
+				// widened there; keep them for copying and show the plain code instead.
+				item.restyled = code.contains('\t');
+				item.select_text = if item.restyled {
+					item.plain.clone()
+				} else {
+					code.lines().collect::<Vec<_>>().join("\n").replace(' ', "\u{a0}").into()
+				};
 				item.language = language.as_str().into();
 			}
 			Part::Image { url } => match (self.resolve_image)(url).or_else(|| {
@@ -416,9 +433,17 @@ impl ChatModel {
 }
 
 fn set_text(item: &mut MessageItem, md: &str) {
+	let shown = bbcode::read_markdown(md);
 	item.kind = SegmentKind::Text;
-	item.text = StyledText::from_markdown(md).unwrap_or_else(|_| StyledText::from_plain_text(md));
-	item.plain = bbcode::plain_from_markdown(md).into();
+	// Text without markup is shown as it is: Markdown would turn "- a" into a list.
+	item.text = if shown.markup { StyledText::from_markdown(md).ok() } else { None }
+		.unwrap_or_else(|| StyledText::from_plain_text(&shown.text));
+	item.plain = shown.text.as_str().into();
+	item.select_text = item.plain.clone();
+	item.restyled = shown.restyled;
+	item.links = ModelRc::new(VecModel::from_iter(shown.links.into_iter().map(|(range, url)| {
+		MessageLink { start: range.start as i32, end: range.end as i32, url: url.into() }
+	})));
 	item.language = SharedString::new();
 }
 
@@ -500,6 +525,7 @@ mod tests {
 		RawMessage {
 			id,
 			sender: sender.into(),
+			sender_uid: String::new(),
 			body: format!("m{id}"),
 			sent_at: t,
 			own: false,

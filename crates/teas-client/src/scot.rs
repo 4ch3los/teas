@@ -154,16 +154,24 @@ pub fn is_image(data: &[u8]) -> bool {
 	detect_content_type(data).is_some_and(|ct| ct.starts_with("image/"))
 }
 
+/// The MIME type of the regular file at `path`, if it is an image or video scot accepts.
+fn file_content_type(path: &Path) -> Option<&'static str> {
+	if !std::fs::metadata(path).ok()?.is_file() {
+		return None;
+	}
+	let mut buf = [0u8; SNIFF_LEN];
+	let n = std::fs::File::open(path).ok()?.read(&mut buf).ok()?;
+	detect_content_type(&buf[..n])
+}
+
 /// Whether `path` is a regular file whose contents start like an image scot accepts.
 pub fn is_image_file(path: &Path) -> bool {
-	let Ok(meta) = std::fs::metadata(path) else { return false };
-	if !meta.is_file() {
-		return false;
-	}
-	let Ok(mut f) = std::fs::File::open(path) else { return false };
-	let mut buf = [0u8; SNIFF_LEN];
-	let Ok(n) = f.read(&mut buf) else { return false };
-	is_image(&buf[..n])
+	file_content_type(path).is_some_and(|ct| ct.starts_with("image/"))
+}
+
+/// Whether `path` is a regular file whose contents start like an image or video scot accepts.
+pub fn is_media_file(path: &Path) -> bool {
+	file_content_type(path).is_some()
 }
 
 /// Chat message text that shares an uploaded link in TeamSpeak BBCode so it is clickable in
