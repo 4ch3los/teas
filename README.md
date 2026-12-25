@@ -98,8 +98,9 @@ Each script's header lists what it needs. Previews are not code-signed:
   `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_PRIVATE_KEY`, `IOS_DISTRIBUTION_CERT_P12` and
   `IOS_DISTRIBUTION_CERT_PASSWORD` secrets to enable it; the provisioning profile is fetched or
   renewed automatically via the App Store Connect API unless `IOS_PROVISIONING_PROFILE` is set.
-  Set the `TESTFLIGHT_BETA_GROUPS` repository variable (comma-separated group names) to
-  automatically distribute builds to internal or external TestFlight groups.
+  Builds are distributed to the `teas` external TestFlight group by default; set the
+  `TESTFLIGHT_BETA_GROUPS` repository variable (comma-separated group names) to customize
+  which internal or external TestFlight groups receive builds.
 
 The app icon is `packaging/icon.svg`; after changing it, run `scripts/make-icons.sh`.
 

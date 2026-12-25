@@ -529,9 +529,15 @@ def main(argv: list[str] | None = None) -> int:
     print("\n--- 4/4 TestFlight Workflow Variables ---")
     known_group_names = {n for n, _ in asc_beta_groups}
     known_group_lower = {n.lower(): n for n in known_group_names}
+    default_groups = (
+        known_group_lower["teas"]
+        if "teas" in known_group_lower
+        else ("teas" if not known_group_names else "")
+    )
     while True:
         beta_groups_raw = prompt_text(
             "TESTFLIGHT_BETA_GROUPS (comma-separated TestFlight group names)",
+            default=default_groups,
             required=False,
         )
         if not beta_groups_raw:

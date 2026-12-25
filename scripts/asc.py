@@ -608,6 +608,25 @@ def cmd_distribute(client: AscClient, args: argparse.Namespace) -> int:
 
         if not already_submitted:
             try:
+                detail = client.request("GET", f"/builds/{build_id}/buildBetaDetail")
+                ext_state = (detail.get("data") or {}).get("attributes", {}).get("externalBuildState", "")
+                if ext_state in (
+                    "WAITING_FOR_BETA_REVIEW",
+                    "IN_BETA_REVIEW",
+                    "BETA_APPROVED",
+                    "READY_FOR_BETA_TESTING",
+                    "IN_BETA_TESTING",
+                ):
+                    already_submitted = True
+                    print(
+                        f"Build externalBuildState={ext_state}; skipping Beta App Review submission.",
+                        file=sys.stderr,
+                    )
+            except AscError as exc:
+                print(f"Note: could not read buildBetaDetail: {exc}", file=sys.stderr)
+
+        if not already_submitted:
+            try:
                 client.request(
                     "POST",
                     "/betaAppReviewSubmissions",
@@ -622,9 +641,13 @@ def cmd_distribute(client: AscClient, args: argparse.Namespace) -> int:
                 )
                 print("Submitted build for TestFlight Beta App Review.", file=sys.stderr)
             except AscError as exc:
-                # 409 can happen when Apple auto-submits upon adding to an external group.
+                # 409 can happen when Apple auto-submits upon adding to an external group,
+                # another build is already in review, or Beta App Review contact details are missing.
                 if exc.status == 409:
-                    print(f"Beta App Review submission already active: {exc}", file=sys.stderr)
+                    print(
+                        f"::warning::Beta App Review submission returned HTTP 409: {exc}",
+                        file=sys.stderr,
+                    )
                 else:
                     raise
 

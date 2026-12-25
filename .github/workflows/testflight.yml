@@ -21,7 +21,8 @@
 #                                          workflow fetches or creates/renews one via ASC API)
 #   vars.TESTFLIGHT_BUNDLE_ID              default: me.kaifink.teas
 #   vars.TESTFLIGHT_BETA_GROUPS            comma-separated TestFlight group names to distribute to
-#                                          (external groups are auto-submitted for Beta App Review)
+#                                          (default: teas; external groups are auto-submitted for
+#                                          Beta App Review)
 #   vars.TESTFLIGHT_REFRESH_DAYS           refresh threshold before 90-day expiry (default: 21)
 #   vars.TESTFLIGHT_NON_EXEMPT_ENCRYPTION  "false" (default) or "true" for ITSAppUsesNonExemptEncryption
 name: TestFlight
@@ -289,7 +290,7 @@ jobs:
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
           INPUT_WHATS_NEW: ${{ inputs.whats_new }}
           INPUT_BETA_GROUPS: ${{ inputs.beta_groups }}
-          VAR_BETA_GROUPS: ${{ vars.TESTFLIGHT_BETA_GROUPS }}
+          VAR_BETA_GROUPS: ${{ vars.TESTFLIGHT_BETA_GROUPS || 'teas' }}
         run: |
           short_sha=$(git rev-parse --short=8 HEAD)
           subject=$(git log -1 --pretty=%s)
