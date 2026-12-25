@@ -1,0 +1,344 @@
+# Build Teas for iOS and publish to TestFlight, ensuring an active build is always available.
+#
+# - Push to main / tag vX.Y.Z: builds an App Store signed .ipa, uploads it to TestFlight,
+#   waits for App Store processing, sets "What to Test" notes and assigns configured beta groups.
+# - Weekly schedule (Monday 06:00 UTC): checks the newest active TestFlight build via the App
+#   Store Connect API. If none exists or it expires within TESTFLIGHT_REFRESH_DAYS (default 21,
+#   well ahead of Apple's 90-day hard expiry), rebuilds and uploads main with a bumped
+#   CFBundleVersion. Opens/updates a GitHub issue if a scheduled refresh fails.
+# - Note: GitHub disables `schedule` workflows after 60 days with no repository commits; trigger
+#   this workflow via `workflow_dispatch` (or push a commit) if the repository goes idle that long.
+#
+# Required secrets (when unset, push/schedule runs skip cleanly; manual runs fail):
+#   ASC_KEY_ID                      App Store Connect API Key ID
+#   ASC_ISSUER_ID                   App Store Connect Issuer ID
+#   ASC_PRIVATE_KEY                 Contents of AuthKey_<KEY_ID>.p8
+#   IOS_DISTRIBUTION_CERT_P12       Base64-encoded Apple Distribution certificate (.p12)
+#   IOS_DISTRIBUTION_CERT_PASSWORD  Export password for the .p12
+#
+# Optional secret & repository variables:
+#   secrets.IOS_PROVISIONING_PROFILE       Base64 App Store .mobileprovision (if omitted, the
+#                                          workflow fetches or creates/renews one via ASC API)
+#   vars.TESTFLIGHT_BUNDLE_ID              default: me.kaifink.teas
+#   vars.TESTFLIGHT_BETA_GROUPS            comma-separated TestFlight group names to distribute to
+#                                          (external groups are auto-submitted for Beta App Review)
+#   vars.TESTFLIGHT_REFRESH_DAYS           refresh threshold before 90-day expiry (default: 21)
+#   vars.TESTFLIGHT_NON_EXEMPT_ENCRYPTION  "false" (default) or "true" for ITSAppUsesNonExemptEncryption
+name: TestFlight
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  schedule:
+    # Weekly check: fast (~5s on ubuntu) when a fresh build exists; rebuilds once <= 21 days remain.
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      force_upload:
+        description: "Upload even if an active TestFlight build has more than 21 days left"
+        type: boolean
+        default: true
+      beta_groups:
+        description: "Override comma-separated TestFlight beta group names (optional)"
+        type: string
+        default: ""
+      whats_new:
+        description: "Custom 'What to Test' release notes (optional)"
+        type: string
+        default: ""
+
+concurrency:
+  group: testflight-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' && github.event_name != 'schedule' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  TEAS_BUNDLE_ID: ${{ vars.TESTFLIGHT_BUNDLE_ID || 'me.kaifink.teas' }}
+  TESTFLIGHT_REFRESH_DAYS: ${{ vars.TESTFLIGHT_REFRESH_DAYS || '21' }}
+  TEAS_IOS_NON_EXEMPT_ENCRYPTION: ${{ vars.TESTFLIGHT_NON_EXEMPT_ENCRYPTION || 'false' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    outputs:
+      should_build: ${{ steps.decide.outputs.should_build }}
+      build_number: ${{ steps.asc.outputs.next_build_number }}
+      short_version: ${{ steps.meta.outputs.short_version }}
+      reason: ${{ steps.decide.outputs.reason }}
+    steps:
+      - name: Check TestFlight secrets
+        id: secrets
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          IOS_DISTRIBUTION_CERT_P12: ${{ secrets.IOS_DISTRIBUTION_CERT_P12 }}
+          IOS_DISTRIBUTION_CERT_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERT_PASSWORD }}
+        run: |
+          missing=""
+          for var in ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY IOS_DISTRIBUTION_CERT_P12 IOS_DISTRIBUTION_CERT_PASSWORD; do
+            if [ -z "${!var}" ]; then
+              missing="$missing $var"
+            fi
+          done
+          if [ -n "$missing" ]; then
+            echo "Missing TestFlight secrets:$missing"
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              echo "::error::Cannot publish to TestFlight without secrets:$missing"
+              exit 1
+            fi
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "TestFlight skipped: required secrets are not configured." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.secrets.outputs.configured == 'true'
+        with:
+          fetch-depth: 0 # commit count is the minimum CFBundleVersion
+
+      - name: Read version and commit count
+        id: meta
+        if: steps.secrets.outputs.configured == 'true'
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          [ -n "$version" ] || { echo "No version in Cargo.toml" >&2; exit 1; }
+          if [ "${{ github.ref_type }}" = "tag" ] && [ "${{ github.ref_name }}" != "v$version" ]; then
+            echo "Tag ${{ github.ref_name }} does not match Cargo.toml version ($version)" >&2
+            exit 1
+          fi
+          short_version="${version%%-*}"
+          min_build=$(git rev-list --count HEAD)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "short_version=$short_version" >> "$GITHUB_OUTPUT"
+          echo "min_build=$min_build" >> "$GITHUB_OUTPUT"
+
+      - name: Check App Store Connect status
+        id: asc
+        if: steps.secrets.outputs.configured == 'true'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          python3 scripts/asc.py status \
+            --bundle-id "$TEAS_BUNDLE_ID" \
+            --short-version "${{ steps.meta.outputs.short_version }}" \
+            --min-build "${{ steps.meta.outputs.min_build }}" \
+            --refresh-days "$TESTFLIGHT_REFRESH_DAYS" \
+            --github-output "$GITHUB_OUTPUT" \
+            --summary-file "$GITHUB_STEP_SUMMARY"
+
+      - name: Decide whether to build and upload
+        id: decide
+        run: |
+          if [ "${{ steps.secrets.outputs.configured }}" != "true" ]; then
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            echo "reason=secrets-not-configured" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          needs_refresh="${{ steps.asc.outputs.needs_refresh }}"
+          case "${{ github.event_name }}" in
+            schedule)
+              if [ "$needs_refresh" = "true" ]; then
+                echo "should_build=true" >> "$GITHUB_OUTPUT"
+                echo "reason=scheduled-refresh" >> "$GITHUB_OUTPUT"
+              else
+                echo "should_build=false" >> "$GITHUB_OUTPUT"
+                echo "reason=active-build-fresh" >> "$GITHUB_OUTPUT"
+                echo "Active TestFlight build is still fresh; skipping rebuild."
+              fi
+              ;;
+            workflow_dispatch)
+              if [ "${{ inputs.force_upload }}" = "true" ] || [ "$needs_refresh" = "true" ]; then
+                echo "should_build=true" >> "$GITHUB_OUTPUT"
+                echo "reason=manual" >> "$GITHUB_OUTPUT"
+              else
+                echo "should_build=false" >> "$GITHUB_OUTPUT"
+                echo "reason=active-build-fresh" >> "$GITHUB_OUTPUT"
+              fi
+              ;;
+            *)
+              echo "should_build=true" >> "$GITHUB_OUTPUT"
+              echo "reason=${{ github.ref_type }}" >> "$GITHUB_OUTPUT"
+              ;;
+          esac
+
+  publish:
+    needs: [check]
+    if: needs.check.outputs.should_build == 'true'
+    runs-on: macos-15
+    env:
+      # Keep in sync with ci.yml / package.yml so the iOS SDK stays above Apple's minimum.
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install CMake and iOS Rust target
+        run: |
+          brew list cmake || brew install cmake
+          rustup target add aarch64-apple-ios
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: testflight-ios
+
+      - name: Import Apple Distribution certificate
+        env:
+          IOS_DISTRIBUTION_CERT_P12: ${{ secrets.IOS_DISTRIBUTION_CERT_P12 }}
+          IOS_DISTRIBUTION_CERT_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERT_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/ios-signing.keychain-db"
+          password=$(openssl rand -base64 24)
+          echo "$IOS_DISTRIBUTION_CERT_P12" | base64 --decode > "$RUNNER_TEMP/dist.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/dist.p12" -P "$IOS_DISTRIBUTION_CERT_PASSWORD" \
+            -A -t cert -f pkcs12 -k "$keychain"
+          rm -f "$RUNNER_TEMP/dist.p12"
+          security set-key-partition-list -S apple-tool:,apple: -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+
+          identity_line=$(security find-identity -v -p codesigning "$keychain" |
+            grep -E '"(Apple|iPhone) Distribution:' | head -n 1 || true)
+          [ -n "$identity_line" ] || {
+            echo "No valid Apple/iPhone Distribution signing identity found in IOS_DISTRIBUTION_CERT_P12." >&2
+            security find-identity -p codesigning "$keychain" >&2
+            exit 1
+          }
+          cert_sha1=$(echo "$identity_line" | awk '{ print $2 }')
+          cert_name=$(echo "$identity_line" | sed -n 's/.*"\([^"]*\)".*/\1/p')
+          echo "Using signing identity: $cert_name ($cert_sha1)"
+          echo "TEAS_IOS_SIGN_IDENTITY=$cert_sha1" >> "$GITHUB_ENV"
+          echo "TEAS_IOS_SIGN_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          echo "IOS_CERT_SHA1=$cert_sha1" >> "$GITHUB_ENV"
+
+      - name: Fetch or decode App Store provisioning profile
+        env:
+          IOS_PROVISIONING_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          profile="$RUNNER_TEMP/teas.mobileprovision"
+          if [ -n "$IOS_PROVISIONING_PROFILE" ]; then
+            echo "$IOS_PROVISIONING_PROFILE" | base64 --decode > "$profile"
+            echo "Using IOS_PROVISIONING_PROFILE secret."
+          else
+            python3 scripts/asc.py fetch-profile \
+              --bundle-id "$TEAS_BUNDLE_ID" \
+              --cert-sha1 "$IOS_CERT_SHA1" \
+              --out "$profile"
+          fi
+          echo "TEAS_IOS_PROVISIONING_PROFILE=$profile" >> "$GITHUB_ENV"
+
+      - name: Build and sign iOS .ipa
+        env:
+          TEAS_IOS_BUILD_NUMBER: ${{ needs.check.outputs.build_number }}
+        run: scripts/package-ios.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: teas-ios
+          path: target/dist/*.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload .ipa to TestFlight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          key_dir="$RUNNER_TEMP/private_keys"
+          mkdir -p "$key_dir"
+          chmod 700 "$key_dir"
+          key_file="$key_dir/AuthKey_${ASC_KEY_ID}.p8"
+          trap 'rm -f "$key_file"' EXIT
+          printf '%s\n' "$ASC_PRIVATE_KEY" > "$key_file"
+          chmod 600 "$key_file"
+
+          ipa=$(ls target/dist/*.ipa | head -n 1)
+          [ -f "$ipa" ] || { echo "No .ipa found in target/dist" >&2; exit 1; }
+          API_PRIVATE_KEYS_DIR="$key_dir" xcrun altool --upload-app \
+            -f "$ipa" \
+            -t ios \
+            --apiKey "$ASC_KEY_ID" \
+            --apiIssuer "$ASC_ISSUER_ID"
+
+      - name: Wait for processing and distribute to TestFlight groups
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          INPUT_WHATS_NEW: ${{ inputs.whats_new }}
+          INPUT_BETA_GROUPS: ${{ inputs.beta_groups }}
+          VAR_BETA_GROUPS: ${{ vars.TESTFLIGHT_BETA_GROUPS }}
+        run: |
+          short_sha=$(git rev-parse --short=8 HEAD)
+          subject=$(git log -1 --pretty=%s)
+          if [ -n "$INPUT_WHATS_NEW" ]; then
+            whats_new="$INPUT_WHATS_NEW"
+          elif [ "${{ needs.check.outputs.reason }}" = "scheduled-refresh" ]; then
+            whats_new="Scheduled TestFlight refresh for Teas ${{ needs.check.outputs.short_version }} ($short_sha) to keep the beta build active."
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
+            whats_new="Teas ${{ github.ref_name }} ($short_sha)."
+          else
+            whats_new="Preview build ($short_sha): $subject"
+          fi
+
+          beta_groups="${INPUT_BETA_GROUPS:-$VAR_BETA_GROUPS}"
+          python3 scripts/asc.py distribute \
+            --bundle-id "$TEAS_BUNDLE_ID" \
+            --short-version "${{ needs.check.outputs.short_version }}" \
+            --build-number "${{ needs.check.outputs.build_number }}" \
+            --whats-new "$whats_new" \
+            --beta-groups "$beta_groups"
+
+      - name: Clean up temporary signing material
+        if: always()
+        run: |
+          if [ -n "${TEAS_IOS_SIGN_KEYCHAIN:-}" ] && [ -f "$TEAS_IOS_SIGN_KEYCHAIN" ]; then
+            security delete-keychain "$TEAS_IOS_SIGN_KEYCHAIN" || true
+          fi
+          rm -rf "$RUNNER_TEMP/private_keys" "$RUNNER_TEMP/teas.mobileprovision" "$RUNNER_TEMP/dist.p12"
+
+  alert:
+    needs: [check, publish]
+    if: always() && github.event_name == 'schedule' && (needs.check.result == 'failure' || needs.publish.result == 'failure')
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Report scheduled TestFlight failure
+        run: |
+          title="TestFlight keep-alive failed"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          body=$(cat <<EOF
+          The scheduled TestFlight keep-alive workflow failed: ${run_url}
+
+          Check the logs for common causes:
+          - Expired Apple Distribution certificate (\`IOS_DISTRIBUTION_CERT_P12\`)
+          - Pending Apple Developer Program License Agreement in App Store Connect
+          - Raised Apple minimum Xcode/iOS SDK requirement
+          - iOS build or App Store Connect validation failure
+          EOF
+          )
+          existing=$(gh issue list --state open --search "in:title \"${title}\"" --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi

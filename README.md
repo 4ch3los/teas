@@ -91,6 +91,15 @@ Each script's header lists what it needs. Previews are not code-signed:
 - **Windows:** SmartScreen warns; "More info" → "Run anyway".
 - **Linux:** the packages use the system's ALSA, fontconfig, xkbcommon, GTK 3, libxdo and
   libayatana-appindicator3.
+- **iOS (TestFlight):** the `TestFlight` workflow builds `scripts/package-ios.sh` on every push
+  to `main` and `vX.Y.Z` tag, and checks weekly whether the newest active TestFlight build
+  expires within 21 days (rebuilding automatically with a bumped `CFBundleVersion` ahead of
+  Apple's 90-day expiry, and opening an issue if a scheduled refresh fails). Set the
+  `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_PRIVATE_KEY`, `IOS_DISTRIBUTION_CERT_P12` and
+  `IOS_DISTRIBUTION_CERT_PASSWORD` secrets to enable it; the provisioning profile is fetched or
+  renewed automatically via the App Store Connect API unless `IOS_PROVISIONING_PROFILE` is set.
+  Set the `TESTFLIGHT_BETA_GROUPS` repository variable (comma-separated group names) to
+  automatically distribute builds to internal or external TestFlight groups.
 
 The app icon is `packaging/icon.svg`; after changing it, run `scripts/make-icons.sh`.
 
