@@ -998,7 +998,9 @@ export component Toggle inherits Rectangle {
 }
 
 // A segmented control: one of a few choices. Outside the native look, a row of buttons.
-export component Segmented inherits Rectangle {
+// A layout, not a Rectangle: those ignore the size of what is inside an `if`, and the control
+// would then take no room of its own.
+export component Segmented inherits VerticalLayout {
     in property <[string]> choices;
     in property <int> current;
     in property <bool> touch;
@@ -1014,36 +1016,37 @@ export component Segmented inherits Rectangle {
         }
     }
     if Theme.native: Rectangle {
+        // Equal parts, so the thumb sits right behind its label.
+        property <length> part: (self.width - 4px) / max(1, root.choices.length);
         height: 36px;
         border-radius: 18px;
         background: Theme.fill;
         accessible-role: tab-list;
         Rectangle {
-            x: 2px + root.current * (parent.width - 4px) / max(1, root.choices.length);
+            x: 2px + root.current * parent.part;
             y: 2px;
-            width: (parent.width - 4px) / max(1, root.choices.length);
+            width: parent.part;
             height: 32px;
             border-radius: 16px;
             background: Theme.dark ? #636366 : white;
             animate x { duration: 220ms; easing: ease-out; }
         }
-        HorizontalLayout {
-            padding: 2px;
-            for c[i] in root.choices: Rectangle {
-                horizontal-stretch: 1;
-                preferred-width: 0px;
-                min-width: seg.preferred-width + 20px;
-                accessible-role: tab;
-                accessible-label: c;
-                accessible-item-selected: root.current == i;
-                accessible-action-default => { root.chosen(i); }
-                seg := Text {
-                    text: c;
-                    font-size: 13px;
-                    font-weight: root.current == i ? 600 : 500;
-                }
-                TouchArea { clicked => { root.chosen(i); } }
+        for c[i] in root.choices: Rectangle {
+            x: 2px + i * parent.part;
+            width: parent.part;
+            accessible-role: tab;
+            accessible-label: c;
+            accessible-item-selected: root.current == i;
+            accessible-action-default => { root.chosen(i); }
+            Text {
+                width: parent.width - 4px;
+                text: c;
+                font-size: 13px;
+                font-weight: root.current == i ? 600 : 500;
+                horizontal-alignment: center;
+                overflow: elide;
             }
+            TouchArea { clicked => { root.chosen(i); } }
         }
     }
 }

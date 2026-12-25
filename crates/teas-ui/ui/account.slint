@@ -4,9 +4,9 @@ import { Theme, Icons } from "theme.slint";
 import { Field, PushButton, Icon } from "widgets.slint";
 
 component Card inherits Rectangle {
-    border-radius: 12px;
+    border-radius: Theme.native ? Theme.cell-radius : 12px;
     background: Theme.raised;
-    border-width: 1px;
+    border-width: Theme.native ? 0px : 1px;
     border-color: Theme.border;
     VerticalLayout {
         padding: 16px;

@@ -528,6 +528,7 @@ impl Ui {
 				}
 			}};
 		}
+		w.set_sound_packs_are_copied(cfg!(target_os = "ios"));
 		w.set_can_pick_files(cfg!(all(
 			feature = "desktop",
 			any(target_os = "macos", target_os = "windows", target_os = "linux")

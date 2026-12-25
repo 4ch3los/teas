@@ -166,9 +166,9 @@ export component MicTest inherits VerticalLayout {
         }
     }
     Rectangle {
-        border-radius: 12px;
-        background: Theme.sidebar;
-        border-width: 1px;
+        border-radius: Theme.native ? Theme.cell-radius : 12px;
+        background: Theme.native ? Theme.raised : Theme.sidebar;
+        border-width: Theme.native ? 0px : 1px;
         border-color: Theme.border;
         VerticalLayout {
             padding: 16px;
@@ -242,6 +242,8 @@ export component SettingsView inherits Rectangle {
     // Global shortcuts exist only on desktop.
     in property <bool> hotkeys-available: true;
     in property <bool> touch;
+    // Room for the home indicator below the last row; pages scroll underneath it.
+    in property <length> bottom-inset;
     in-out property <int> page: 1;
     in property <[IdentityItem]> identities;
     in-out property <int> identity-open-id: -1;
@@ -268,7 +270,9 @@ export component SettingsView inherits Rectangle {
     in property <[string]> sound-packs;
     in property <string> sound-note;
     in property <[SoundEventItem]> sound-events;
-    in property <bool> can-pick-files;
+    in property <bool> can-add-pack;
+    // Phones copy the folder instead of reading it where it is.
+    in property <bool> packs-are-copied;
     callback sound-test();
     callback sound-add-pack();
     callback sound-event-toggled(string, bool);
@@ -280,6 +284,11 @@ export component SettingsView inherits Rectangle {
     in property <string> scot-status;
     in property <bool> scot-failed;
     in property <bool> scot-can-pick;
+    in property <string> scot-sign-in-code;
+    in property <string> scot-sign-in-page;
+    callback scot-sign-in();
+    callback scot-sign-in-open();
+    callback scot-sign-in-cancel();
     callback scot-save-token(string);
     callback scot-clear-token();
     callback scot-test(string);
@@ -372,6 +381,7 @@ export component SettingsView inherits Rectangle {
                 sections := VerticalLayout {
                     alignment: start;
                     padding-top: 12px;
+                    padding-bottom: root.bottom-inset;
                     CellGroup {
                         for s[i] in [
                             { icon: Icons.settings, tile: #8e8e93 },
@@ -447,11 +457,18 @@ export component SettingsView inherits Rectangle {
                 vertical-scrollbar-policy: Theme.native ? ScrollBarPolicy.always-off : ScrollBarPolicy.as-needed;
                 vertical-stretch: 1;
                 content-width: self.visible-width;
-                content-height: body.preferred-height;
+                // Where the last group ends. Not `body.preferred-height`: that takes every hint
+                // for a single line, so pages with longer ones could not be scrolled to the end.
+                content-height: end.y - body.spacing + body.padding-bottom;
                 body := VerticalLayout {
                     width: sv.visible-width;
+                    y: 0;
+                    // Taller than any page, so that nothing in it is squeezed.
+                    height: 20000px;
+                    alignment: start;
                     padding: root.touch ? 16px : 28px;
                     padding-top: root.touch ? 8px : 24px;
+                    padding-bottom: (root.touch ? 16px : 28px) + root.bottom-inset;
                     spacing: 22px;
 
                     if !root.touch: Text {
@@ -483,7 +500,7 @@ export component SettingsView inherits Rectangle {
                         Row {
                             label: "Theme";
                             Segmented {
-                                width: self.preferred-width;
+                                width: Theme.native ? 210px : self.preferred-width;
                                 choices: ["System", "Light", "Dark"];
                                 current: root.data.theme;
                                 touch: root.touch;
@@ -531,61 +548,70 @@ export component SettingsView inherits Rectangle {
                         }
                         Line { }
                         Row {
-                            label: "API token";
+                            label: root.scot-has-token ? "Signed in" : "Sign in";
                             hint: !root.scot-failed && root.scot-status != ""
                                 ? root.scot-status
                                 : root.scot-has-token
-                                    ? "Saved in your keychain. Create tokens in scot under Settings → API tokens."
-                                    : "Stored in your keychain. Create one in scot under Settings → API tokens.";
+                                    ? "The API token is saved in your keychain."
+                                    : "Approve Teas in your browser. The API token is stored in your keychain.";
                             VerticalLayout {
                                 alignment: center;
-                                spacing: 6px;
                                 HorizontalLayout {
                                     spacing: 6px;
-                                    scot-token := Field {
-                                        width: root.touch ? 140px : 200px;
-                                        password: true;
-                                        placeholder: root.scot-has-token ? "Saved; paste to replace" : "scot_…";
+                                    if !root.scot-has-token: PushButton {
+                                        text: "Sign in with browser";
+                                        primary: true;
+                                        enabled: root.data.scot-server != "" && !root.scot-busy;
                                         touch: root.touch;
-                                        accepted => {
-                                            if (self.text != "" && !root.scot-busy) {
-                                                root.scot-save-token(self.text);
-                                                self.text = "";
-                                            }
-                                        }
+                                        clicked => { root.scot-sign-in(); }
                                     }
-                                    PushButton {
-                                        text: "Save";
-                                        primary: scot-token.text != "";
-                                        enabled: scot-token.text != "" && !root.scot-busy;
+                                    if root.scot-has-token: PushButton {
+                                        text: "Test";
+                                        enabled: root.data.scot-server != "" && !root.scot-busy;
                                         touch: root.touch;
-                                        clicked => {
-                                            root.scot-save-token(scot-token.text);
-                                            scot-token.text = "";
-                                        }
-                                    }
-                                }
-                                if root.scot-has-token || scot-token.text != "": HorizontalLayout {
-                                    alignment: end;
-                                    spacing: 6px;
-                                    PushButton {
-                                        text: root.scot-busy ? "Testing…" : "Test";
-                                        enabled: root.data.scot-server != "" && (root.scot-has-token || scot-token.text != "") && !root.scot-busy;
-                                        touch: root.touch;
-                                        clicked => {
-                                            root.scot-test(scot-token.text);
-                                        }
+                                        clicked => { root.scot-test(""); }
                                     }
                                     if root.scot-has-token: PushButton {
                                         text: "Forget";
                                         danger: true;
                                         enabled: !root.scot-busy;
                                         touch: root.touch;
-                                        clicked => {
-                                            scot-token.text = "";
-                                            root.scot-clear-token();
-                                        }
+                                        clicked => { root.scot-clear-token(); }
                                     }
+                                }
+                            }
+                        }
+                        if root.scot-sign-in-code != "": VerticalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            padding-bottom: 14px;
+                            spacing: 10px;
+                            Text {
+                                text: "Check that " + root.scot-sign-in-page + " shows this code before you approve:";
+                                font-size: 12px;
+                                color: Theme.muted-text;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: root.scot-sign-in-code;
+                                font-size: 24px;
+                                font-weight: 700;
+                                letter-spacing: 2px;
+                                accessible-role: text;
+                                accessible-label: "Sign-in code " + self.text;
+                            }
+                            HorizontalLayout {
+                                alignment: start;
+                                spacing: 6px;
+                                PushButton {
+                                    text: "Open page again";
+                                    touch: root.touch;
+                                    clicked => { root.scot-sign-in-open(); }
+                                }
+                                PushButton {
+                                    text: "Cancel";
+                                    touch: root.touch;
+                                    clicked => { root.scot-sign-in-cancel(); }
                                 }
                             }
                         }
@@ -601,6 +627,41 @@ export component SettingsView inherits Rectangle {
                                     color: Theme.danger;
                                     font-size: 12px;
                                     wrap: word-wrap;
+                                }
+                            }
+                        }
+                        if !root.scot-has-token: VerticalLayout {
+                            Line { }
+                            Row {
+                                label: "API token";
+                                hint: "Instead of signing in, paste one created in scot under Settings → API tokens.";
+                                VerticalLayout {
+                                    alignment: center;
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        scot-token := Field {
+                                            width: root.touch ? 140px : 200px;
+                                            password: true;
+                                            placeholder: "scot_…";
+                                            touch: root.touch;
+                                            accepted => {
+                                                if (self.text != "" && !root.scot-busy) {
+                                                    root.scot-save-token(self.text);
+                                                    self.text = "";
+                                                }
+                                            }
+                                        }
+                                        PushButton {
+                                            text: "Save";
+                                            min-width: 72px;
+                                            enabled: scot-token.text != "" && !root.scot-busy;
+                                            touch: root.touch;
+                                            clicked => {
+                                                root.scot-save-token(scot-token.text);
+                                                scot-token.text = "";
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -996,10 +1057,12 @@ export component SettingsView inherits Rectangle {
                                 clicked => { root.sound-test(); }
                             }
                         }
-                        if root.can-pick-files: Line { }
-                        if root.can-pick-files: Row {
+                        if root.can-add-pack: Line { }
+                        if root.can-add-pack: Row {
                             label: "Other pack";
-                            hint: "A folder with a TeamSpeak 3 settings.ini or a freedesktop.org index.theme.";
+                            hint: root.packs-are-copied
+                                ? "Copy a TeamSpeak 3 sound folder from your computer to Files, then choose it here."
+                                : "A folder with a TeamSpeak 3 settings.ini or a freedesktop.org index.theme.";
                             PushButton {
                                 text: "Choose folder…";
                                 touch: root.touch;
@@ -1020,6 +1083,7 @@ export component SettingsView inherits Rectangle {
                             }
                         }
                     }
+                    end := Rectangle { height: 0px; }
                 }
             }
         }

@@ -5,15 +5,17 @@
 //! to the active chat. Other dropped files keep uploading to the channel's TeamSpeak files.
 //! Images and videos pasted into the message field (or picked via `+` on iOS) are shared
 //! the same way.
+//!
+//! The token comes from signing in with the browser, or is pasted.
 
 use std::io::Cursor;
 use std::path::PathBuf;
 
 use slint::{DataTransfer, SharedString};
-use teas_client::scot::{self, UploadOptions};
+use teas_client::scot::{self, DeviceLogin, ScotError, UploadOptions};
 use teas_client::{Action, MessageTarget};
 
-use crate::{AppWindow, Backend, Ui, bbcode, with_ui};
+use crate::{AppWindow, Backend, Ui, bbcode, open_url, with_ui};
 
 /// A temporary file that removes itself from disk when dropped.
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
@@ -63,6 +65,9 @@ pub(crate) struct ScotView {
 	pub busy: bool,
 	pub status: String,
 	pub failed: bool,
+	/// The browser sign-in in progress; `busy` is set meanwhile.
+	sign_in: Option<SignIn>,
+	next_sign_in_id: u64,
 	next_upload_id: u64,
 	/// In-flight uploads: `(id, display_name)`.
 	active_uploads: Vec<(u64, String)>,
@@ -73,6 +78,33 @@ pub(crate) struct ScotView {
 		any(target_os = "macos", target_os = "windows", target_os = "linux")
 	))]
 	pending_drop: Vec<PathBuf>,
+}
+
+/// A sign-in waiting for the user to approve it in the browser.
+struct SignIn {
+	id: u64,
+	/// Set once the server has answered.
+	login: Option<DeviceLogin>,
+	task: tokio::task::AbortHandle,
+}
+
+/// How this device appears on scot's approval page and in its list of API tokens.
+fn device_name() -> String {
+	#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+	let host = gethostname::gethostname().to_string_lossy().into_owned();
+	// Without the domain a router may have added, like `.fritz.box`.
+	#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+	let device = host.split('.').next().unwrap_or_default().to_owned();
+	#[cfg(target_os = "ios")]
+	let device = crate::ios::device_model();
+	#[cfg(not(any(
+		target_os = "macos",
+		target_os = "windows",
+		target_os = "linux",
+		target_os = "ios"
+	)))]
+	let device = String::new();
+	if device.is_empty() { "Teas".into() } else { format!("Teas on {device}") }
 }
 
 enum ScotSource {
@@ -141,6 +173,18 @@ impl Ui {
 		w.on_scot_test(|pending| {
 			with_ui(|ui| ui.scot_test(pending.to_string()));
 		});
+		w.on_scot_sign_in(|| {
+			with_ui(|ui| ui.scot_sign_in());
+		});
+		w.on_scot_sign_in_open(|| {
+			with_ui(|ui| ui.scot_sign_in_open());
+		});
+		w.on_scot_sign_in_cancel(|| {
+			with_ui(|ui| {
+				ui.scot_sign_in_cancel();
+				ui.refresh_scot();
+			});
+		});
 		w.on_scot_pick_media(|| {
 			with_ui(|ui| ui.scot_pick_media());
 		});
@@ -167,8 +211,10 @@ impl Ui {
 			&& scot::server_base(&self.settings.borrow().scot.server).is_some()
 	}
 
-	/// Clear stale connection test output when the server address changes.
+	/// Clear stale connection test output when the server address changes, and stop a sign-in
+	/// at the old address: its token must not go to the new one.
 	pub(crate) fn scot_server_changed(&self) {
+		self.scot_sign_in_cancel();
 		{
 			let mut v = self.scot.borrow_mut();
 			if !v.busy {
@@ -195,12 +241,115 @@ impl Ui {
 		w.set_scot_failed(v.failed);
 		w.set_scot_enabled(enabled);
 		w.set_scot_uploading(SharedString::from(uploading));
+		let login = v.sign_in.as_ref().and_then(|s| s.login.as_ref());
+		w.set_scot_sign_in_code(login.map(|l| l.user_code.as_str().into()).unwrap_or_default());
+		w.set_scot_sign_in_page(
+			login.map(|l| l.verification_uri.as_str().into()).unwrap_or_default(),
+		);
 	}
 
 	fn scot_runtime(&self) -> Option<tokio::runtime::Handle> {
 		match &*self.backend.borrow() {
 			Backend::Live { _runtime, .. } => Some(_runtime.handle().clone()),
 			Backend::Demo { .. } => None,
+		}
+	}
+
+	/// Get an API token by having the user approve Teas in the browser.
+	fn scot_sign_in(&self) {
+		if self.scot.borrow().busy {
+			return;
+		}
+		let server = self.settings.borrow().scot.server.clone();
+		if scot::server_base(&server).is_none() {
+			let mut v = self.scot.borrow_mut();
+			v.failed = true;
+			v.status = "Enter a valid scot server address.".into();
+			drop(v);
+			self.refresh_scot();
+			return;
+		}
+		let Some(runtime) = self.scot_runtime() else { return };
+		{
+			let mut v = self.scot.borrow_mut();
+			let id = v.next_sign_in_id;
+			v.next_sign_in_id += 1;
+			let task = runtime.spawn(async move {
+				let result = async {
+					let login = scot::start_device_login(&server, &device_name()).await?;
+					let shown = login.clone();
+					let _ = slint::invoke_from_event_loop(move || {
+						with_ui(|ui| ui.scot_sign_in_started(id, shown));
+					});
+					scot::wait_for_device_token(&server, &login).await
+				}
+				.await;
+				let _ = slint::invoke_from_event_loop(move || {
+					with_ui(|ui| ui.scot_sign_in_done(id, result));
+				});
+			});
+			v.sign_in = Some(SignIn { id, login: None, task: task.abort_handle() });
+			v.busy = true;
+			v.failed = false;
+			v.status = "Contacting the server…".into();
+		}
+		self.refresh_scot();
+	}
+
+	/// The server handed out a code: show it and open the approval page.
+	fn scot_sign_in_started(&self, id: u64, login: DeviceLogin) {
+		{
+			let mut v = self.scot.borrow_mut();
+			let Some(sign_in) = v.sign_in.as_mut().filter(|s| s.id == id) else { return };
+			sign_in.login = Some(login);
+			v.status = "Waiting for you to approve Teas in the browser…".into();
+		}
+		self.refresh_scot();
+		self.scot_sign_in_open();
+	}
+
+	/// Open the approval page of the sign-in in progress.
+	fn scot_sign_in_open(&self) {
+		let url = self
+			.scot
+			.borrow()
+			.sign_in
+			.as_ref()
+			.and_then(|s| Some(s.login.as_ref()?.verification_uri_complete.clone()));
+		if let Some(url) = url {
+			open_url(&url);
+		}
+	}
+
+	fn scot_sign_in_done(&self, id: u64, result: Result<String, ScotError>) {
+		{
+			let mut v = self.scot.borrow_mut();
+			// Cancelled, or replaced by a newer one, while this was on its way.
+			if v.sign_in.as_ref().is_none_or(|s| s.id != id) {
+				return;
+			}
+			v.sign_in = None;
+			v.busy = false;
+			v.status.clear();
+			if let Err(e) = &result {
+				v.failed = true;
+				v.status = format!("Could not sign in: {e}");
+			}
+		}
+		self.refresh_scot();
+		if let Ok(token) = result {
+			self.scot_save_token(token);
+		}
+	}
+
+	/// Stop waiting for the browser, if a sign-in is in progress.
+	fn scot_sign_in_cancel(&self) {
+		let mut v = self.scot.borrow_mut();
+		if let Some(sign_in) = v.sign_in.take() {
+			sign_in.task.abort();
+			v.busy = false;
+			v.failed = false;
+			v.status.clear();
 		}
 	}
 

@@ -53,7 +53,11 @@ impl Ui {
 
 	/// Find the packs and load the chosen one.
 	pub(crate) fn init_sounds(&self) {
-		let chosen = self.settings.borrow().sounds.pack.clone();
+		let mut chosen = self.settings.borrow().sounds.pack.clone();
+		if let Some(new) = self.sounds_dir().and_then(|d| sound_packs::relocated(&chosen, &d)) {
+			self.choose_sound_pack(&new);
+			chosen = new;
+		}
 		self.refresh_sound_packs(&chosen);
 		self.load_sound_pack(chosen);
 	}
@@ -208,6 +212,14 @@ impl Ui {
 		w.set_sound_events(ModelRc::new(VecModel::from(rows)));
 	}
 
+	/// Save `id` as the chosen pack.
+	fn choose_sound_pack(&self, id: &str) {
+		let mut settings = self.settings.borrow().clone();
+		settings.sounds.pack = id.into();
+		self.with_store(|s| s.save_settings(&settings));
+		*self.settings.borrow_mut() = settings;
+	}
+
 	#[cfg(all(
 		feature = "desktop",
 		any(target_os = "macos", target_os = "windows", target_os = "linux")
@@ -220,10 +232,7 @@ impl Ui {
 		};
 		match sound_packs::describe(&dir) {
 			Some(info) => {
-				let mut settings = self.settings.borrow().clone();
-				settings.sounds.pack = info.id.clone();
-				self.with_store(|s| s.save_settings(&settings));
-				*self.settings.borrow_mut() = settings;
+				self.choose_sound_pack(&info.id);
 				self.refresh_sound_packs(&info.id);
 				self.load_sound_pack(info.id);
 			}
@@ -238,9 +247,49 @@ impl Ui {
 		}
 	}
 
-	#[cfg(not(all(
-		feature = "desktop",
-		any(target_os = "macos", target_os = "windows", target_os = "linux")
+	/// Pick a folder in Files; `import_sound_pack` then copies it.
+	#[cfg(target_os = "ios")]
+	pub(crate) fn add_sound_pack(&self) {
+		if let Some(w) = self.window() {
+			crate::ios::present_sound_pack_picker(&w);
+		}
+	}
+
+	/// Copy the picked folder's packs on a worker thread and use the first. `folder` keeps
+	/// access to it until it is dropped.
+	#[cfg(target_os = "ios")]
+	pub(crate) fn import_sound_pack(&self, folder: crate::ios::PickedFolder) {
+		let Some(sounds_dir) = self.sounds_dir() else { return };
+		if let Some(w) = self.window() {
+			w.set_sound_note("Copying…".into());
+		}
+		std::thread::spawn(move || {
+			let result = sound_packs::import(folder.path(), &sounds_dir);
+			drop(folder);
+			let _ = slint::invoke_from_event_loop(move || {
+				with_ui(|ui| match result {
+					Ok(ids) => {
+						let Some(id) = ids.into_iter().next() else { return };
+						ui.choose_sound_pack(&id);
+						ui.refresh_sound_packs(&id);
+						ui.load_sound_pack(id);
+					}
+					Err(why) => {
+						if let Some(w) = ui.window() {
+							w.set_sound_note(why.into());
+						}
+					}
+				});
+			});
+		});
+	}
+
+	#[cfg(not(any(
+		target_os = "ios",
+		all(
+			feature = "desktop",
+			any(target_os = "macos", target_os = "windows", target_os = "linux")
+		)
 	)))]
 	pub(crate) fn add_sound_pack(&self) {}
 }

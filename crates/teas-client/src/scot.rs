@@ -3,6 +3,10 @@
 //! Uploads images over scot's HTTP API (`POST /api/upload`) authenticated with a bearer
 //! API token, optionally encrypting them end-to-end (scot E2EE format v1) before upload so
 //! the server only stores ciphertext and the key stays in the link's `#fragment`.
+//!
+//! The token can be pasted, or fetched with scot's device sign-in ([`start_device_login`],
+//! [`wait_for_device_token`]): the user approves Teas in the browser. The flow is modelled on
+//! RFC 8628, but with JSON request bodies.
 
 use std::io::Read;
 use std::path::Path;
@@ -27,6 +31,8 @@ const E2EE_OVERHEAD: usize = 4 + E2EE_NONCE_LEN + 16;
 const TEST_TIMEOUT: Duration = Duration::from_secs(15);
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 
+const NOT_SCOT: &str = "unexpected answer, is this the URL of a scot server?";
+
 /// Errors talking to a scot server.
 #[derive(Debug, thiserror::Error)]
 pub enum ScotError {
@@ -46,6 +52,31 @@ pub enum ScotError {
 	Io(#[from] std::io::Error),
 	#[error("could not encrypt the file: {0}")]
 	Encryption(String),
+	#[error("this server cannot sign in with the browser yet: update it, or use an API token")]
+	SignInUnsupported,
+	#[error("the sign-in was denied in the browser")]
+	SignInDenied,
+	#[error("the sign-in has expired, please try again")]
+	SignInExpired,
+}
+
+/// A sign-in the user has to approve in the browser (`POST /api/device/code`).
+///
+/// Not `Debug`: `device_code` is a secret.
+#[derive(Clone, Deserialize)]
+pub struct DeviceLogin {
+	/// Secret that fetches the token once the sign-in is approved.
+	device_code: String,
+	/// Shown both here and in the browser, for the user to compare.
+	pub user_code: String,
+	/// The approval page, for typing in by hand.
+	pub verification_uri: String,
+	/// The approval page with the code filled in.
+	pub verification_uri_complete: String,
+	/// Seconds until the sign-in expires.
+	expires_in: u64,
+	/// Seconds between polls.
+	interval: u64,
 }
 
 /// Information about the token's scot account (`GET /api/me`).
@@ -301,7 +332,7 @@ async fn parse_response<T: serde::de::DeserializeOwned>(
 			.unwrap_or_default();
 		if message.is_empty() {
 			if status.is_redirection() || content_type.contains("text/html") {
-				message = "unexpected answer, is this the URL of a scot server?".into();
+				message = NOT_SCOT.into();
 			} else {
 				message = status.canonical_reason().unwrap_or("request failed").into();
 			}
@@ -309,10 +340,91 @@ async fn parse_response<T: serde::de::DeserializeOwned>(
 		return Err(ScotError::Server { status: status.as_u16(), message });
 	}
 
-	serde_json::from_slice(&bytes).map_err(|_| ScotError::Server {
-		status: status.as_u16(),
-		message: "unexpected answer, is this the URL of a scot server?".into(),
-	})
+	serde_json::from_slice(&bytes)
+		.map_err(|_| ScotError::Server { status: status.as_u16(), message: NOT_SCOT.into() })
+}
+
+/// POST a JSON body without a token, as the device sign-in endpoints want it.
+async fn post_json<T: serde::de::DeserializeOwned>(
+	http: &reqwest::Client,
+	url: &str,
+	body: serde_json::Value,
+) -> Result<T, ScotError> {
+	let response = http
+		.post(url)
+		.header(reqwest::header::ACCEPT, "application/json")
+		.header(reqwest::header::CONTENT_TYPE, "application/json")
+		.body(body.to_string())
+		.send()
+		.await
+		.map_err(|e| ScotError::Http(e.to_string()))?;
+	parse_response(response).await
+}
+
+/// Begin a browser sign-in. `name` is how Teas appears on the approval page and in the
+/// account's list of API tokens.
+pub async fn start_device_login(server: &str, name: &str) -> Result<DeviceLogin, ScotError> {
+	let base = server_base(server).ok_or(ScotError::InvalidServer)?;
+	let http = http_client(TEST_TIMEOUT)?;
+	let body = serde_json::json!({ "name": name });
+	let login: DeviceLogin =
+		post_json(&http, &format!("{base}/api/device/code"), body).await.map_err(|e| match e {
+			// How scot answers for API routes it does not have.
+			ScotError::Server { status: 404, message } if message == "not found" => {
+				ScotError::SignInUnsupported
+			}
+			e => e,
+		})?;
+	let is_web = |url: &str| {
+		Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "https" | "http") && u.has_host())
+	};
+	if login.device_code.is_empty()
+		|| login.user_code.is_empty()
+		|| !is_web(&login.verification_uri)
+		|| !is_web(&login.verification_uri_complete)
+	{
+		return Err(ScotError::Server { status: 200, message: NOT_SCOT.into() });
+	}
+	Ok(login)
+}
+
+/// Poll until the user has approved or denied `login` in the browser, and return the new API
+/// token. Network and server errors are retried until the sign-in expires; drop the future to
+/// stop waiting.
+pub async fn wait_for_device_token(server: &str, login: &DeviceLogin) -> Result<String, ScotError> {
+	#[derive(Deserialize)]
+	struct Token {
+		access_token: String,
+	}
+
+	let base = server_base(server).ok_or(ScotError::InvalidServer)?;
+	let url = format!("{base}/api/device/token");
+	let http = http_client(TEST_TIMEOUT)?;
+	let interval = Duration::from_secs(login.interval.clamp(1, 60));
+	let lifetime = Duration::from_secs(login.expires_in.min(3600));
+	let poll = async {
+		loop {
+			tokio::time::sleep(interval).await;
+			let body = serde_json::json!({ "device_code": login.device_code });
+			match post_json::<Token>(&http, &url, body).await {
+				Ok(t) if !t.access_token.is_empty() => return Ok(t.access_token),
+				Ok(_) => {
+					return Err(ScotError::Server {
+						status: 200,
+						message: "the scot server did not return a token".into(),
+					});
+				}
+				Err(ScotError::Server { status: 400, message }) => match message.as_str() {
+					"authorization_pending" => {}
+					"access_denied" => return Err(ScotError::SignInDenied),
+					"expired_token" => return Err(ScotError::SignInExpired),
+					_ => return Err(ScotError::Server { status: 400, message }),
+				},
+				Err(e) => tracing::debug!(%e, "scot sign-in poll failed, trying again"),
+			}
+		}
+	};
+	tokio::time::timeout(lifetime, poll).await.unwrap_or(Err(ScotError::SignInExpired))
 }
 
 fn check_config(server: &str, token: &str) -> Result<(String, String), ScotError> {
@@ -554,6 +666,111 @@ mod tests {
 			{\"error\":\"unauthorized\"}";
 		let (base, _) = serve_once(unauth).await;
 		assert!(matches!(test_connection(&base, "bad").await, Err(ScotError::Unauthorized)));
+	}
+
+	fn json_response(status: &str, body: &str) -> &'static str {
+		format!(
+			"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{body}"
+		)
+		.leak()
+	}
+
+	fn device_login(expires_in: u64) -> DeviceLogin {
+		DeviceLogin {
+			device_code: "secret".into(),
+			user_code: "BCDF-GHJK".into(),
+			verification_uri: "https://x/device".into(),
+			verification_uri_complete: "https://x/device?code=BCDF-GHJK".into(),
+			expires_in,
+			interval: 1,
+		}
+	}
+
+	/// Answer one connection after another, then stop listening.
+	async fn serve_all(answers: Vec<&'static str>) -> String {
+		let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let addr = listener.local_addr().unwrap();
+		tokio::spawn(async move {
+			for answer in answers {
+				let (mut sock, _) = listener.accept().await.unwrap();
+				let mut req = Vec::new();
+				let mut buf = [0u8; 4096];
+				while !req.ends_with(br#"{"device_code":"secret"}"#) {
+					let n = sock.read(&mut buf).await.unwrap();
+					assert_ne!(n, 0, "unexpected request: {}", String::from_utf8_lossy(&req));
+					req.extend_from_slice(&buf[..n]);
+				}
+				assert!(req.starts_with(b"POST /api/device/token HTTP/1.1\r\n"));
+				sock.write_all(answer.as_bytes()).await.unwrap();
+				sock.shutdown().await.unwrap();
+			}
+		});
+		format!("http://{addr}")
+	}
+
+	#[tokio::test]
+	async fn device_login_starts() {
+		let ok = json_response(
+			"200 OK",
+			r#"{"device_code":"secret","user_code":"BCDF-GHJK","verification_uri":"https://x/device","verification_uri_complete":"https://x/device?code=BCDF-GHJK","expires_in":600,"interval":2}"#,
+		);
+		let (base, req_task) = serve_once(ok).await;
+		let login = start_device_login(&base, "Teas on laptop").await.unwrap();
+		assert_eq!(login.user_code, "BCDF-GHJK");
+		assert_eq!(login.verification_uri_complete, "https://x/device?code=BCDF-GHJK");
+		let req = String::from_utf8(req_task.await.unwrap()).unwrap();
+		assert!(req.starts_with("POST /api/device/code HTTP/1.1\r\n"));
+		assert!(req.ends_with(r#"{"name":"Teas on laptop"}"#));
+		assert!(!req.to_ascii_lowercase().contains("authorization:"));
+	}
+
+	#[tokio::test]
+	async fn device_login_rejects_old_servers_and_odd_links() {
+		let (base, _) =
+			serve_once(json_response("404 Not Found", r#"{"error":"not found"}"#)).await;
+		assert!(matches!(
+			start_device_login(&base, "Teas").await,
+			Err(ScotError::SignInUnsupported)
+		));
+
+		let odd = json_response(
+			"200 OK",
+			r#"{"device_code":"secret","user_code":"BCDF-GHJK","verification_uri":"file:///etc","verification_uri_complete":"file:///etc","expires_in":600,"interval":2}"#,
+		);
+		let (base, _) = serve_once(odd).await;
+		assert!(matches!(
+			start_device_login(&base, "Teas").await,
+			Err(ScotError::Server { status: 200, .. })
+		));
+	}
+
+	#[tokio::test]
+	async fn device_token_survives_pending_and_outages() {
+		let base = serve_all(vec![
+			json_response("400 Bad Request", r#"{"error":"authorization_pending"}"#),
+			json_response("502 Bad Gateway", ""),
+			json_response("200 OK", r#"{"access_token":"scot_new","token_type":"Bearer"}"#),
+		])
+		.await;
+		assert_eq!(wait_for_device_token(&base, &device_login(60)).await.unwrap(), "scot_new");
+	}
+
+	#[tokio::test]
+	async fn device_token_denied_and_expired() {
+		let denied = json_response("400 Bad Request", r#"{"error":"access_denied"}"#);
+		let base = serve_all(vec![denied]).await;
+		let res = wait_for_device_token(&base, &device_login(60)).await;
+		assert!(matches!(res, Err(ScotError::SignInDenied)));
+
+		let expired = json_response("400 Bad Request", r#"{"error":"expired_token"}"#);
+		let base = serve_all(vec![expired]).await;
+		let res = wait_for_device_token(&base, &device_login(60)).await;
+		assert!(matches!(res, Err(ScotError::SignInExpired)));
+
+		// The server is gone: give up when the sign-in has run out.
+		let base = serve_all(vec![]).await;
+		let res = wait_for_device_token(&base, &device_login(1)).await;
+		assert!(matches!(res, Err(ScotError::SignInExpired)));
 	}
 
 	#[tokio::test]

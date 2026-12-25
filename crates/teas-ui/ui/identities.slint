@@ -294,9 +294,9 @@ export component IdentitiesPage inherits VerticalLayout {
         wrap: word-wrap;
     }
     if root.items.length > 0: Rectangle {
-        border-radius: 12px;
+        border-radius: Theme.native ? Theme.cell-radius : 12px;
         background: Theme.raised;
-        border-width: 1px;
+        border-width: Theme.native ? 0px : 1px;
         border-color: Theme.border;
         clip: true;
         VerticalLayout {

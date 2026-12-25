@@ -45,21 +45,22 @@ use objc2_photos_ui::{
 };
 use objc2_ui_kit::{
 	NSLayoutConstraint, UIAlertAction, UIAlertActionStyle, UIAlertController,
-	UIAlertControllerStyle, UIBarButtonItem, UIBarButtonItemStyle, UIBarButtonSystemItem, UIColor,
-	UIControlEvents, UIDocumentPickerDelegate, UIDocumentPickerViewController, UIFont,
-	UIFontTextStyleFootnote, UIFontTextStyleSubheadline, UIGraphicsImageRenderer,
-	UIGraphicsImageRendererContext, UIGraphicsImageRendererFormat, UIImage, UIImageOrientation,
-	UIImagePickerController, UIImagePickerControllerDelegate, UIImagePickerControllerInfoKey,
-	UIImagePickerControllerMediaType, UIImagePickerControllerMediaURL,
-	UIImagePickerControllerOriginalImage, UIImagePickerControllerSourceType, UIKeyboardType,
-	UILabel, UILayoutConstraintAxis, UIModalPresentationStyle, UINavigationController,
-	UINavigationControllerDelegate, UIPasteboard, UIPopoverArrowDirection, UIResponder,
-	UISheetPresentationControllerDetent, UIStackView, UIStackViewAlignment,
-	UIStackViewDistribution, UITextAutocapitalizationType, UITextAutocorrectionType,
-	UITextBorderStyle, UITextContentTypePassword, UITextContentTypeUsername, UITextField,
-	UITextFieldDelegate, UITextFieldViewMode, UITextInputTraits, UIView, UIViewController,
+	UIAlertControllerStyle, UIApplication, UIBarButtonItem, UIBarButtonItemStyle,
+	UIBarButtonSystemItem, UIColor, UIControlEvents, UIDevice, UIDocumentPickerDelegate,
+	UIDocumentPickerViewController, UIFont, UIFontTextStyleFootnote, UIFontTextStyleSubheadline,
+	UIGraphicsImageRenderer, UIGraphicsImageRendererContext, UIGraphicsImageRendererFormat,
+	UIImage, UIImageOrientation, UIImagePickerController, UIImagePickerControllerDelegate,
+	UIImagePickerControllerInfoKey, UIImagePickerControllerMediaType,
+	UIImagePickerControllerMediaURL, UIImagePickerControllerOriginalImage,
+	UIImagePickerControllerSourceType, UIKeyboardType, UILabel, UILayoutConstraintAxis,
+	UIModalPresentationStyle, UINavigationController, UINavigationControllerDelegate, UIPasteboard,
+	UIPopoverArrowDirection, UIResponder, UISheetPresentationControllerDetent, UIStackView,
+	UIStackViewAlignment, UIStackViewDistribution, UITextAutocapitalizationType,
+	UITextAutocorrectionType, UITextBorderStyle, UITextContentTypePassword,
+	UITextContentTypeUsername, UITextField, UITextFieldDelegate, UITextFieldViewMode,
+	UITextInputTraits, UIView, UIViewController,
 };
-use objc2_uniform_type_identifiers::{UTTypeImage, UTTypeMovie};
+use objc2_uniform_type_identifiers::{UTTypeFolder, UTTypeImage, UTTypeMovie};
 use slint::{ComponentHandle, Timer, TimerMode};
 use teas_client::scot;
 
@@ -70,6 +71,30 @@ use crate::{AppWindow, TextEditBridge};
 const LONG_PRESS_DURATION: Duration = Duration::from_millis(450);
 /// Maximum finger drift (logical pt) allowed during a long-press.
 const LONG_PRESS_SLOP: f32 = 10.0;
+
+/// Open a web link in the default browser.
+pub(crate) fn open_url(url: &str) {
+	let Some(mtm) = MainThreadMarker::new() else { return };
+	let Some(url) = NSURL::URLWithString(&NSString::from_str(url)) else {
+		tracing::warn!("could not open link: not a valid URL");
+		return;
+	};
+	// SAFETY: an empty dictionary has no options of a wrong type.
+	unsafe {
+		UIApplication::sharedApplication(mtm).openURL_options_completionHandler(
+			&url,
+			&NSDictionary::new(),
+			None,
+		);
+	}
+}
+
+/// The kind of device, such as `iPhone` or `iPad`. Its own name needs an entitlement.
+pub(crate) fn device_model() -> String {
+	MainThreadMarker::new()
+		.map(|mtm| UIDevice::currentDevice(mtm).model().to_string())
+		.unwrap_or_default()
+}
 
 struct TouchHold {
 	id: u64,
@@ -611,6 +636,14 @@ define_class!(
 		) {
 			clear_active_picker_delegate();
 
+			// Only the sound pack picker offers folders.
+			if let Some(url) = urls.iter().find(|u| u.hasDirectoryPath()) {
+				if let Some(folder) = PickedFolder::new(url) {
+					crate::with_ui(|ui| ui.import_sound_pack(folder));
+				}
+				return;
+			}
+
 			let mut entries = Vec::with_capacity(urls.len());
 			for url in urls.iter() {
 				if let Some(path) = nsurl_to_path(&url) {
@@ -821,6 +854,49 @@ fn present_document_picker(presenter: &UIViewController, mtm: MainThreadMarker) 
 	let delegate = store_active_picker_delegate(mtm);
 	picker.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
 	presenter.presentViewController_animated_completion(&picker, true, None);
+}
+
+/// Pick a sound pack's folder in the Files app.
+pub(crate) fn present_sound_pack_picker(window: &AppWindow) {
+	let Some(mtm) = MainThreadMarker::new() else { return };
+	let Some(presenter) = top_view_controller(window) else {
+		tracing::warn!("no UIViewController available to present the folder picker");
+		return;
+	};
+	let types = unsafe { NSArray::from_slice(&[UTTypeFolder]) };
+	let picker = UIDocumentPickerViewController::initForOpeningContentTypes(mtm.alloc(), &types);
+	let delegate = store_active_picker_delegate(mtm);
+	picker.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+	presenter.presentViewController_animated_completion(&picker, true, None);
+}
+
+/// A folder outside the app's sandbox, readable for as long as this lives.
+pub(crate) struct PickedFolder {
+	url: Retained<NSURL>,
+	path: PathBuf,
+	scoped: bool,
+}
+
+impl PickedFolder {
+	fn new(url: Retained<NSURL>) -> Option<Self> {
+		let path = nsurl_to_path(&url)?;
+		// SAFETY: balanced by the stop in `drop`.
+		let scoped = unsafe { url.startAccessingSecurityScopedResource() };
+		Some(Self { url, path, scoped })
+	}
+
+	pub(crate) fn path(&self) -> &Path {
+		&self.path
+	}
+}
+
+impl Drop for PickedFolder {
+	fn drop(&mut self) {
+		if self.scoped {
+			// SAFETY: access was started in `new`.
+			unsafe { self.url.stopAccessingSecurityScopedResource() };
+		}
+	}
 }
 
 /// Read an image from the iOS pasteboard (`None` when there is no image, without triggering

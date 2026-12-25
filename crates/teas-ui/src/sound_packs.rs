@@ -518,6 +518,86 @@ pub fn describe(dir: &Path) -> Option<PackInfo> {
 	}
 }
 
+/// More than any real pack needs; stops a wrong folder from filling the phone.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+const MAX_IMPORT_BYTES: u64 = 100 * 1024 * 1024;
+
+/// Copy the pack in `source`, or all packs directly below it (such as TeamSpeak 3's whole
+/// `sound` folder), into `teas_sounds`. Returns their ids there, by name; a pack whose folder
+/// has the same name is replaced. For phones, where other folders cannot be read later on.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+pub fn import(source: &Path, teas_sounds: &Path) -> Result<Vec<String>, String> {
+	let mut packs: Vec<PackInfo> = match describe(source) {
+		Some(p) => vec![p],
+		None => std::fs::read_dir(source)
+			.map_err(|e| format!("Could not read that folder: {e}"))?
+			.flatten()
+			.filter_map(|e| describe(&e.path()))
+			.collect(),
+	};
+	if packs.is_empty() {
+		return Err("That folder is no sound pack: it needs a settings.ini (TeamSpeak 3) or an \
+		            index.theme (sound theme)."
+			.into());
+	}
+	packs.sort_by(|a, b| a.name.cmp(&b.name));
+	std::fs::create_dir_all(teas_sounds).map_err(|e| format!("Could not copy the pack: {e}"))?;
+	let mut left = MAX_IMPORT_BYTES;
+	let mut ids = Vec::new();
+	for pack in packs {
+		let from = Path::new(&pack.id);
+		let Some(folder) = from.file_name() else { continue };
+		let to = teas_sounds.join(folder);
+		// Copied aside first, so a failure leaves an older copy as it was. Not a pack to
+		// `discover` if left behind: it lacks the files at its top level.
+		let aside = teas_sounds.join(".importing");
+		let _ = std::fs::remove_dir_all(&aside);
+		let result = copy_dir(from, &aside.join("pack"), &mut left, 0).and_then(|()| {
+			if to.exists() {
+				std::fs::remove_dir_all(&to)?;
+			}
+			std::fs::rename(aside.join("pack"), &to)
+		});
+		let _ = std::fs::remove_dir_all(&aside);
+		result.map_err(|e| format!("Could not copy {}: {e}", pack.name))?;
+		ids.push(to.to_string_lossy().into_owned());
+	}
+	Ok(ids)
+}
+
+/// Copy regular files and folders; links are skipped.
+fn copy_dir(from: &Path, to: &Path, left: &mut u64, depth: usize) -> std::io::Result<()> {
+	if depth > 4 {
+		return Err(std::io::Error::other("too many folders inside each other"));
+	}
+	std::fs::create_dir_all(to)?;
+	for entry in std::fs::read_dir(from)? {
+		let entry = entry?;
+		let kind = entry.file_type()?;
+		let target = to.join(entry.file_name());
+		if kind.is_dir() {
+			copy_dir(&entry.path(), &target, left, depth + 1)?;
+		} else if kind.is_file() {
+			*left = left
+				.checked_sub(entry.metadata()?.len())
+				.ok_or_else(|| std::io::Error::other("it is larger than 100 MB"))?;
+			std::fs::copy(entry.path(), target)?;
+		}
+	}
+	Ok(())
+}
+
+/// Where the pack `chosen` is now, if its folder is gone but `teas_sounds` has one of that
+/// name: iOS moves the app's data to a new path with every update.
+pub fn relocated(chosen: &str, teas_sounds: &Path) -> Option<String> {
+	let old = Path::new(chosen);
+	if !old.is_absolute() || old.exists() {
+		return None;
+	}
+	let new = teas_sounds.join(old.file_name()?);
+	describe(&new).map(|p| p.id)
+}
+
 /// All packs that can be chosen: Teas's own first, then those found, then `chosen` if it is
 /// a folder found nowhere else.
 pub fn discover(teas_sounds: Option<&Path>, chosen: &str) -> Vec<PackInfo> {
@@ -590,6 +670,42 @@ mod tests {
 		assert_eq!(pack.action("CHAT_RECEIVED_MESSAGE_CLIENT"), None, "empty means silent");
 		assert_eq!(pack.action("YOU_WERE_BANNED"), None, "missing files are skipped");
 		assert_eq!(describe(dir.path()).unwrap().kind, "TeamSpeak 3");
+	}
+
+	#[test]
+	fn packs_are_imported_and_found_after_a_move() {
+		let root = tempfile::tempdir().unwrap();
+		let source = root.path().join("sound");
+		for (folder, name) in [("default", "Female"), ("default_male", "Male")] {
+			let dir = source.join(folder);
+			std::fs::create_dir_all(dir.join("more")).unwrap();
+			wav(&dir.join("more/poke.wav"));
+			std::fs::write(
+				dir.join("settings.ini"),
+				format!(
+					"[info]\nname = {name}\n[soundfiles]\nOTHER_RECEIVED_POKE = play(\"more/poke.wav\")\n"
+				),
+			)
+			.unwrap();
+		}
+		let sounds = root.path().join("teas/sounds");
+		assert!(import(&source.join("default/more"), &sounds).is_err(), "not a pack");
+
+		// One pack, then the whole folder, which replaces the first.
+		assert_eq!(import(&source.join("default"), &sounds).unwrap().len(), 1);
+		std::fs::write(sounds.join("default/stale"), "").unwrap();
+		let ids = import(&source, &sounds).unwrap();
+		assert_eq!(ids.len(), 2);
+		assert!(!sounds.join("default/stale").exists());
+		assert!(!sounds.join(".importing").exists());
+		let pack = load(&ids[0]).unwrap();
+		assert_eq!(pack.name, "Female");
+		assert!(pack.action("OTHER_RECEIVED_POKE").is_some());
+
+		assert_eq!(relocated(&ids[1], &sounds), None, "still there");
+		assert_eq!(relocated("teas", &sounds), None);
+		assert_eq!(relocated("/old/container/sounds/default_male", &sounds), Some(ids[1].clone()));
+		assert_eq!(relocated("/old/container/sounds/gone", &sounds), None);
 	}
 
 	#[test]

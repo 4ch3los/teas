@@ -1981,8 +1981,17 @@ fn open_url(url: &str) {
 	if web && let Err(e) = std::process::Command::new(program).arg(url).spawn() {
 		tracing::warn!(%e, "could not open link");
 	}
-	// Phones do not open links yet.
-	#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+	#[cfg(target_os = "ios")]
+	if web {
+		ios::open_url(url);
+	}
+	// Android does not open links yet.
+	#[cfg(not(any(
+		target_os = "macos",
+		target_os = "windows",
+		target_os = "linux",
+		target_os = "ios"
+	)))]
 	let _ = web;
 }
 

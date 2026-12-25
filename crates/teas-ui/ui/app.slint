@@ -1217,6 +1217,12 @@ export component AppWindow inherits Window {
     in property <bool> scot-enabled;
     in property <bool> scot-can-pick;
     in property <string> scot-uploading;
+    // The code to compare and the page to approve Teas on; empty when not signing in.
+    in property <string> scot-sign-in-code;
+    in property <string> scot-sign-in-page;
+    callback scot-sign-in();
+    callback scot-sign-in-open();
+    callback scot-sign-in-cancel();
     callback scot-save-token(string);
     callback scot-clear-token();
     callback scot-test(string);
@@ -1266,6 +1272,8 @@ export component AppWindow inherits Window {
     in property <bool> identity-busy;
     // Native file dialogs exist (desktop).
     in property <bool> can-pick-files;
+    // Sound packs are chosen with the phone's folder picker, and copied.
+    in property <bool> sound-packs-are-copied;
     callback identity-create();
     callback identity-save(int, string, string);
     callback identity-default(int);
@@ -2426,7 +2434,10 @@ export component AppWindow inherits Window {
             drop-shadow-color: #0008;
             SettingsView {
                 y: root.compact ? root.safe-area-insets.top : 0px;
-                height: parent.height - self.y - (root.compact ? root.bottom-inset : 0px);
+                // Above the keyboard; otherwise down to the edge, under the home indicator.
+                property <bool> lifted: root.bottom-inset > root.safe-area-insets.bottom;
+                height: parent.height - self.y - (root.compact && self.lifted ? root.bottom-inset : 0px);
+                bottom-inset: root.compact && !self.lifted ? root.safe-area-insets.bottom : 0px;
                 data <=> root.settings;
                 input-devices: root.input-devices;
                 output-devices: root.output-devices;
@@ -2456,6 +2467,11 @@ export component AppWindow inherits Window {
                 scot-status: root.scot-status;
                 scot-failed: root.scot-failed;
                 scot-can-pick: root.scot-can-pick;
+                scot-sign-in-code: root.scot-sign-in-code;
+                scot-sign-in-page: root.scot-sign-in-page;
+                scot-sign-in => { root.scot-sign-in(); }
+                scot-sign-in-open => { root.scot-sign-in-open(); }
+                scot-sign-in-cancel => { root.scot-sign-in-cancel(); }
                 scot-save-token(t) => { root.scot-save-token(t); }
                 scot-clear-token => { root.scot-clear-token(); }
                 scot-test(t) => { root.scot-test(t); }
@@ -2467,7 +2483,8 @@ export component AppWindow inherits Window {
                 sound-packs: root.sound-packs;
                 sound-note: root.sound-note;
                 sound-events: root.sound-events;
-                can-pick-files: root.can-pick-files;
+                can-add-pack: root.can-pick-files || root.sound-packs-are-copied;
+                packs-are-copied: root.sound-packs-are-copied;
                 sound-test => { root.sound-test(); }
                 sound-add-pack => { root.sound-add-pack(); }
                 sound-event-toggled(name, on) => { root.sound-event-toggled(name, on); }
