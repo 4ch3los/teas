@@ -1,5 +1,5 @@
-import { ScrollView } from "std-widgets.slint";
-import { Theme } from "theme.slint";
+import { ScrollView, Switch } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
 
 export struct SelectionRange {
     start: int,
@@ -776,9 +776,9 @@ export component Field inherits VerticalLayout {
     }
     Rectangle {
         height: root.touch ? Theme.touch : 36px;
-        border-radius: 8px;
-        background: Theme.raised;
-        border-width: input.has-focus || root.error != "" ? 1.5px : 1px;
+        border-radius: Theme.native ? 12px : 8px;
+        background: Theme.native ? Theme.fill : Theme.raised;
+        border-width: input.has-focus || root.error != "" ? 1.5px : Theme.native ? 0px : 1px;
         border-color: root.error != "" ? Theme.danger : input.has-focus ? Theme.accent : Theme.border-strong;
         HorizontalLayout {
             padding-left: 12px;
@@ -813,9 +813,9 @@ export component PushButton inherits Rectangle {
 
     min-width: touch ? Theme.touch : 64px;
     height: touch ? Theme.touch : 34px;
-    border-radius: 8px;
-    background: primary ? (enabled ? Theme.accent-fill : Theme.chip) : Theme.raised;
-    border-width: primary ? 0px : 1px;
+    border-radius: Theme.native ? self.height / 2 : 8px;
+    background: primary ? (enabled ? Theme.accent-fill : Theme.chip) : Theme.native ? Theme.fill : Theme.raised;
+    border-width: primary || Theme.native ? 0px : 1px;
     border-color: Theme.border-strong;
     accessible-role: button;
     accessible-label: text;
@@ -861,19 +861,215 @@ export component PushButton inherits Rectangle {
     }
 }
 
+// The iOS pop-up button: the choice with up and down arrows, opening a menu with a tick on
+// the current one. Used in the native look where the others have a `ComboBox`.
+export component MenuPicker inherits Rectangle {
+    in property <[string]> model;
+    in property <int> current;
+    // What is chosen, as text; looked up by `current` when empty.
+    in property <string> value;
+    in property <string> label;
+    // A field of its own rather than the trailing part of a settings row.
+    in property <bool> filled;
+    callback chosen(int, string);
+    property <string> shown: value != "" ? value : current >= 0 && current < model.length ? model[current] : "";
+    // Not a fixed height: that would cap the settings row it sits in.
+    min-height: filled ? Theme.touch : 36px;
+    preferred-height: self.min-height;
+    min-width: 90px;
+    border-radius: 12px;
+    background: filled ? Theme.fill : transparent;
+    accessible-role: combobox;
+    accessible-label: label;
+    accessible-value: shown;
+    accessible-action-default => { menu.show(); }
+    HorizontalLayout {
+        padding-left: root.filled ? 14px : 0px;
+        padding-right: root.filled ? 12px : 0px;
+        spacing: 5px;
+        opacity: ta.pressed ? 0.5 : 1;
+        Text {
+            text: root.shown;
+            font-size: 16px;
+            color: root.filled ? Theme.text : Theme.muted-text;
+            horizontal-alignment: root.filled ? left : right;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        Rectangle {
+            width: 15px;
+            Icon { source: Icons.chevrons-up-down; size: 15px; colorize: Theme.muted-text; }
+        }
+    }
+    ta := TouchArea { clicked => { menu.show(); } }
+    menu := PopupWindow {
+        // Lines up with the trailing edge, or fills a field's width.
+        x: root.width - self.width;
+        y: root.height / 2 + 24px;
+        width: root.filled ? root.width : max(root.width, 250px);
+        height: min(root.model.length * 46px, 322px);
+        Rectangle {
+            border-radius: Theme.cell-radius;
+            background: Theme.dark ? #2c2c2e : #ffffff;
+            border-width: 1px;
+            border-color: Theme.glass-line;
+            clip: true;
+            Flickable {
+                content-width: self.width;
+                content-height: root.model.length * 46px;
+                VerticalLayout {
+                    alignment: start;
+                    for m[i] in root.model: Rectangle {
+                        height: 46px;
+                        background: item-ta.pressed ? Theme.fill : transparent;
+                        accessible-role: list-item;
+                        accessible-label: m;
+                        accessible-item-selected: m == root.shown;
+                        accessible-action-default => { root.chosen(i, m); menu.close(); }
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 16px;
+                            spacing: 10px;
+                            Rectangle {
+                                width: 18px;
+                                if m == root.shown: Icon { source: Icons.check; size: 18px; colorize: Theme.text; }
+                            }
+                            Text { text: m; font-size: 16px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                        }
+                        if i + 1 < root.model.length: Rectangle { x: 42px; y: parent.height - 1px; width: parent.width - 58px; height: 1px; background: Theme.border; }
+                        item-ta := TouchArea { clicked => { root.chosen(i, m); menu.close(); } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A switch: the iOS one in the native look, the style's own otherwise.
+export component Toggle inherits Rectangle {
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback toggled();
+    width: Theme.native ? 64px : std.preferred-width;
+    min-height: Theme.native ? 28px : std.min-height;
+    preferred-height: Theme.native ? 28px : std.preferred-height;
+    std := Switch {
+        visible: !Theme.native;
+        enabled: root.enabled && !Theme.native;
+        checked <=> root.checked;
+        accessible-label: root.label;
+        toggled => { root.toggled(); }
+    }
+    if Theme.native: Rectangle {
+        height: 28px;
+        border-radius: 14px;
+        background: root.checked ? Theme.talking : Theme.fill;
+        opacity: root.enabled ? 1 : 0.5;
+        animate background { duration: 200ms; }
+        accessible-role: switch;
+        accessible-label: root.label;
+        accessible-checkable: true;
+        accessible-checked: root.checked;
+        accessible-action-default => { ta.flip(); }
+        Rectangle {
+            x: root.checked ? parent.width - self.width - 2px : 2px;
+            y: 2px;
+            width: 39px;
+            height: 24px;
+            border-radius: 12px;
+            background: white;
+            drop-shadow-blur: 4px;
+            drop-shadow-offset-y: 1px;
+            drop-shadow-color: #0003;
+            animate x { duration: 200ms; easing: ease-out; }
+        }
+        ta := TouchArea {
+            function flip() {
+                if (root.enabled) {
+                    root.checked = !root.checked;
+                    root.toggled();
+                }
+            }
+            clicked => { self.flip(); }
+        }
+    }
+}
+
+// A segmented control: one of a few choices. Outside the native look, a row of buttons.
+export component Segmented inherits Rectangle {
+    in property <[string]> choices;
+    in property <int> current;
+    in property <bool> touch;
+    callback chosen(int);
+    if !Theme.native: HorizontalLayout {
+        spacing: 6px;
+        for c[i] in root.choices: PushButton {
+            horizontal-stretch: 1;
+            text: c;
+            primary: root.current == i;
+            touch: root.touch;
+            clicked => { root.chosen(i); }
+        }
+    }
+    if Theme.native: Rectangle {
+        height: 36px;
+        border-radius: 18px;
+        background: Theme.fill;
+        accessible-role: tab-list;
+        Rectangle {
+            x: 2px + root.current * (parent.width - 4px) / max(1, root.choices.length);
+            y: 2px;
+            width: (parent.width - 4px) / max(1, root.choices.length);
+            height: 32px;
+            border-radius: 16px;
+            background: Theme.dark ? #636366 : white;
+            animate x { duration: 220ms; easing: ease-out; }
+        }
+        HorizontalLayout {
+            padding: 2px;
+            for c[i] in root.choices: Rectangle {
+                horizontal-stretch: 1;
+                preferred-width: 0px;
+                min-width: seg.preferred-width + 20px;
+                accessible-role: tab;
+                accessible-label: c;
+                accessible-item-selected: root.current == i;
+                accessible-action-default => { root.chosen(i); }
+                seg := Text {
+                    text: c;
+                    font-size: 13px;
+                    font-weight: root.current == i ? 600 : 500;
+                }
+                TouchArea { clicked => { root.chosen(i); } }
+            }
+        }
+    }
+}
+
 // A modal panel over a dimmed window. Clicking outside cancels.
 export component Sheet inherits Rectangle {
     in property <length> panel-width: 440px;
     in property <string> title;
+    // Room for the home indicator or the keyboard below the panel (native look).
+    in property <length> bottom-inset;
     callback cancel();
     background: #0009;
     TouchArea { clicked => { root.cancel(); } }
-    Rectangle {
-        width: min(root.panel-width, root.width - 32px);
-        height: min(layout.preferred-height, root.height - 32px);
-        border-radius: 14px;
-        background: Theme.pane;
-        border-width: 1px;
+    // Rises from the bottom edge in the native look, sits in the middle otherwise.
+    property <bool> up;
+    init => { root.up = true; }
+    panel := Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: !Theme.native ? (parent.height - self.height) / 2
+            : root.up ? parent.height - self.height - 8px - root.bottom-inset : parent.height;
+        animate y { duration: Theme.native ? 320ms : 0ms; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+        width: min(root.panel-width, root.width - (Theme.native ? 16px : 32px));
+        height: min(layout.preferred-height, root.height - (Theme.native ? 80px + root.bottom-inset : 32px));
+        border-radius: Theme.native ? 34px : 14px;
+        background: Theme.native && Theme.dark ? #1c1c1e : Theme.pane;
+        border-width: Theme.native ? 0px : 1px;
         border-color: Theme.border-strong;
         drop-shadow-blur: 30px;
         drop-shadow-color: #0008;

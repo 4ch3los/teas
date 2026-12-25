@@ -6,6 +6,7 @@
 //! teas --connect HOST [--nickname NAME] [--channel PATH]
 //! teas --no-audio               do not open the microphone and speakers
 //! teas --compact                force the mobile layout
+//! teas --ios-design             force the mobile layout with the iOS look
 //! teas --data-dir DIR           keep the database below DIR
 //! teas --version                version, and the commit for preview builds
 //! ```
@@ -76,12 +77,16 @@ fn main() -> anyhow::Result<()> {
 			"--audio" => opts.audio = true,
 			"--no-audio" => opts.audio = false,
 			"--compact" => opts.compact = true,
+			"--ios-design" => {
+				opts.compact = true;
+				opts.ios_design = true;
+			}
 			"--data-dir" => opts.data_dir = Some(value("--data-dir")?.into()),
 			"--messages" => opts.demo_messages = value("--messages")?.parse()?,
 			"--tree-rows" => opts.demo_tree_rows = value("--tree-rows")?.parse()?,
 			"-h" | "--help" => {
 				println!(
-					"usage: teas [--demo | --connect HOST [--nickname NAME] [--channel PATH] [--password PW]] [--no-audio] [--compact] [--data-dir DIR] [--version]"
+					"usage: teas [--demo | --connect HOST [--nickname NAME] [--channel PATH] [--password PW]] [--no-audio] [--compact] [--ios-design] [--data-dir DIR] [--version]"
 				);
 				return Ok(());
 			}

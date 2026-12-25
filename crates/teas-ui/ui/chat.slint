@@ -379,6 +379,9 @@ component MessageRow inherits HorizontalLayout {
     }
 
     property <length> avatar-size: touch ? 32px : 28px;
+    // Cards get their real width, not just a preferred one: a row is as high as its text at the
+    // preferred width, so text that wraps more in a narrow window would run into the next row.
+    property <length> card-width: max(0px, min(460px, self.width - self.padding-left - self.padding-right - self.avatar-size - self.spacing));
 
     padding-left: touch ? 16px : 20px;
     padding-right: touch ? 16px : 20px;
@@ -575,8 +578,7 @@ component MessageRow inherits HorizontalLayout {
             alignment: start;
             padding-top: 2px;
             Rectangle {
-                preferred-width: 460px;
-                max-width: 460px;
+                width: root.card-width;
                 border-radius: 8px;
                 clip: true;
                 background: stream-ta.has-hover ? Theme.hover : Theme.raised;
@@ -647,8 +649,7 @@ component MessageRow inherits HorizontalLayout {
             alignment: start;
             padding-top: 2px;
             card := Rectangle {
-                preferred-width: 460px;
-                max-width: 460px;
+                width: root.card-width;
                 border-radius: 8px;
                 clip: true;
                 background: card-ta.has-hover ? Theme.hover : Theme.raised;
@@ -683,7 +684,7 @@ component MessageRow inherits HorizontalLayout {
                         }
                         // At most about three lines.
                         if msg.description != "": Rectangle {
-                            height: min(52px, description.preferred-height);
+                            height: min(Theme.native ? 45px : 52px, description.preferred-height);
                             clip: true;
                             description := Text {
                                 y: 0;
@@ -908,7 +909,8 @@ export component ChatView inherits Rectangle {
 
     VerticalLayout {
         // Header: this server's chats, as tabs on desktop and chips on phones.
-        Rectangle {
+        // The iOS look has a list of chats and search in the navigation bar instead.
+        if !Theme.native: Rectangle {
             height: root.touch ? 52px : 38px;
             HorizontalLayout {
                 padding-left: root.touch ? 12px : 10px;
@@ -955,6 +957,7 @@ export component ChatView inherits Rectangle {
         Rectangle {
             vertical-stretch: 1;
             list := ListView {
+                vertical-scrollbar-policy: Theme.native ? ScrollBarPolicy.always-off : ScrollBarPolicy.as-needed;
                 accessible-label: "Messages";
                 scrolled => {
                     root.follow = root.at-bottom;
@@ -1056,7 +1059,7 @@ export component ChatView inherits Rectangle {
                 height: root.touch ? Theme.touch : 40px;
                 border-radius: root.touch ? self.height / 2 : 10px;
                 background: Theme.raised;
-                border-width: input.has-focus ? 1.5px : 1px;
+                border-width: Theme.native ? 0px : input.has-focus ? 1.5px : 1px;
                 border-color: input.has-focus ? Theme.accent : Theme.border-strong;
                 HorizontalLayout {
                     padding-left: 14px;

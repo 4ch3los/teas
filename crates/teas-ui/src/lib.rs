@@ -105,6 +105,8 @@ pub struct RunOptions {
 	pub audio: bool,
 	/// Force the single-pane mobile layout on desktop, for testing.
 	pub compact: bool,
+	/// Show the iOS look in the mobile layout on other systems, for testing.
+	pub ios_design: bool,
 	/// Demo sizes.
 	pub demo_messages: usize,
 	pub demo_tree_rows: usize,
@@ -308,6 +310,7 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 	callkit::register_scene_delegate();
 	let window = AppWindow::new()?;
 	window.set_force_compact(opts.compact);
+	window.set_ios_design(cfg!(target_os = "ios") || opts.ios_design);
 	window.set_app_version(VERSION.into());
 
 	let chat = ChatModel::new(Box::new(fake::demo_image));
@@ -601,6 +604,15 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 				});
 			});
 		}
+		// TEAS_SNAPSHOT_PAGE=2 shows that page of the phone layout (see `AppWindow.page`).
+		if let Some(page) = std::env::var("TEAS_SNAPSHOT_PAGE").ok().and_then(|v| v.parse().ok()) {
+			let weak = window.as_weak();
+			Timer::single_shot(Duration::from_millis(delay / 2), move || {
+				if let Some(w) = weak.upgrade() {
+					w.set_page(page);
+				}
+			});
+		}
 		// TEAS_SNAPSHOT_OPEN=identities (or import, export, share, palette:query) opens that
 		// part of settings or shows it.
 		if let Ok(what) = std::env::var("TEAS_SNAPSHOT_OPEN") {
@@ -773,6 +785,7 @@ impl Ui {
 			ui.refresh_tree();
 		}));
 		w.on_tree_select(cb!(|ui, index| ui.tree_clicked(index)));
+		w.on_details_clear(cb!(|ui| ui.clear_details()));
 		w.on_details_select_client(cb!(|ui, id| ui.select_member(id)));
 		w.on_join_channel(cb!(|ui, id| ui.join(id as u64)));
 		w.on_client_drag_data(|id| {

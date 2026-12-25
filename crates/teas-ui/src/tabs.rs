@@ -151,6 +151,7 @@ impl Ui {
 		w.set_selected_tree_index(-1);
 		w.set_asking_password(false);
 		w.set_chat_tabs(ModelRc::default());
+		w.set_chats_unread(0);
 	}
 
 	/// Show the start screen, keeping open servers in their tabs.
@@ -429,6 +430,7 @@ impl Ui {
 		drop(state);
 		w.set_chat_title(title);
 		w.set_can_send(can_send);
+		w.set_chats_unread(tabs.iter().map(|t| t.unread).sum());
 		w.set_chat_tabs(ModelRc::new(VecModel::from(tabs)));
 	}
 

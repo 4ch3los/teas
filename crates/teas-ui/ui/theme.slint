@@ -11,30 +11,42 @@ export global Theme {
     out property <bool> dark: choice == 1 ? false : choice == 2 ? true
         : Palette.color-scheme == ColorScheme.unknown ? system-dark : Palette.color-scheme == ColorScheme.dark;
 
+    // The iOS look (POC): system colours, grouped lists, capsule buttons and bottom sheets.
+    // The window turns it on for the phone layout on iOS; everything else keeps the values
+    // after the first `:` below.
+    in-out property <bool> native;
+    // Fill of buttons and fields that sit on a grouped cell (iOS "tertiary fill").
+    out property <brush> fill: dark ? #7676803d : #7676801f;
+    out property <color> page: dark ? #000000 : #f2f2f7;
+    // Floating bars. Slint cannot blur what is behind, so these are nearly opaque.
+    out property <brush> glass: dark ? #1c1c1ef5 : #fffffff5;
+    out property <brush> glass-line: dark ? #ffffff24 : #00000014;
+    out property <length> cell-radius: 22px;
+
     // Surfaces, from the window chrome inwards.
     // Toolbar and status bar.
-    out property <brush> chrome: dark ? #0f1114 : #eceef1;
+    out property <brush> chrome: native ? (dark ? #000000 : #f2f2f7) : dark ? #0f1114 : #eceef1;
     // Channel tree.
-    out property <brush> sidebar: dark ? #14161a : #f7f8fa;
+    out property <brush> sidebar: native ? (dark ? #000000 : #f2f2f7) : dark ? #14161a : #f7f8fa;
     // Chat and details.
-    out property <brush> pane: dark ? #181b20 : #ffffff;
+    out property <brush> pane: native ? (dark ? #000000 : #f2f2f7) : dark ? #181b20 : #ffffff;
     // Inputs, cards, button groups.
-    out property <brush> raised: dark ? #20242a : #f2f3f6;
+    out property <brush> raised: native ? (dark ? #1c1c1e : #ffffff) : dark ? #20242a : #f2f3f6;
     // Tags and small badges.
-    out property <brush> chip: dark ? #2a2f37 : #e8eaee;
-    out property <brush> border: dark ? #262a31 : #e1e4e8;
-    out property <brush> border-strong: dark ? #343a43 : #cdd1d8;
-    out property <brush> hover: dark ? #1f232a : #eceef2;
-    out property <brush> selection: dark ? #22304d : #dfe8ff;
+    out property <brush> chip: native ? (dark ? #2c2c2e : #e5e5ea) : dark ? #2a2f37 : #e8eaee;
+    out property <brush> border: native ? (dark ? #38383a : #d8d8dc) : dark ? #262a31 : #e1e4e8;
+    out property <brush> border-strong: native ? (dark ? #48484a : #c6c6c8) : dark ? #343a43 : #cdd1d8;
+    out property <brush> hover: native ? (dark ? #2c2c2e : #e5e5ea) : dark ? #1f232a : #eceef2;
+    out property <brush> selection: native ? (dark ? #2c2c2e : #e5e5ea) : dark ? #22304d : #dfe8ff;
 
     // Text.
-    out property <brush> text: dark ? #e9ebee : #15171b;
-    out property <brush> muted-text: dark ? #a3aab4 : #4f5661;
+    out property <brush> text: native ? (dark ? #ffffff : #000000) : dark ? #e9ebee : #15171b;
+    out property <brush> muted-text: native ? (dark ? #aeaeb2 : #5c5c61) : dark ? #a3aab4 : #4f5661;
     // Timestamps, counts, spacer labels.
-    out property <brush> dim-text: dark ? #7f8792 : #666d78;
+    out property <brush> dim-text: native ? (dark ? #98989f : #6c6c70) : dark ? #7f8792 : #666d78;
 
     // Accent: `accent` for text and icons, `accent-fill` behind white text.
-    out property <brush> accent: dark ? #7fa3ff : #2f5fe0;
+    out property <brush> accent: native ? (dark ? #6f9bff : #2f5fe0) : dark ? #7fa3ff : #2f5fe0;
     out property <brush> accent-fill: dark ? #3a66ee : #2f5fe0;
     // Drawn over the text, so it lets the text through.
     out property <color> text-selection: dark ? #7fa3ff55 : #2f5fe040;
@@ -43,15 +55,15 @@ export global Theme {
     out property <color> link: dark ? #8fb0ff : #2453cc;
 
     // States.
-    out property <brush> talking: dark ? #3ddc84 : #1fae5b;
+    out property <brush> talking: native ? (dark ? #30d158 : #28a745) : dark ? #3ddc84 : #1fae5b;
     out property <brush> talking-text: dark ? #5be39a : #137a3f;
     out property <brush> talking-soft: dark ? #173326 : #dcf5e6;
     out property <brush> warning: dark ? #f5a524 : #b8730a;
     out property <brush> warning-soft: dark ? #3a2a10 : #fdf1dc;
-    out property <brush> danger: dark ? #ff6b70 : #cf2d33;
+    out property <brush> danger: native ? (dark ? #ff6961 : #d70015) : dark ? #ff6b70 : #cf2d33;
     out property <brush> danger-soft: dark ? #3a1d20 : #fde7e8;
 
-    out property <brush> code-bg: dark ? #121418 : #f4f5f7;
+    out property <brush> code-bg: native ? (dark ? #1c1c1e : #ffffff) : dark ? #121418 : #f4f5f7;
 
     out property <length> gutter: 12px;
     out property <length> row-height: 28px;
@@ -105,5 +117,8 @@ export global Icons {
     out property <image> folder-plus: @image-url("icons/folder-plus.svg");
     out property <image> arrow-up: @image-url("icons/arrow-up.svg");
     out property <image> copy: @image-url("icons/copy.svg");
+    out property <image> check: @image-url("icons/check.svg");
+    out property <image> chevrons-up-down: @image-url("icons/chevrons-up-down.svg");
+    out property <image> shield: @image-url("icons/shield.svg");
     out property <image> link: @image-url("icons/link.svg");
 }

@@ -1,7 +1,7 @@
 import { ScrollView, CheckBox, ComboBox } from "std-widgets.slint";
 import { BookmarkItem, BookmarkSection, AccountState } from "types.slint";
 import { Theme, Icons } from "theme.slint";
-import { Icon, Field, PushButton } from "widgets.slint";
+import { Icon, Field, PushButton, MenuPicker } from "widgets.slint";
 
 component SectionLabel inherits Text {
     color: Theme.muted-text;
@@ -472,10 +472,17 @@ export component BookmarkEditor inherits VerticalLayout {
     if root.identity-choices.length > 1: VerticalLayout {
         spacing: 6px;
         Text { text: "Identity"; font-weight: 600; }
-        ComboBox {
+        if !Theme.native: ComboBox {
             model: root.identity-choices;
             current-index <=> root.identity-index;
             accessible-label: "Identity";
+        }
+        if Theme.native: MenuPicker {
+            filled: true;
+            model: root.identity-choices;
+            current: root.identity-index;
+            label: "Identity";
+            chosen(i, v) => { root.identity-index = i; }
         }
     }
     Field {

@@ -1,7 +1,8 @@
+import { RoundButton, NavBar, FloatingTabBar, VoiceBar, ChannelsPage, ChatsPage, ServerPage, ServersPage, DetailsSheet } from "ios.slint";
 import { Button, AboutSlint, Slider, Palette, ComboBox, ScrollView } from "std-widgets.slint";
 import { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, DetailFact, DetailTag, DetailTagRow, DetailMember, ServerHeader, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UpdateState, UserAction, PromptInfo, IdentityItem, ImportItem, BookmarkSection, AccountState, ChannelDraft, FileItem, TransferItem, PaletteItem, SoundEventItem, GroupChoice, GroupListItem, MemberItem, PermissionItem, ScreenStream, ShareSource, BanItem } from "types.slint";
 import { Theme, Icons } from "theme.slint";
-import { Avatar, Icon, ToolButton, Field, PushButton, Sheet, TextEditBar, TextEditBridge, TextEditCallout } from "widgets.slint";
+import { Avatar, Icon, ToolButton, Field, PushButton, MenuPicker, Sheet, TextEditBar, TextEditBridge, TextEditCallout } from "widgets.slint";
 import { StartScreen, BookmarkEditor } from "start.slint";
 import { ChannelEditor } from "channel.slint";
 import { FilesView } from "files.slint";
@@ -944,6 +945,18 @@ export component AppWindow inherits Window {
     // Updated from `changed` handlers, not a binding: the layout depends on it, and a binding
     // on the window width would form a loop through the window's own size constraints.
     out property <bool> compact: force-compact;
+    // The iOS look for the phone layout (POC, see ios.slint). Set by Rust on iOS.
+    in property <bool> ios-design;
+    property <bool> native: root.ios-design && root.compact;
+    function apply-native() {
+        Theme.native = root.native;
+        if (root.native) {
+            // San Francisco, at sizes meant for touch.
+            root.default-font-family = "System Font";
+            root.default-font-size = 15px;
+        }
+    }
+    changed native => { root.apply-native(); }
     property <bool> show-details: true;
     changed width => {
         root.compact = root.force-compact || root.width < 720px;
@@ -952,7 +965,8 @@ export component AppWindow inherits Window {
     changed force-compact => { root.compact = root.force-compact || root.width < 720px; }
     in-out property <length> details-width: 360px;
     in-out property <length> chat-height: 300px;
-    // Mobile stack page: 0 tree, 1 chat, 2 details.
+    // Mobile stack page: 0 tree, 1 chat, 2 details. The iOS look adds 3 server and 4 the
+    // list of chats, and shows 2 as a sheet over 0.
     in-out property <int> page: 0;
     property <bool> show-about;
     // Our own avatar in the toolbar.
@@ -960,6 +974,7 @@ export component AppWindow inherits Window {
     in property <color> self-color;
 
     callback tree-select(int);
+    callback details-clear();
     callback join-channel(int);
     callback toggle-channel(int);
     // Context menu and details panel actions on a user or channel.
@@ -1169,6 +1184,8 @@ export component AppWindow inherits Window {
     // Server tabs and this server's chats.
     in property <[ServerTab]> server-tabs;
     in property <[ChatTab]> chat-tabs;
+    // Unread messages of all chats of this server, for the tab bar.
+    in property <int> chats-unread;
     in property <bool> can-send: true;
     callback select-tab(int);
     callback close-tab(int);
@@ -1220,7 +1237,10 @@ export component AppWindow inherits Window {
         }
         Theme.choice = root.settings.theme;
     }
-    init => { Theme.system-dark = Palette.color-scheme == ColorScheme.dark; }
+    init => {
+        Theme.system-dark = Palette.color-scheme == ColorScheme.dark;
+        root.apply-native();
+    }
     changed settings => { root.apply-theme(); }
 
     // Channel password prompt.
@@ -1310,7 +1330,7 @@ export component AppWindow inherits Window {
             return reject;
         }
 
-        VerticalLayout {
+        if !root.native: VerticalLayout {
             // Keep clear of the notch, status bar and home indicator on phones, and of the
             // on-screen keyboard + touch edit bar while a text field has focus. All zero on
             // desktop. The keyboard size only counts while a text field has focus: on iOS
@@ -1665,6 +1685,228 @@ export component AppWindow inherits Window {
                 }
             }
         }
+
+        // ---- iOS look: pages under floating bars ---------------------------------------
+        if root.native: Rectangle {
+            background: Theme.page;
+            property <length> top: root.safe-area-insets.top;
+            property <length> bar-bottom: max(12px, root.safe-area-insets.bottom - 12px);
+            property <bool> in-server: root.screen == Screen.server;
+            property <bool> linked: root.status.link == LinkState.connected || root.status.link == LinkState.offline;
+            property <length> room: self.bar-bottom + 60px + 8px + accessory.height + 8px;
+
+            if root.screen == Screen.start: ServersPage {
+                top-inset: parent.top;
+                bottom-room: root.bottom-inset;
+                sections: root.bookmark-sections;
+                bookmark-count: root.bookmark-count;
+                account: root.account;
+                recent: root.recent-servers;
+                connected: root.server-tabs;
+                notice: root.start-notice;
+                address <=> root.quick-address;
+                nickname <=> root.quick-nickname;
+                quick-connect(a, n, p) => { root.quick-connect(a, n, p); }
+                connect-bookmark(id) => { root.connect-bookmark(id); }
+                edit-bookmark(id) => { root.edit-bookmark(id); }
+                new-bookmark(a) => { root.new-bookmark(a); }
+                connect-recent(a) => { root.connect-recent(a); }
+                open-account => {
+                    root.open-settings();
+                    root.settings-page = 5;
+                }
+                sync-account => { root.account-sync(); }
+                select-tab(id) => { root.select-tab(id); }
+                close-tab(id) => { root.close-tab(id); }
+            }
+            if root.screen == Screen.start: RoundButton {
+                x: parent.width - self.width - 16px;
+                y: parent.top + 2px;
+                icon: Icons.plus;
+                label: "New bookmark";
+                clicked => { root.new-bookmark(""); }
+            }
+            if root.screen == Screen.start: RoundButton {
+                x: parent.width - 2 * self.width - 26px;
+                y: parent.top + 2px;
+                icon: Icons.settings;
+                label: "Settings";
+                clicked => { root.open-settings(); }
+            }
+
+            if in-server && (root.page == 0 || root.page == 2): ChannelsPage {
+                items: root.tree-items;
+                title: root.status.server;
+                subtitle: root.server-meta;
+                top-inset: parent.top;
+                bottom-room: parent.room;
+                move-label: root.tree-move-label;
+                move-picking: root.tree-move-picking;
+                selected-index <=> root.selected-tree-index;
+                selection-count: root.tree-selection-count;
+                whispering: root.status.whisper != "";
+                can-pick-files: root.can-pick-files;
+                back => { root.new-tab(); }
+                join(id) => { root.join-channel(id); }
+                message(id) => { root.message-client(id); }
+                drag-data(id) => { return root.client-drag-data(id); }
+                client-dropped(d, ch) => { root.client-dropped(d, ch); }
+                select(i) => {
+                    root.tree-select(i);
+                    root.page = 2;
+                }
+                toggle(id) => { root.toggle-channel(id); }
+                action(a, id) => { root.user-action(a, id); }
+            }
+            if in-server && root.page == 3: ServerPage {
+                top-inset: parent.top;
+                bottom-room: parent.room;
+                info: root.details;
+                server: root.server-header;
+                action(a, id) => { root.user-action(a, id); }
+                link-clicked(u) => { root.link-clicked(u); }
+                open-settings => { root.open-settings(); }
+                show-about => { root.show-about = true; }
+                disconnect => { root.disconnect(); }
+            }
+            if in-server && root.page == 4: ChatsPage {
+                top-inset: parent.top;
+                bottom-room: parent.room;
+                chats: root.chat-tabs;
+                open(i) => {
+                    root.select-chat(i);
+                    root.page = 1;
+                }
+                close(i) => { root.close-chat(i); }
+            }
+            if in-server && root.page == 1: VerticalLayout {
+                padding-bottom: TextInputInterface.text-input-focused ? root.bottom-inset : max(4px, root.bottom-inset - 14px);
+                NavBar {
+                    top-inset: root.safe-area-insets.top;
+                    title: root.chat-title;
+                    subtitle: root.status.server;
+                    side: 116px;
+                    RoundButton {
+                        x: 16px;
+                        y: root.safe-area-insets.top + 2px;
+                        icon: Icons.chevron-left;
+                        label: "Chats";
+                        clicked => { root.page = 4; }
+                    }
+                    RoundButton {
+                        x: parent.width - 2 * self.width - 24px;
+                        y: root.safe-area-insets.top + 2px;
+                        icon: Icons.search;
+                        label: "Find in chat history";
+                        clicked => { FinderState.open(-1); }
+                    }
+                    RoundButton {
+                        x: parent.width - self.width - 16px;
+                        y: root.safe-area-insets.top + 2px;
+                        icon: root.status.input-muted ? Icons.mic-off : Icons.mic;
+                        tint: root.status.input-muted ? Theme.danger : Theme.text;
+                        label: root.status.input-muted ? "Unmute microphone" : "Mute microphone";
+                        clicked => { root.toggle-mic(); }
+                    }
+                }
+                ChatView {
+                    vertical-stretch: 1;
+                    touch: true;
+                    messages: root.messages;
+                    tabs: root.chat-tabs;
+                    can-send: root.can-send;
+                    title: root.chat-title;
+                    loading-older: root.loading-older;
+                    scot-enabled: root.scot-enabled;
+                    scot-uploading: root.scot-uploading;
+                    file-drag-hover: root.file-drag-hover && root.chat-accepts-file-drop;
+                    revision: root.chat-revision;
+                    send(t) => { root.send-message(t); }
+                    select-chat(i) => { root.select-chat(i); }
+                    close-chat(i) => { root.close-chat(i); }
+                    load-older => { root.load-older(); }
+                    link-clicked(u) => { root.link-clicked(u); }
+                    files-dropped(d) => { root.files-dropped(d); }
+                }
+                // Talking needs the button here too while push to talk is on.
+                if root.settings.activation == 1: HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    VoiceBar {
+                        status: root.status;
+                        hold-to-talk: true;
+                        toggle-mic => { root.toggle-mic(); }
+                        toggle-speakers => { root.toggle-speakers(); }
+                        push-to-talk(p) => { root.push-to-talk(p); }
+                        stop-whisper => { root.user-action(UserAction.stop-whisper, 0); }
+                    }
+                }
+            }
+
+            // The bars float over the pages; content fades out behind them.
+            if in-server && root.page != 1: Rectangle {
+                y: parent.height - self.height;
+                height: parent.room + 24px;
+                background: @linear-gradient(0deg, Theme.page 0%, Theme.page.with-alpha(0.85) 55%, Theme.page.with-alpha(0) 100%);
+            }
+            accessory := VerticalLayout {
+                visible: in-server && root.page != 1;
+                x: 20px;
+                y: parent.height - parent.bar-bottom - 60px - 8px - self.height;
+                width: parent.width - 40px;
+                height: self.preferred-height;
+                if !linked: Rectangle {
+                    border-radius: 26px;
+                    clip: true;
+                    ConnectionBanner {
+                        status: root.status;
+                        touch: true;
+                        reconnect => { root.reconnect(); }
+                        stop => { root.disconnect(); }
+                        back => { root.back-to-start(); }
+                    }
+                }
+                if linked: VoiceBar {
+                    status: root.status;
+                    hold-to-talk: root.settings.activation == 1;
+                    toggle-mic => { root.toggle-mic(); }
+                    toggle-speakers => { root.toggle-speakers(); }
+                    push-to-talk(p) => { root.push-to-talk(p); }
+                    stop-whisper => { root.user-action(UserAction.stop-whisper, 0); }
+                    show-channel => { root.page = 0; }
+                }
+            }
+            if in-server && root.page != 1: FloatingTabBar {
+                x: 20px;
+                y: parent.height - parent.bar-bottom - self.height;
+                width: parent.width - 40px;
+                page: root.page;
+                unread: root.chats-unread;
+                go(p) => {
+                    if (p == 3) {
+                        root.selected-tree-index = -1;
+                        root.details-clear();
+                    }
+                    root.page = p;
+                }
+                search => { root.open-palette(); }
+            }
+            if in-server && root.page == 2: DetailsSheet {
+                info: root.details;
+                top-inset: parent.top;
+                bottom-inset: root.safe-area-insets.bottom;
+                closed => {
+                    if (root.page == 2) { root.page = 0; }
+                    root.selected-tree-index = -1;
+                    root.details-clear();
+                }
+                message(id) => { root.message-client(id); }
+                action(a, id) => { root.user-action(a, id); }
+                select-client(id) => { root.details-select-client(id); }
+                link-clicked(u) => { root.link-clicked(u); }
+                volume-changed(id, v) => { root.user-volume(id, v); }
+            }
+        }
     }
 
     if root.showing-files: Rectangle {
@@ -1959,6 +2201,7 @@ export component AppWindow inherits Window {
     }
 
     if root.editing-channel: Sheet {
+        bottom-inset: root.bottom-inset;
         title: root.channel-draft.id == 0 ? "New channel" : "Edit channel";
         panel-width: 560px;
         cancel => { root.editing-channel = false; }
@@ -2003,6 +2246,7 @@ export component AppWindow inherits Window {
     }
 
     if root.editing: Sheet {
+        bottom-inset: root.bottom-inset;
         title: root.draft.id < 0 ? "New bookmark" : "Edit bookmark";
         panel-width: 520px;
         cancel => { root.editing = false; }
@@ -2037,6 +2281,7 @@ export component AppWindow inherits Window {
     }
 
     if root.asking-password: Sheet {
+        bottom-inset: root.bottom-inset;
         title: "Join " + root.password-channel;
         cancel => { root.asking-password = false; }
         HorizontalLayout {
@@ -2096,6 +2341,7 @@ export component AppWindow inherits Window {
     }
 
     if root.prompting: Sheet {
+        bottom-inset: root.bottom-inset;
         title: root.prompt.title;
         cancel => { root.prompting = false; }
         VerticalLayout {
@@ -2121,13 +2367,21 @@ export component AppWindow inherits Window {
         if root.prompt.choices.length > 0: VerticalLayout {
             spacing: 6px;
             Text { text: root.prompt.choice-label; font-weight: 600; font-size: 12px; color: Theme.muted-text; }
-            ComboBox {
+            if !Theme.native: ComboBox {
                 model: root.prompt.choices;
                 init => {
                     self.current-index = root.prompt.choice;
                     root.prompt-choice = root.prompt.choice;
                 }
                 selected => { root.prompt-choice = self.current-index; }
+            }
+            if Theme.native: MenuPicker {
+                filled: true;
+                model: root.prompt.choices;
+                current: root.prompt-choice;
+                label: root.prompt.choice-label;
+                init => { root.prompt-choice = root.prompt.choice; }
+                chosen(i, v) => { root.prompt-choice = i; }
             }
         }
         HorizontalLayout {
@@ -2224,6 +2478,7 @@ export component AppWindow inherits Window {
     }
 
     if root.importing: Sheet {
+        bottom-inset: root.bottom-inset;
         title: "Import identities";
         panel-width: 560px;
         cancel => { root.importing = false; }
@@ -2245,6 +2500,7 @@ export component AppWindow inherits Window {
     }
 
     if root.exporting: Sheet {
+        bottom-inset: root.bottom-inset;
         title: "Export " + root.export-name;
         panel-width: 560px;
         cancel => { root.exporting = false; }
@@ -2260,6 +2516,7 @@ export component AppWindow inherits Window {
     }
 
     if root.confirming-delete: Sheet {
+        bottom-inset: root.bottom-inset;
         title: "Delete " + root.delete-name;
         cancel => { root.confirming-delete = false; }
         VerticalLayout {

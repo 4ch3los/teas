@@ -169,7 +169,7 @@ component TreeRow inherits Rectangle {
         Text {
             text: item.name;
             font-weight: item.is-current ? 700 : 500;
-            font-size: root.touch ? 15px : 13px;
+            font-size: Theme.native ? 16px : root.touch ? 15px : 13px;
             color: Theme.text;
             vertical-alignment: center;
             overflow: elide;
@@ -209,7 +209,7 @@ component TreeRow inherits Rectangle {
             text: item.name;
             color: item.away ? Theme.muted-text : Theme.text;
             font-weight: item.talking || item.is-self ? 600 : 400;
-            font-size: root.touch ? 15px : 13px;
+            font-size: Theme.native ? 16px : root.touch ? 15px : 13px;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -306,6 +306,10 @@ export component ChannelTree inherits Rectangle {
     in property <bool> move-picking;
     // How many users are selected.
     in property <int> selection-count;
+    // Room above the first and below the last row, for bars that float over the tree.
+    in property <length> top-room;
+    in property <length> bottom-room;
+    out property <length> scrolled: rows.content-y;
 
     property <bool> moving: move-label != "";
     property <bool> accept-drops: moving && !move-picking;
@@ -525,67 +529,74 @@ export component ChannelTree inherits Rectangle {
                 clicked => { root.action(UserAction.create-channel, 0); }
             }
         }
-        ListView {
-            for item[i] in root.items: TreeRow {
-                item: item;
-                touch: root.touch;
-                selected: i == root.selected-index || item.in-selection;
-                accept-drops: root.accept-drops;
-                picking: root.move-picking;
-                clicked(toggle, range) => {
-                    if (item.kind == RowKind.channel && item.id == root.just-picked) {
-                        return;
-                    }
-                    if (root.move-picking) {
-                        if (item.kind == RowKind.channel) {
-                            root.just-picked = item.id;
-                            root.action(UserAction.move-here, item.id);
+        rows := ListView {
+            vertical-scrollbar-policy: Theme.native ? ScrollBarPolicy.always-off : ScrollBarPolicy.as-needed;
+            for item[i] in root.items: Rectangle {
+                property <length> lead: i == 0 ? root.top-room : 0px;
+                height: self.lead + row.height + (i + 1 == root.items.length ? root.bottom-room : 0px);
+                row := TreeRow {
+                    y: parent.lead;
+                    item: item;
+                    touch: root.touch;
+                    selected: i == root.selected-index || item.in-selection;
+                    accept-drops: root.accept-drops;
+                    picking: root.move-picking;
+                    clicked(toggle, range) => {
+                        if (item.kind == RowKind.channel && item.id == root.just-picked) {
+                            return;
                         }
-                        return;
+                        if (root.move-picking) {
+                            if (item.kind == RowKind.channel) {
+                                root.just-picked = item.id;
+                                root.action(UserAction.move-here, item.id);
+                            }
+                            return;
+                        }
+                        if (item.kind == RowKind.client && (toggle || range)) {
+                            root.action(toggle ? UserAction.select-toggle : UserAction.select-range, item.id);
+                            return;
+                        }
+                        // Spacers are decoration, not something to look at.
+                        if (item.kind != RowKind.spacer) {
+                            root.selected-index = i;
+                            root.select(i);
+                        }
                     }
-                    if (item.kind == RowKind.client && (toggle || range)) {
-                        root.action(toggle ? UserAction.select-toggle : UserAction.select-range, item.id);
-                        return;
+                    // The default action: join a channel, write to a user.
+                    double-clicked => {
+                        if (root.move-picking || (item.kind == RowKind.channel && item.id == root.just-picked)) {
+                            return;
+                        }
+                        if (item.kind == RowKind.channel) { root.join(item.id); }
+                        if (item.kind == RowKind.client && !item.is-self) { root.message(item.id); }
                     }
-                    // Spacers are decoration, not something to look at.
-                    if (item.kind != RowKind.spacer) {
-                        root.selected-index = i;
-                        root.select(i);
+                    toggle => { root.toggle(item.id); }
+                    menu(p) => {
+                        // Spacers are not selected, but can be edited and deleted. A row of a
+                        // multi-selection keeps the selection, for moving all of them.
+                        if (item.kind != RowKind.spacer && !item.in-selection) {
+                            root.selected-index = i;
+                            root.select(i);
+                        }
+                        root.menu-item = item;
+                        menu-area.show({ x: p.x - menu-area.absolute-position.x, y: p.y - menu-area.absolute-position.y });
                     }
-                }
-                // The default action: join a channel, write to a user.
-                double-clicked => {
-                    if (root.move-picking || (item.kind == RowKind.channel && item.id == root.just-picked)) {
-                        return;
+                    drag-data(id) => { return root.drag-data(id); }
+                    client-dropped(d, ch) => { root.client-dropped(d, ch); }
+                    drag-started => { root.action(UserAction.move-drag-start, item.id); }
+                    drag-ended => { root.action(UserAction.move-drag-end, item.id); }
+                    drag-over(p) => {
+                        root.ghost-x = p.x - root.absolute-position.x;
+                        root.ghost-y = p.y - root.absolute-position.y;
+                        root.ghost-shown = true;
                     }
-                    if (item.kind == RowKind.channel) { root.join(item.id); }
-                    if (item.kind == RowKind.client && !item.is-self) { root.message(item.id); }
-                }
-                toggle => { root.toggle(item.id); }
-                menu(p) => {
-                    // Spacers are not selected, but can be edited and deleted. A row of a
-                    // multi-selection keeps the selection, for moving all of them.
-                    if (item.kind != RowKind.spacer && !item.in-selection) {
-                        root.selected-index = i;
-                        root.select(i);
-                    }
-                    root.menu-item = item;
-                    menu-area.show({ x: p.x - menu-area.absolute-position.x, y: p.y - menu-area.absolute-position.y });
-                }
-                drag-data(id) => { return root.drag-data(id); }
-                client-dropped(d, ch) => { root.client-dropped(d, ch); }
-                drag-started => { root.action(UserAction.move-drag-start, item.id); }
-                drag-ended => { root.action(UserAction.move-drag-end, item.id); }
-                drag-over(p) => {
-                    root.ghost-x = p.x - root.absolute-position.x;
-                    root.ghost-y = p.y - root.absolute-position.y;
-                    root.ghost-shown = true;
                 }
             }
         }
 
         // What is going on while users are moved, and the way out.
-        if root.moving: Rectangle {
+        // The iOS look shows it in the navigation bar.
+        if root.moving && !Theme.native: Rectangle {
             height: root.touch ? 60px : 48px;
             background: Theme.accent-soft;
             accessible-role: groupbox;

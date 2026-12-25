@@ -1,0 +1,975 @@
+// The iOS look of the phone layout (POC): grouped lists, large titles, a floating tab bar
+// with the voice controls above it, and bottom sheets. Shown while `Theme.native` is on.
+import { Slider } from "std-widgets.slint";
+import { TreeItem, UserAction, StatusInfo, LinkState, ChatTab, ChatTabKind, ServerTab, BookmarkSection, AccountState, DetailsInfo, DetailsKind, ServerHeader } from "types.slint";
+import { Theme, Icons } from "theme.slint";
+import { Avatar, Icon, Field, PushButton } from "widgets.slint";
+import { ChannelTree } from "tree.slint";
+
+// ---- Building blocks ----------------------------------------------------------------------
+
+// A round floating button, as in iOS navigation bars.
+export component RoundButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <brush> tint: Theme.text;
+    in property <brush> fill: Theme.glass;
+    callback clicked();
+    width: Theme.touch;
+    height: Theme.touch;
+    border-radius: self.height / 2;
+    background: fill;
+    border-width: 1px;
+    border-color: Theme.glass-line;
+    opacity: ta.pressed ? 0.6 : 1;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { root.clicked(); }
+    Icon { source: root.icon; size: 21px; colorize: root.tint; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// The bar at the top. Content scrolls below it; `solid` shows its title once the large one
+// has scrolled away.
+export component NavBar inherits Rectangle {
+    in property <length> top-inset;
+    in property <string> title;
+    in property <string> subtitle;
+    in property <bool> solid: true;
+    // Width kept free on both sides for the buttons.
+    in property <length> side: 60px;
+    height: top-inset + 52px;
+    Rectangle {
+        height: parent.height + 14px;
+        y: 0;
+        opacity: root.solid ? 1 : 0;
+        animate opacity { duration: 180ms; }
+        background: @linear-gradient(180deg, Theme.page 0%, Theme.page 72%, Theme.page.with-alpha(0) 100%);
+    }
+    VerticalLayout {
+        x: root.side;
+        y: root.top-inset;
+        width: parent.width - 2 * root.side;
+        height: 48px;
+        alignment: center;
+        opacity: root.solid ? 1 : 0;
+        animate opacity { duration: 180ms; }
+        Text {
+            text: root.title;
+            font-size: 17px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        if root.subtitle != "": Text {
+            text: root.subtitle;
+            font-size: 12px;
+            color: Theme.muted-text;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+    @children
+}
+
+component LargeTitle inherits VerticalLayout {
+    in property <string> title;
+    in property <string> subtitle;
+    padding-left: 20px;
+    padding-right: 20px;
+    spacing: 1px;
+    Text {
+        text: root.title;
+        font-size: 34px;
+        font-weight: 700;
+        overflow: elide;
+        accessible-role: none;
+    }
+    if root.subtitle != "": Text {
+        text: root.subtitle;
+        font-size: 15px;
+        color: Theme.muted-text;
+        overflow: elide;
+        accessible-role: none;
+    }
+}
+
+component UnreadBadge inherits Rectangle {
+    in property <int> count;
+    width: max(20px, t.preferred-width + 12px);
+    height: 20px;
+    border-radius: 10px;
+    background: Theme.danger;
+    t := Text { text: root.count > 99 ? "99+" : root.count; color: Theme.dark ? black : white; font-size: 13px; font-weight: 600; }
+}
+
+// Rows in a rounded group, under an optional header.
+export component CellGroup inherits VerticalLayout {
+    in property <string> title;
+    in property <brush> fill: Theme.raised;
+    vertical-stretch: 0;
+    padding-left: 16px;
+    padding-right: 16px;
+    if root.title != "": Text {
+        x: 16px;
+        height: 28px;
+        text: "   " + root.title;
+        font-size: 15px;
+        font-weight: 600;
+        color: Theme.muted-text;
+        vertical-alignment: top;
+        overflow: elide;
+    }
+    Rectangle {
+        background: root.fill;
+        border-radius: Theme.cell-radius;
+        clip: true;
+        VerticalLayout { @children }
+    }
+}
+
+// One row of a group. Coloured `tile` behind the icon as in the Settings app.
+export component Cell inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    in property <string> value;
+    in property <bool> has-icon;
+    in property <image> icon;
+    in property <bool> tiled;
+    in property <brush> tile: Theme.accent-fill;
+    in property <brush> tint: Theme.text;
+    in property <bool> chevron;
+    in property <bool> separator: true;
+    in property <bool> active: true;
+    callback clicked();
+    min-height: detail != "" ? 60px : 50px;
+    vertical-stretch: 0;
+    background: ta.pressed ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: title + (value != "" ? ", " + value : "");
+    accessible-action-default => { root.clicked(); }
+    ta := TouchArea { enabled: root.active; clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 14px;
+        spacing: 12px;
+        if root.has-icon: Rectangle {
+            width: 30px;
+            Rectangle {
+                width: 30px;
+                height: 30px;
+                border-radius: 8px;
+                background: root.tiled ? root.tile : transparent;
+                Icon { source: root.icon; size: root.tiled ? 18px : 21px; colorize: root.tiled ? white : root.tint; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 1px;
+            Text { text: root.title; font-size: 17px; color: root.tint; overflow: elide; }
+            if root.detail != "": Text { text: root.detail; font-size: 14px; color: Theme.muted-text; overflow: elide; }
+        }
+        if root.value != "": Text {
+            text: root.value;
+            font-size: 16px;
+            color: Theme.muted-text;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+            overflow: elide;
+        }
+        @children
+        if root.chevron: Rectangle {
+            width: 14px;
+            Icon { source: Icons.chevron-right; size: 16px; colorize: Theme.dim-text; }
+        }
+    }
+    if root.separator: Rectangle {
+        x: root.has-icon ? 58px : 16px;
+        y: parent.height - 1px;
+        width: parent.width - self.x - 16px;
+        height: 1px;
+        background: Theme.border;
+    }
+}
+
+// ---- Bottom of the screen -----------------------------------------------------------------
+
+component TabItem inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> current;
+    in property <int> badge;
+    callback clicked();
+    horizontal-stretch: 1;
+    accessible-role: tab;
+    accessible-label: label + (badge > 0 ? ", " + badge + " unread" : "");
+    accessible-item-selected: current;
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        border-radius: self.height / 2;
+        background: root.current ? Theme.fill : transparent;
+    }
+    Icon { y: 8px; source: root.icon; size: 23px; colorize: root.current ? Theme.accent : Theme.text; }
+    Text {
+        y: 34px;
+        text: root.label;
+        font-size: 11px;
+        font-weight: 600;
+        color: root.current ? Theme.accent : Theme.text;
+        accessible-role: none;
+    }
+    if root.badge > 0: UnreadBadge { x: parent.width / 2 + 5px; y: 3px; count: root.badge; }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+// Channels, chats and server, with search in its own circle.
+export component FloatingTabBar inherits HorizontalLayout {
+    // As `AppWindow.page`: 0 channels, 4 chats, 3 server.
+    in property <int> page;
+    in property <int> unread;
+    callback go(int);
+    callback search();
+    height: 60px;
+    spacing: 10px;
+    Rectangle {
+        horizontal-stretch: 1;
+        border-radius: 30px;
+        background: Theme.glass;
+        border-width: 1px;
+        border-color: Theme.glass-line;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 6px;
+        drop-shadow-color: #00000030;
+        accessible-role: tab-list;
+        HorizontalLayout {
+            padding: 4px;
+            TabItem { icon: Icons.channel; label: "Channels"; current: root.page == 0 || root.page == 2; clicked => { root.go(0); } }
+            TabItem { icon: Icons.chat; label: "Chats"; current: root.page == 4; badge: root.unread; clicked => { root.go(4); } }
+            TabItem { icon: Icons.server; label: "Server"; current: root.page == 3; clicked => { root.go(3); } }
+        }
+    }
+    RoundButton {
+        width: 60px;
+        height: 60px;
+        icon: Icons.search;
+        label: "Search and commands";
+        clicked => { root.search(); }
+    }
+}
+
+// Where we talk, with microphone and sound; like the player above Music's tab bar.
+export component VoiceBar inherits Rectangle {
+    in property <StatusInfo> status;
+    // Push to talk is on: a hold button takes the place of the channel's name.
+    in property <bool> hold-to-talk;
+    callback toggle-mic();
+    callback toggle-speakers();
+    callback push-to-talk(bool);
+    callback stop-whisper();
+    callback show-channel();
+    height: 52px;
+    border-radius: 26px;
+    background: Theme.glass;
+    border-width: 1px;
+    border-color: Theme.glass-line;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: #00000030;
+    accessible-role: groupbox;
+    accessible-label: "Voice";
+    HorizontalLayout {
+        padding: 4px;
+        padding-left: root.hold-to-talk ? 4px : 18px;
+        spacing: 2px;
+        if !root.hold-to-talk: Rectangle {
+            horizontal-stretch: 1;
+            TouchArea { clicked => { root.show-channel(); } }
+            VerticalLayout {
+                alignment: center;
+                Text {
+                    text: status.channel != "" ? status.channel : status.server;
+                    font-size: 15px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                HorizontalLayout {
+                    spacing: 5px;
+                    Rectangle {
+                        width: 7px;
+                        Rectangle {
+                            width: 7px;
+                            height: 7px;
+                            border-radius: 3.5px;
+                            background: status.link == LinkState.connected ? Theme.talking : Theme.warning;
+                        }
+                    }
+                    Text {
+                        text: status.talking ? "Talking" : status.ping >= 0 ? status.link-text + " · " + status.ping + " ms" : status.link-text;
+                        font-size: 12px;
+                        color: Theme.muted-text;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+        }
+        if root.hold-to-talk: Rectangle {
+            horizontal-stretch: 1;
+            border-radius: self.height / 2;
+            background: ptt.pressed ? Theme.talking : Theme.fill;
+            accessible-role: button;
+            accessible-label: "Push to talk";
+            Text {
+                text: ptt.pressed ? "Talking…" : "Hold to talk";
+                font-size: 16px;
+                font-weight: 600;
+                color: ptt.pressed ? #0b1a10 : Theme.text;
+            }
+            ptt := TouchArea { changed pressed => { root.push-to-talk(self.pressed); } }
+        }
+        if status.whisper != "": RoundButton {
+            icon: Icons.ear;
+            label: "Stop whispering to " + status.whisper;
+            tint: Theme.accent;
+            fill: Theme.accent-soft;
+            border-width: 0;
+            clicked => { root.stop-whisper(); }
+        }
+        RoundButton {
+            icon: status.input-muted ? Icons.mic-off : Icons.mic;
+            label: status.input-muted ? "Unmute microphone" : "Mute microphone";
+            tint: status.input-muted ? Theme.danger : Theme.text;
+            fill: status.input-muted ? Theme.danger-soft : transparent;
+            border-width: 0;
+            clicked => { root.toggle-mic(); }
+        }
+        RoundButton {
+            icon: status.output-muted ? Icons.headphones-off : Icons.speaker;
+            label: status.output-muted ? "Unmute sound" : "Mute sound";
+            tint: status.output-muted ? Theme.danger : Theme.text;
+            fill: status.output-muted ? Theme.danger-soft : transparent;
+            border-width: 0;
+            clicked => { root.toggle-speakers(); }
+        }
+    }
+}
+
+// ---- Channels -----------------------------------------------------------------------------
+
+// The server's channel tree as TeamSpeak lays it out (nesting, arrows, spacers), under a
+// large title and the floating bars.
+export component ChannelsPage inherits Rectangle {
+    in property <[TreeItem]> items;
+    in property <string> title;
+    in property <string> subtitle;
+    in property <length> top-inset;
+    // Height of what floats at the bottom.
+    in property <length> bottom-room;
+    in property <string> move-label;
+    in property <bool> move-picking;
+    in-out property <int> selected-index: -1;
+    in property <int> selection-count;
+    in property <bool> whispering;
+    in property <bool> can-pick-files;
+    callback select(int);
+    callback join(int);
+    callback message(int);
+    callback toggle(int);
+    callback action(UserAction, int);
+    pure callback drag-data(int) -> data-transfer;
+    callback client-dropped(data-transfer, int);
+    callback back();
+    background: Theme.page;
+    accessible-role: groupbox;
+    accessible-label: "Channels";
+
+    property <length> head: root.top-inset + 56px + (root.subtitle != "" ? 72px : 52px);
+
+    tree := ChannelTree {
+        touch: true;
+        top-room: root.head;
+        bottom-room: root.bottom-room + 12px;
+        items: root.items;
+        selected-index <=> root.selected-index;
+        move-label: root.move-label;
+        move-picking: root.move-picking;
+        selection-count: root.selection-count;
+        whispering: root.whispering;
+        can-pick-files: root.can-pick-files;
+        select(i) => { root.select(i); }
+        join(id) => { root.join(id); }
+        message(id) => { root.message(id); }
+        toggle(id) => { root.toggle(id); }
+        action(a, id) => { root.action(a, id); }
+        drag-data(id) => { return root.drag-data(id); }
+        client-dropped(d, ch) => { root.client-dropped(d, ch); }
+    }
+    // Scrolls with the list, whose first row keeps the room free.
+    LargeTitle {
+        x: 0;
+        y: root.top-inset + 54px + tree.scrolled;
+        width: parent.width;
+        height: self.preferred-height;
+        title: root.title;
+        subtitle: root.subtitle;
+    }
+    NavBar {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        top-inset: root.top-inset;
+        title: root.move-picking ? "Move " + root.move-label : root.title;
+        subtitle: root.move-picking ? "Tap a channel" : root.subtitle;
+        solid: tree.scrolled < -46px || root.move-picking;
+        RoundButton {
+            x: 16px;
+            y: root.top-inset + 2px;
+            icon: root.move-picking ? Icons.x : Icons.chevron-left;
+            label: root.move-picking ? "Cancel moving" : "Servers";
+            clicked => {
+                if (root.move-picking) { root.action(UserAction.move-cancel, 0); } else { root.back(); }
+            }
+        }
+        RoundButton {
+            x: parent.width - self.width - 16px;
+            y: root.top-inset + 2px;
+            icon: Icons.plus;
+            label: "New channel";
+            clicked => { root.action(UserAction.create-channel, 0); }
+        }
+    }
+}
+
+// ---- Chats --------------------------------------------------------------------------------
+
+// A page whose content scrolls under a large title.
+export component ScrollPage inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <length> top-inset;
+    in property <length> bottom-room;
+    background: Theme.page;
+    flick := Flickable {
+        content-width: self.width;
+        content-height: max(self.height, body.preferred-height);
+        body := VerticalLayout {
+            width: flick.width;
+            alignment: start;
+            padding-top: root.top-inset + 54px;
+            padding-bottom: root.bottom-room + 12px;
+            spacing: 24px;
+            LargeTitle { title: root.title; subtitle: root.subtitle; }
+            @children
+        }
+    }
+    NavBar {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        top-inset: root.top-inset;
+        title: root.title;
+        subtitle: "";
+        solid: flick.content-y < -46px;
+    }
+}
+
+export component ChatsPage inherits ScrollPage {
+    in property <[ChatTab]> chats;
+    callback open(int);
+    callback close(int);
+    title: "Chats";
+    CellGroup {
+        for c[i] in root.chats: Cell {
+            title: c.title;
+            detail: c.offline ? "Offline" : c.kind == ChatTabKind.server ? "Everyone on this server" : c.kind == ChatTabKind.channel ? "Your channel" : "Private chat";
+            has-icon: true;
+            tiled: true;
+            tile: c.kind == ChatTabKind.private ? c.avatar-color : c.kind == ChatTabKind.server ? #5e5ce6 : Theme.accent-fill;
+            icon: c.kind == ChatTabKind.server ? Icons.server : Icons.chat;
+            chevron: !c.closable;
+            separator: i + 1 < root.chats.length;
+            clicked => { root.open(c.index); }
+            if c.unread > 0: Rectangle {
+                width: unread.width;
+                unread := UnreadBadge { count: c.unread; }
+            }
+            if c.closable: Rectangle {
+                width: 36px;
+                accessible-role: button;
+                accessible-label: "Close chat with " + c.title;
+                accessible-action-default => { root.close(c.index); }
+                Icon { source: Icons.x; size: 17px; colorize: Theme.dim-text; }
+                TouchArea { clicked => { root.close(c.index); } }
+            }
+        }
+    }
+}
+
+// ---- Details ------------------------------------------------------------------------------
+
+// A round action under a name, as on a contact card.
+component QuickAction inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> on;
+    in property <brush> fill: Theme.fill;
+    callback clicked();
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    height: 62px;
+    border-radius: 18px;
+    background: on ? Theme.accent-fill : fill;
+    opacity: ta.pressed ? 0.6 : 1;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { root.clicked(); }
+    Icon { y: 11px; source: root.icon; size: 21px; colorize: root.on ? white : Theme.accent; }
+    Text { y: 38px; text: root.label; font-size: 12px; font-weight: 500; color: root.on ? white : Theme.accent; accessible-role: none; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// What the selected channel or user is and what can be done with it, or the server's own
+// facts with nothing selected.
+export component DetailsBody inherits VerticalLayout {
+    in property <DetailsInfo> info;
+    // Cells are a step lighter on a sheet than on a page.
+    in property <brush> cell: Theme.raised;
+    callback message(int);
+    callback action(UserAction, int);
+    callback select-client(int);
+    callback link-clicked(string);
+    callback volume-changed(int, float);
+    property <bool> other: info.kind == DetailsKind.client && !info.is-self;
+    property <bool> me: info.kind == DetailsKind.client && info.is-self;
+    property <bool> channel: info.kind == DetailsKind.channel;
+    alignment: start;
+    spacing: 22px;
+
+    if root.info.kind != DetailsKind.none: VerticalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        spacing: 4px;
+        Rectangle {
+            height: 84px;
+            if !root.channel: Avatar {
+                y: 2px;
+                size: 76px;
+                initial: info.initial;
+                fill: info.avatar-color;
+                talking: info.talking;
+                image: info.avatar;
+                has-image: info.has-avatar;
+            }
+            if root.channel: Rectangle {
+                y: 2px;
+                width: 76px;
+                height: 76px;
+                border-radius: 38px;
+                background: Theme.accent-fill;
+                Icon { source: info.has-password ? Icons.lock : Icons.channel-filled; size: 34px; colorize: white; }
+            }
+        }
+        Text { text: info.heading; font-size: 24px; font-weight: 700; horizontal-alignment: center; wrap: word-wrap; }
+        Text {
+            text: info.subtitle + (info.input-muted ? " · Mic off" : "") + (info.output-muted ? " · Sound off" : "") + (info.recording ? " · Recording" : "");
+            font-size: 15px;
+            color: info.talking ? Theme.talking-text : Theme.muted-text;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        if info.topic != "": Text { text: info.topic; font-size: 15px; color: Theme.muted-text; horizontal-alignment: center; wrap: word-wrap; }
+    }
+
+    if root.other: HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 8px;
+        QuickAction { fill: root.cell; icon: Icons.chat; label: "Message"; clicked => { root.message(info.id); } }
+        QuickAction { fill: root.cell; icon: Icons.zap; label: "Poke"; clicked => { root.action(UserAction.poke, info.id); } }
+        QuickAction { fill: root.cell; icon: Icons.ear; label: "Whisper"; on: info.whispered; clicked => { root.action(info.whispered ? UserAction.unwhisper : UserAction.whisper, info.id); } }
+        QuickAction { fill: root.cell; icon: Icons.speaker-off; label: "Mute"; on: info.local-muted; clicked => { root.action(info.local-muted ? UserAction.unmute-local : UserAction.mute-local, info.id); } }
+    }
+    if root.channel: HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 8px;
+        if !info.is-current: QuickAction { icon: Icons.headphones; label: "Join"; on: true; clicked => { root.action(UserAction.join, info.id); } }
+        QuickAction { fill: root.cell; icon: Icons.folder; label: "Files"; clicked => { root.action(UserAction.browse-files, info.id); } }
+        QuickAction { fill: root.cell; icon: Icons.ear; label: "Whisper"; on: info.whispered; clicked => { root.action(info.whispered ? UserAction.unwhisper-channel : UserAction.whisper-channel, info.id); } }
+    }
+
+    if root.other: CellGroup {
+        title: "Volume for you";
+        fill: root.cell;
+        HorizontalLayout {
+            height: 52px;
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 12px;
+            Rectangle { width: 20px; Icon { source: Icons.speaker; size: 20px; colorize: Theme.muted-text; } }
+            volume := Slider {
+                // Dragging ends the binding; set the value again for the next user.
+                property <int> client: root.info.id;
+                property <float> wanted: root.info.volume;
+                changed client => { self.value = root.info.volume; }
+                changed wanted => { self.value = root.info.volume; }
+                horizontal-stretch: 1;
+                minimum: 0;
+                maximum: 200;
+                value: info.volume;
+                accessible-label: "Volume for " + info.heading;
+                changed(v) => { root.volume-changed(info.id, v); }
+            }
+            Text { width: 48px; text: Math.round(volume.value) + " %"; font-size: 15px; color: Theme.muted-text; vertical-alignment: center; horizontal-alignment: right; }
+        }
+    }
+
+    if info.has-description: CellGroup {
+        title: info.description-title == "" ? "Description" : info.kind == DetailsKind.none ? "Welcome" : "Description";
+        fill: root.cell;
+        HorizontalLayout {
+            padding: 16px;
+            StyledText {
+                horizontal-stretch: 1;
+                text: info.description;
+                default-color: Theme.text;
+                link-color: Theme.link;
+                link-clicked(u) => { root.link-clicked(u); }
+            }
+        }
+    }
+
+    if info.members.length > 0: CellGroup {
+        title: info.members.length == 1 ? "1 person here" : info.members.length + " people here";
+        fill: root.cell;
+        for m[i] in info.members: Rectangle {
+            height: 50px;
+            background: member-ta.pressed ? Theme.hover : transparent;
+            accessible-role: button;
+            accessible-label: m.name + (m.talking ? ", talking" : m.away ? ", away" : "");
+            accessible-action-default => { root.select-client(m.id); }
+            member-ta := TouchArea { clicked => { root.select-client(m.id); } }
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 12px;
+                Rectangle { width: 30px; Avatar { size: 30px; initial: m.initial; fill: m.color; talking: m.talking; image: m.avatar; has-image: m.has-avatar; } }
+                Text { text: m.name; font-size: 17px; font-weight: m.is-self ? 600 : 400; color: m.away ? Theme.muted-text : Theme.text; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                if m.away: Rectangle { width: 17px; Icon { source: Icons.moon; size: 17px; colorize: Theme.warning; } }
+                if m.muted: Rectangle { width: 17px; Icon { source: Icons.mic-off; size: 17px; colorize: Theme.danger; } }
+            }
+            if i + 1 < info.members.length: Rectangle { x: 58px; y: parent.height - 1px; width: parent.width - 58px; height: 1px; background: Theme.border; }
+        }
+    }
+
+    if root.other: CellGroup {
+        fill: root.cell;
+        Cell { title: "Move to My Channel"; has-icon: true; icon: Icons.arrow-down; clicked => { root.action(UserAction.move-to-my-channel, info.id); } }
+        Cell { title: "Move to…"; has-icon: true; icon: Icons.external-link; clicked => { root.action(UserAction.move-to, info.id); } }
+        Cell { title: "Groups"; has-icon: true; icon: Icons.server; chevron: true; clicked => { root.action(UserAction.client-groups, info.id); } }
+        Cell { title: "Permissions"; has-icon: true; icon: Icons.shield; chevron: true; clicked => { root.action(UserAction.client-permissions, info.id); } }
+        Cell { title: "Edit Description"; has-icon: true; icon: Icons.pencil; separator: false; clicked => { root.action(UserAction.edit-client-description, info.id); } }
+    }
+    if root.me: CellGroup {
+        fill: root.cell;
+        Cell { title: "My Groups"; has-icon: true; icon: Icons.server; chevron: true; clicked => { root.action(UserAction.client-groups, info.id); } }
+        Cell { title: "My Permissions"; has-icon: true; icon: Icons.shield; chevron: true; clicked => { root.action(UserAction.client-permissions, info.id); } }
+        Cell { title: info.has-description ? "Edit Description" : "Add Description"; has-icon: true; icon: Icons.pencil; separator: info.has-avatar; clicked => { root.action(UserAction.edit-description, info.id); } }
+        if info.has-avatar: Cell { title: "Remove Avatar"; tint: Theme.danger; has-icon: true; icon: Icons.trash; separator: false; clicked => { root.action(UserAction.remove-avatar, info.id); } }
+    }
+    if root.channel: CellGroup {
+        fill: root.cell;
+        Cell { title: "Edit Channel"; has-icon: true; icon: Icons.pencil; clicked => { root.action(UserAction.edit-channel, info.id); } }
+        Cell { title: "Create Sub-channel"; has-icon: true; icon: Icons.plus; clicked => { root.action(UserAction.create-channel, info.id); } }
+        Cell { title: "Permissions"; has-icon: true; icon: Icons.shield; chevron: true; separator: false; clicked => { root.action(UserAction.channel-permissions, info.id); } }
+    }
+
+    for group in [{ title: "Details", facts: info.facts }, { title: "Connection", facts: info.connection }]: VerticalLayout {
+        if group.facts.length > 0: CellGroup {
+            title: group.title;
+            fill: root.cell;
+            for f[i] in group.facts: Rectangle {
+                accessible-role: text;
+                accessible-label: f.label + ": " + f.value;
+                HorizontalLayout {
+                    padding: 14px;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    spacing: 16px;
+                    Text { text: f.label; font-size: 16px; accessible-role: none; }
+                    Text { text: f.value; font-size: 16px; color: Theme.muted-text; horizontal-stretch: 1; horizontal-alignment: right; wrap: word-wrap; accessible-role: none; }
+                }
+                if i + 1 < group.facts.length: Rectangle { x: 16px; y: parent.height - 1px; width: parent.width - 32px; height: 1px; background: Theme.border; }
+            }
+        }
+    }
+
+    if root.other: CellGroup {
+        fill: root.cell;
+        Cell { title: "Kick from Channel…"; tint: Theme.danger; clicked => { root.action(UserAction.kick-channel, info.id); } }
+        Cell { title: "Kick from Server…"; tint: Theme.danger; clicked => { root.action(UserAction.kick-server, info.id); } }
+        Cell { title: "Ban…"; tint: Theme.danger; separator: false; clicked => { root.action(UserAction.ban, info.id); } }
+    }
+    if root.channel: CellGroup {
+        fill: root.cell;
+        Cell { title: "Delete Channel…"; tint: Theme.danger; separator: false; clicked => { root.action(UserAction.delete-channel, info.id); } }
+    }
+}
+
+// Details of a channel or user as a sheet over the channels. Drag the top down to close it,
+// up to make it taller.
+export component DetailsSheet inherits Rectangle {
+    in property <DetailsInfo> info;
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    callback closed();
+    callback message(int);
+    callback action(UserAction, int);
+    callback select-client(int);
+    callback link-clicked(string);
+    callback volume-changed(int, float);
+
+    property <bool> up;
+    property <bool> tall;
+    property <length> drag;
+    property <length> full: root.height - root.top-inset - 10px;
+    property <length> resting: root.tall ? root.full : root.full * 0.64;
+    init => { root.up = true; }
+    function dismiss() {
+        root.up = false;
+        gone.running = true;
+    }
+    gone := Timer {
+        interval: 260ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.closed();
+        }
+    }
+
+    Rectangle {
+        background: #000;
+        opacity: root.up ? 0.4 : 0;
+        animate opacity { duration: 260ms; }
+        TouchArea { clicked => { root.dismiss(); } }
+    }
+    panel := Rectangle {
+        property <length> shown: root.up ? root.resting : 0px;
+        animate shown { duration: 340ms; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+        y: root.height - self.shown + max(root.drag, self.shown - root.full);
+        height: root.full;
+        border-top-left-radius: 34px;
+        border-top-right-radius: 34px;
+        background: Theme.dark ? #1c1c1e : #f2f2f7;
+        clip: true;
+        accessible-role: groupbox;
+        accessible-label: "Details";
+        TouchArea { }
+        flick := Flickable {
+            y: 26px;
+            width: parent.width;
+            // Only what is on screen, so the end can be reached at half height too.
+            height: max(0px, min(root.resting, root.full) - 26px);
+            content-width: self.width;
+            content-height: max(self.height, body.preferred-height);
+            body := VerticalLayout {
+                width: flick.width;
+                padding-bottom: root.bottom-inset + 20px;
+                DetailsBody {
+                    info: root.info;
+                    cell: Theme.dark ? #2c2c2e : #ffffff;
+                    message(id) => { root.message(id); }
+                    action(a, id) => {
+                        root.action(a, id);
+                        // The channels are needed for these.
+                        if (a == UserAction.move-to || a == UserAction.join) { root.dismiss(); }
+                    }
+                    select-client(id) => { root.select-client(id); flick.content-y = 0; }
+                    link-clicked(u) => { root.link-clicked(u); }
+                    volume-changed(id, v) => { root.volume-changed(id, v); }
+                }
+            }
+        }
+        // Grabber.
+        Rectangle {
+            y: 0;
+            height: 30px;
+            Rectangle { y: 7px; width: 38px; height: 5px; border-radius: 2.5px; background: Theme.border-strong; }
+            grab := TouchArea {
+                accessible-role: button;
+                accessible-label: "Close details";
+                accessible-action-default => { root.dismiss(); }
+                moved => { root.drag += self.mouse-y - self.pressed-y; }
+                changed pressed => {
+                    if (!self.pressed) {
+                        if (root.drag > 90px) {
+                            if (root.tall && root.drag < root.full * 0.45) { root.tall = false; } else { root.dismiss(); }
+                        } else if (root.drag < -40px) {
+                            root.tall = true;
+                        }
+                        root.drag = 0;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ServerPage inherits ScrollPage {
+    in property <DetailsInfo> info;
+    in property <ServerHeader> server;
+    callback action(UserAction, int);
+    callback link-clicked(string);
+    callback open-settings();
+    callback show-about();
+    callback disconnect();
+    title: root.server.name != "" ? root.server.name : "Server";
+    subtitle: root.server.online + (root.server.online != "" && root.server.address != "" ? " · " : "") + root.server.address;
+    if root.server.has-banner: VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        Rectangle {
+            height: clamp((root.width - 32px) * root.server.banner-ratio, 48px, 170px);
+            border-radius: Theme.cell-radius;
+            clip: true;
+            Image { width: parent.width; height: parent.height; source: root.server.banner; image-fit: cover; accessible-role: image; accessible-label: "Banner of " + root.server.name; }
+            TouchArea { enabled: root.server.banner-url != ""; clicked => { root.link-clicked(root.server.banner-url); } }
+        }
+    }
+    CellGroup {
+        Cell { title: "Groups and Permissions"; has-icon: true; tiled: true; tile: #5e5ce6; icon: Icons.shield; chevron: true; clicked => { root.action(UserAction.manage-groups, 0); } }
+        Cell { title: "Bans"; has-icon: true; tiled: true; tile: #d70015; icon: Icons.lock; chevron: true; separator: false; clicked => { root.action(UserAction.manage-bans, 0); } }
+    }
+    if root.info.kind == DetailsKind.none: DetailsBody {
+        info: root.info;
+        link-clicked(u) => { root.link-clicked(u); }
+    }
+    CellGroup {
+        Cell { title: "Settings"; has-icon: true; tiled: true; tile: #8e8e93; icon: Icons.settings; chevron: true; clicked => { root.open-settings(); } }
+        Cell { title: "About Teas"; has-icon: true; tiled: true; icon: Icons.chat; chevron: true; separator: false; clicked => { root.show-about(); } }
+    }
+    CellGroup {
+        Cell { title: "Disconnect"; tint: Theme.danger; separator: false; clicked => { root.disconnect(); } }
+    }
+}
+
+// ---- Servers (start) ----------------------------------------------------------------------
+
+export component ServersPage inherits ScrollPage {
+    in property <[BookmarkSection]> sections;
+    in property <int> bookmark-count;
+    in property <AccountState> account;
+    in property <[string]> recent;
+    in property <[ServerTab]> connected;
+    in property <string> notice;
+    in-out property <string> address;
+    in-out property <string> nickname;
+    callback quick-connect(string, string, string);
+    callback connect-bookmark(int);
+    callback edit-bookmark(int);
+    callback new-bookmark(string);
+    callback connect-recent(string);
+    callback open-settings();
+    callback open-account();
+    callback sync-account();
+    callback select-tab(int);
+    callback close-tab(int);
+    title: "Servers";
+
+    function submit() {
+        if (root.address != "") { root.quick-connect(root.address, root.nickname, pw.text); }
+    }
+
+    if root.notice != "": CellGroup {
+        fill: Theme.danger-soft;
+        HorizontalLayout { padding: 16px; Text { text: root.notice; font-size: 15px; color: Theme.danger; wrap: word-wrap; } }
+    }
+    if root.connected.length > 0: CellGroup {
+        title: "Connected";
+        for t[i] in root.connected: Cell {
+            title: t.label;
+            detail: t.link == LinkState.connected ? "Connected" : t.link == LinkState.failed ? "Failed" : t.link == LinkState.offline ? "Offline" : "Connecting…";
+            has-icon: true;
+            tiled: true;
+            tile: t.link == LinkState.connected ? #248a3d : #8e8e93;
+            icon: Icons.headphones;
+            separator: i + 1 < root.connected.length;
+            clicked => { root.select-tab(t.id); }
+            if t.unread > 0: Rectangle { width: unread.width; unread := UnreadBadge { count: t.unread; } }
+            Rectangle {
+                width: 36px;
+                accessible-role: button;
+                accessible-label: "Disconnect from " + t.label;
+                accessible-action-default => { root.close-tab(t.id); }
+                Icon { source: Icons.x; size: 18px; colorize: Theme.dim-text; }
+                TouchArea { clicked => { root.close-tab(t.id); } }
+            }
+        }
+    }
+    for section[s] in root.sections: VerticalLayout {
+        if section.items.length > 0: CellGroup {
+            title: section.folder != "" ? section.folder : "Bookmarks";
+            for b[i] in section.items: Cell {
+                title: b.name;
+                detail: b.address;
+                separator: i + 1 < section.items.length;
+                has-icon: true;
+                tiled: true;
+                tile: b.color;
+                icon: b.has-password ? Icons.lock : Icons.server;
+                clicked => { root.connect-bookmark(b.id); }
+                if b.synced: Rectangle { width: 17px; Icon { source: Icons.cloud; size: 17px; colorize: Theme.dim-text; } }
+                Rectangle {
+                    width: 40px;
+                    accessible-role: button;
+                    accessible-label: "Edit " + b.name;
+                    accessible-action-default => { root.edit-bookmark(b.id); }
+                    Icon { source: Icons.pencil; size: 19px; colorize: Theme.accent; }
+                    TouchArea { clicked => { root.edit-bookmark(b.id); } }
+                }
+            }
+        }
+    }
+    if root.recent.length > 0: CellGroup {
+        title: "Recent";
+        for a[i] in root.recent: Cell {
+            title: a;
+            separator: i + 1 < root.recent.length;
+            clicked => { root.connect-recent(a); }
+            Rectangle {
+                width: 40px;
+                accessible-role: button;
+                accessible-label: "Save " + a + " as bookmark";
+                accessible-action-default => { root.new-bookmark(a); }
+                Icon { source: Icons.plus; size: 21px; colorize: Theme.accent; }
+                TouchArea { clicked => { root.new-bookmark(a); } }
+            }
+        }
+    }
+    CellGroup {
+        title: "Quick Connect";
+        VerticalLayout {
+            padding: 12px;
+            spacing: 10px;
+            Field { touch: true; placeholder: "Server address"; text <=> root.address; accepted => { root.submit(); } }
+            Field { touch: true; placeholder: "Nickname"; text <=> root.nickname; accepted => { root.submit(); } }
+            pw := Field { touch: true; password: true; placeholder: "Server password (optional)"; accepted => { root.submit(); } }
+            PushButton { touch: true; primary: true; text: "Connect"; enabled: root.address != ""; clicked => { root.submit(); } }
+        }
+    }
+    CellGroup {
+        Cell {
+            title: "myTeamSpeak";
+            detail: root.account.busy ? "Syncing…" : root.account.status != "" ? root.account.status : root.account.signed-in ? root.account.email : "Sign in to sync bookmarks and identities";
+            has-icon: true;
+            tiled: true;
+            icon: Icons.cloud;
+            chevron: !root.account.signed-in;
+            separator: false;
+            clicked => { if (root.account.signed-in) { root.sync-account(); } else { root.open-account(); } }
+            if root.account.signed-in: Rectangle { width: 22px; Icon { source: Icons.refresh; size: 20px; colorize: Theme.accent; } }
+        }
+    }
+}

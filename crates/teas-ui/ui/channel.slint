@@ -1,7 +1,7 @@
 // The channel editor: create a channel or change one.
 import { CheckBox, ComboBox, Slider } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Field, MultiLineField, PushButton } from "widgets.slint";
+import { Field, MultiLineField, PushButton, MenuPicker } from "widgets.slint";
 
 export component ChannelEditor inherits VerticalLayout {
     in property <bool> is-new;
@@ -84,10 +84,17 @@ export component ChannelEditor inherits VerticalLayout {
             horizontal-stretch: 1;
             spacing: 6px;
             Text { text: "Lifetime"; font-weight: 600; }
-            ComboBox {
+            if !Theme.native: ComboBox {
                 model: ["Temporary", "Semi-permanent", "Permanent"];
                 current-index <=> root.lifetime;
                 accessible-label: "Lifetime";
+            }
+            if Theme.native: MenuPicker {
+                filled: true;
+                model: ["Temporary", "Semi-permanent", "Permanent"];
+                current: root.lifetime;
+                label: "Lifetime";
+                chosen(i, v) => { root.lifetime = i; }
             }
         }
         Field {

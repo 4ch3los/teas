@@ -1,9 +1,10 @@
-import { ComboBox, Slider, Switch, ScrollView } from "std-widgets.slint";
+import { ComboBox, Slider, ScrollView } from "std-widgets.slint";
 import { SettingsData, IdentityItem, AccountState, SoundEventItem, UpdateState } from "types.slint";
 import { IdentitiesPage } from "identities.slint";
 import { AccountPage } from "account.slint";
 import { Theme, Icons } from "theme.slint";
-import { Field, PushButton, Icon } from "widgets.slint";
+import { Cell, CellGroup, NavBar, RoundButton } from "ios.slint";
+import { Field, PushButton, MenuPicker, Icon, Toggle, Segmented } from "widgets.slint";
 
 // Live microphone level with the voice activation threshold, -70 dB (left) to 0 dB.
 export component LevelMeter inherits Rectangle {
@@ -113,9 +114,9 @@ component Group inherits VerticalLayout {
         color: Theme.muted-text;
     }
     Rectangle {
-        border-radius: 12px;
+        border-radius: Theme.native ? Theme.cell-radius : 12px;
         background: Theme.raised;
-        border-width: 1px;
+        border-width: Theme.native ? 0px : 1px;
         border-color: Theme.border;
         VerticalLayout { @children }
     }
@@ -138,10 +139,20 @@ export component MicTest inherits VerticalLayout {
 
     spacing: 12px;
     Text { text: "Microphone"; font-weight: 600; }
-    ComboBox {
+    if !Theme.native: ComboBox {
         model: root.input-devices;
         current-value: root.data.input-device;
         selected(v) => {
+            root.data.input-device = v;
+            root.changed();
+        }
+    }
+    if Theme.native: MenuPicker {
+        filled: true;
+        model: root.input-devices;
+        value: root.data.input-device;
+        label: "Microphone";
+        chosen(i, v) => {
             root.data.input-device = v;
             root.changed();
         }
@@ -200,17 +211,13 @@ export component MicTest inherits VerticalLayout {
         }
     }
     Text { text: "How you talk"; font-weight: 600; }
-    HorizontalLayout {
-        spacing: 6px;
-        for label[i] in ["Voice activation", "Push to talk", "Always on"]: PushButton {
-            horizontal-stretch: 1;
-            text: label;
-            primary: root.data.activation == i;
-            touch: root.touch;
-            clicked => {
-                root.data.activation = i;
-                root.changed();
-            }
+    Segmented {
+        choices: ["Voice activation", "Push to talk", "Always on"];
+        current: root.data.activation;
+        touch: root.touch;
+        chosen(i) => {
+            root.data.activation = i;
+            root.changed();
         }
     }
     Text {
@@ -287,6 +294,12 @@ export component SettingsView inherits Rectangle {
     accessible-label: "Settings";
 
     property <[string]> pages: ["General", "Audio", "Hotkeys", "Notifications", "Identities", "Account", "Privacy"];
+    // The iOS look starts with the list of sections and goes into one from there.
+    property <bool> inside;
+    property <int> watched: root.page;
+    changed watched => { root.inside = true; }
+    // Opened straight at a section other than the usual first one, such as the account.
+    init => { root.inside = root.page != 1; }
 
     HorizontalLayout {
         // Sections: a sidebar on desktop.
@@ -334,7 +347,59 @@ export component SettingsView inherits Rectangle {
         VerticalLayout {
             horizontal-stretch: 1;
             // Sections as chips on phones, with a Done button.
-            if root.touch: HorizontalLayout {
+            if Theme.native: NavBar {
+                title: root.inside ? root.pages[root.page] : "Settings";
+                if root.inside: RoundButton {
+                    x: 16px;
+                    y: 2px;
+                    icon: Icons.chevron-left;
+                    label: "Settings";
+                    clicked => { root.inside = false; }
+                }
+                RoundButton {
+                    x: parent.width - self.width - 16px;
+                    y: 2px;
+                    icon: Icons.x;
+                    label: "Done";
+                    clicked => { root.close(); }
+                }
+            }
+            if Theme.native && !root.inside: Flickable {
+                vertical-stretch: 1;
+                content-width: self.width;
+                content-height: max(self.height, sections.preferred-height);
+                sections := VerticalLayout {
+                    alignment: start;
+                    padding-top: 12px;
+                    CellGroup {
+                        for s[i] in [
+                            { icon: Icons.settings, tile: #8e8e93 },
+                            { icon: Icons.mic, tile: #ff375f },
+                            { icon: Icons.zap, tile: #ff9f0a },
+                            { icon: Icons.speaker, tile: #d70015 },
+                            { icon: Icons.shield, tile: #5e5ce6 },
+                            { icon: Icons.cloud, tile: #2f5fe0 },
+                            { icon: Icons.lock, tile: #248a3d },
+                        ]: VerticalLayout {
+                            // Shortcuts exist only on desktop.
+                            if i != 2 || root.hotkeys-available: Cell {
+                                title: root.pages[i];
+                                has-icon: true;
+                                tiled: true;
+                                tile: s.tile;
+                                icon: s.icon;
+                                chevron: true;
+                                separator: i != 6;
+                                clicked => {
+                                    root.page = i;
+                                    root.inside = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if root.touch && !Theme.native: HorizontalLayout {
                 padding: 12px;
                 spacing: 6px;
                 // Scrolls sideways when the chips do not fit.
@@ -377,6 +442,8 @@ export component SettingsView inherits Rectangle {
             }
 
             sv := ScrollView {
+                visible: !Theme.native || root.inside;
+                vertical-scrollbar-policy: Theme.native ? ScrollBarPolicy.always-off : ScrollBarPolicy.as-needed;
                 vertical-stretch: 1;
                 content-width: self.visible-width;
                 content-height: body.preferred-height;
@@ -414,16 +481,14 @@ export component SettingsView inherits Rectangle {
                         title: "APPEARANCE";
                         Row {
                             label: "Theme";
-                            HorizontalLayout {
-                                spacing: 6px;
-                                for t[i] in ["System", "Light", "Dark"]: PushButton {
-                                    text: t;
-                                    primary: root.data.theme == i;
-                                    touch: root.touch;
-                                    clicked => {
-                                        root.data.theme = i;
-                                        root.changed();
-                                    }
+                            Segmented {
+                                width: self.preferred-width;
+                                choices: ["System", "Light", "Dark"];
+                                current: root.data.theme;
+                                touch: root.touch;
+                                chosen(i) => {
+                                    root.data.theme = i;
+                                    root.changed();
                                 }
                             }
                         }
@@ -540,7 +605,7 @@ export component SettingsView inherits Rectangle {
                         Row {
                             label: "Encrypt uploads end-to-end";
                             hint: "Encrypts images on this device; the key stays in the link fragment. Inline previews will not show.";
-                            Switch {
+                            Toggle {
                                 checked: root.data.scot-encrypt;
                                 toggled => {
                                     root.data.scot-encrypt = self.checked;
@@ -624,7 +689,7 @@ export component SettingsView inherits Rectangle {
                         Line { }
                         Row {
                             label: "Check automatically on start";
-                            Switch {
+                            Toggle {
                                 checked: root.data.update-check-on-start;
                                 toggled => {
                                     root.data.update-check-on-start = self.checked;
@@ -639,7 +704,7 @@ export component SettingsView inherits Rectangle {
                         Row {
                             label: "Show link previews";
                             hint: "Loads linked pages and pictures to show their title and picture under messages. The sites see your address. Addresses on this device or your network are never loaded.";
-                            Switch {
+                            Toggle {
                                 checked: root.data.link-previews;
                                 toggled => {
                                     root.data.link-previews = self.checked;
@@ -653,7 +718,7 @@ export component SettingsView inherits Rectangle {
                         Row {
                             label: "Keep message history";
                             hint: "Stored on this device only, and searchable. Applies from the next start.";
-                            Switch {
+                            Toggle {
                                 checked: root.data.store-history;
                                 toggled => {
                                     root.data.store-history = self.checked;
@@ -689,7 +754,7 @@ export component SettingsView inherits Rectangle {
                         Row {
                             label: "Noise suppression";
                             hint: "Removes steady background noise like fans and keyboards.";
-                            Switch {
+                            Toggle {
                                 checked: root.data.noise-suppression;
                                 toggled => {
                                     root.data.noise-suppression = self.checked;
@@ -718,11 +783,21 @@ export component SettingsView inherits Rectangle {
                         title: "OUTPUT";
                         Row {
                             label: "Speakers";
-                            ComboBox {
+                            if !Theme.native: ComboBox {
                                 width: root.touch ? 170px : 260px;
                                 model: root.output-devices;
                                 current-value: root.data.output-device;
                                 selected(v) => {
+                                    root.data.output-device = v;
+                                    root.changed();
+                                }
+                            }
+                            if Theme.native: MenuPicker {
+                                width: 150px;
+                                model: root.output-devices;
+                                value: root.data.output-device;
+                                label: "Output device";
+                                chosen(i, v) => {
                                     root.data.output-device = v;
                                     root.changed();
                                 }
@@ -748,8 +823,8 @@ export component SettingsView inherits Rectangle {
                         Row {
                             label: "Even out voices";
                             hint: "Makes quiet people louder and loud people quieter, so everyone sounds about the same. Works on top of each person's own volume.";
-                            Switch {
-                                accessible-label: "Even out voices";
+                            Toggle {
+                                label: "Even out voices";
                                 checked: root.data.even-out-voices;
                                 toggled => {
                                     root.data.even-out-voices = self.checked;
@@ -843,7 +918,7 @@ export component SettingsView inherits Rectangle {
                         title: "SHOW A NOTIFICATION FOR";
                         Row {
                             label: "Pokes";
-                            Switch {
+                            Toggle {
                                 checked: root.data.notify-pokes;
                                 toggled => {
                                     root.data.notify-pokes = self.checked;
@@ -855,7 +930,7 @@ export component SettingsView inherits Rectangle {
                         Row {
                             label: "Private messages";
                             hint: "Unless the chat is open in front of you.";
-                            Switch {
+                            Toggle {
                                 checked: root.data.notify-private;
                                 toggled => {
                                     root.data.notify-private = self.checked;
@@ -867,7 +942,7 @@ export component SettingsView inherits Rectangle {
                         Row {
                             label: "Mentions";
                             hint: "Channel and server messages that contain your nickname.";
-                            Switch {
+                            Toggle {
                                 checked: root.data.notify-mentions;
                                 toggled => {
                                     root.data.notify-mentions = self.checked;
@@ -881,12 +956,22 @@ export component SettingsView inherits Rectangle {
                         Row {
                             label: "Sound pack";
                             hint: root.sound-note != "" ? root.sound-note : "Teas sounds, spoken lines, a TeamSpeak 3 pack or a sound theme.";
-                            ComboBox {
+                            if !Theme.native: ComboBox {
                                 width: root.touch ? 170px : 260px;
                                 model: root.sound-packs;
                                 current-index: root.data.sound-pack;
                                 selected => {
                                     root.data.sound-pack = self.current-index;
+                                    root.changed();
+                                }
+                            }
+                            if Theme.native: MenuPicker {
+                                width: 150px;
+                                model: root.sound-packs;
+                                current: root.data.sound-pack;
+                                label: "Sound pack";
+                                chosen(i, v) => {
+                                    root.data.sound-pack = i;
                                     root.changed();
                                 }
                             }
@@ -925,7 +1010,7 @@ export component SettingsView inherits Rectangle {
                             if i > 0: Line { }
                             Row {
                                 label: e.label;
-                                Switch {
+                                Toggle {
                                     checked: e.on;
                                     toggled => { root.sound-event-toggled(e.name, self.checked); }
                                 }
