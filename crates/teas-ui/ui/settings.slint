@@ -279,6 +279,7 @@ export component SettingsView inherits Rectangle {
     in property <bool> scot-busy;
     in property <string> scot-status;
     in property <bool> scot-failed;
+    in property <bool> scot-can-pick;
     callback scot-save-token(string);
     callback scot-clear-token();
     callback scot-test(string);
@@ -514,7 +515,9 @@ export component SettingsView inherits Rectangle {
                         title: "IMAGE SHARING";
                         Row {
                             label: "scot server";
-                            hint: "Drop images onto a chat, or paste images and videos into it, to upload them to your scot server and share the link. Leave empty to turn off.";
+                            hint: root.scot-can-pick
+                                ? "Tap + in a chat, or paste images, to upload photos, videos and files to your scot server and share the link. Leave empty to turn off."
+                                : "Drop images onto a chat, or paste images and videos into it, to upload them to your scot server and share the link. Leave empty to turn off.";
                             Field {
                                 width: root.touch ? 160px : 240px;
                                 text: root.data.scot-server;

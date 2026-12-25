@@ -3,7 +3,8 @@
 //! When a scot server URL and API token are configured in Settings → General, dropping
 //! images onto the chat uploads them to scot in the background and sends the resulting link
 //! to the active chat. Other dropped files keep uploading to the channel's TeamSpeak files.
-//! Images and videos pasted into the message field are shared the same way.
+//! Images and videos pasted into the message field (or picked via `+` on iOS) are shared
+//! the same way.
 
 use std::io::Cursor;
 use std::path::PathBuf;
@@ -13,6 +14,47 @@ use teas_client::scot::{self, UploadOptions};
 use teas_client::{Action, MessageTarget};
 
 use crate::{AppWindow, Backend, Ui, bbcode, with_ui};
+
+/// A temporary file that removes itself from disk when dropped.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+pub(crate) struct TempMediaFile(PathBuf);
+
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+impl TempMediaFile {
+	pub(crate) fn new(path: PathBuf) -> Self {
+		Self(path)
+	}
+
+	fn path(&self) -> &std::path::Path {
+		&self.0
+	}
+}
+
+impl Drop for TempMediaFile {
+	fn drop(&mut self) {
+		let _ = std::fs::remove_file(&self.0);
+	}
+}
+
+/// Media picked or pasted on iOS, ready to upload to scot.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+pub(crate) enum PickedMedia {
+	TempFile { name: String, file: TempMediaFile },
+	Bytes { name: String, data: Vec<u8> },
+}
+
+/// Replace a filename's extension with `.jpg` (used when transcoding HEIC/TIFF photos).
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+pub(crate) fn jpg_filename(name: &str) -> String {
+	let trimmed = name.trim();
+	if trimmed.is_empty() {
+		return "image.jpg".into();
+	}
+	match trimmed.rsplit_once('.') {
+		Some((stem, _)) if !stem.is_empty() => format!("{stem}.jpg"),
+		_ => format!("{trimmed}.jpg"),
+	}
+}
 
 /// UI state for the scot integration.
 #[derive(Default)]
@@ -38,6 +80,12 @@ enum ScotSource {
 		id: u64,
 		name: String,
 		path: PathBuf,
+	},
+	#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+	TempFile {
+		id: u64,
+		name: String,
+		file: TempMediaFile,
 	},
 	Bytes {
 		id: u64,
@@ -65,6 +113,7 @@ impl ScotSource {
 	fn id(&self) -> u64 {
 		match self {
 			ScotSource::File { id, .. }
+			| ScotSource::TempFile { id, .. }
 			| ScotSource::Bytes { id, .. }
 			| ScotSource::Pixels { id, .. } => *id,
 		}
@@ -73,6 +122,7 @@ impl ScotSource {
 	fn name(&self) -> &str {
 		match self {
 			ScotSource::File { name, .. }
+			| ScotSource::TempFile { name, .. }
 			| ScotSource::Bytes { name, .. }
 			| ScotSource::Pixels { name, .. } => name,
 		}
@@ -81,6 +131,7 @@ impl ScotSource {
 
 impl Ui {
 	pub(crate) fn connect_scot_callbacks(&self, w: &AppWindow) {
+		w.set_scot_can_pick(cfg!(target_os = "ios"));
 		w.on_scot_save_token(|token| {
 			with_ui(|ui| ui.scot_save_token(token.to_string()));
 		});
@@ -89,6 +140,9 @@ impl Ui {
 		});
 		w.on_scot_test(|pending| {
 			with_ui(|ui| ui.scot_test(pending.to_string()));
+		});
+		w.on_scot_pick_media(|| {
+			with_ui(|ui| ui.scot_pick_media());
 		});
 	}
 
@@ -462,13 +516,78 @@ impl Ui {
 		true
 	}
 
-	/// Phones paste text only.
-	#[cfg(not(all(
-		feature = "desktop",
-		any(target_os = "macos", target_os = "windows", target_os = "linux")
+	/// Share a picture on the iOS pasteboard (`false` if there is none; text is pasted then).
+	#[cfg(target_os = "ios")]
+	pub(crate) fn paste_media(&self) -> bool {
+		let Some((name, data)) = crate::ios::clipboard_image() else { return false };
+		if !self.scot_enabled() {
+			self.push_local(
+				"Teas",
+				"Configure a scot server and API token in Settings to share pasted images.".into(),
+			);
+			return true;
+		}
+		self.upload_picked_media(vec![PickedMedia::Bytes { name, data }]);
+		true
+	}
+
+	/// Other non-desktop platforms paste text only.
+	#[cfg(not(any(
+		target_os = "ios",
+		all(
+			feature = "desktop",
+			any(target_os = "macos", target_os = "windows", target_os = "linux")
+		)
 	)))]
 	pub(crate) fn paste_media(&self) -> bool {
 		false
+	}
+
+	/// Open the native media picker sheet on iOS to share photos, videos or files via scot.
+	#[cfg(target_os = "ios")]
+	fn scot_pick_media(&self) {
+		if !self.scot_enabled() {
+			return;
+		}
+		if let Err(why) = self.message_target() {
+			self.push_local("Teas", why);
+			return;
+		}
+		if let Some(w) = self.window() {
+			crate::ios::present_scot_media_picker(&w);
+		}
+	}
+
+	#[cfg(not(target_os = "ios"))]
+	fn scot_pick_media(&self) {}
+
+	/// Upload media selected from the iOS picker or pasteboard to scot.
+	#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+	pub(crate) fn upload_picked_media(&self, items: Vec<PickedMedia>) {
+		if items.is_empty() {
+			return;
+		}
+		if !self.scot_enabled() {
+			return;
+		}
+		let sources = items
+			.into_iter()
+			.map(|item| match item {
+				PickedMedia::TempFile { name, file } => {
+					ScotSource::TempFile { id: self.next_scot_upload_id(), name, file }
+				}
+				PickedMedia::Bytes { name, data } => {
+					ScotSource::Bytes { id: self.next_scot_upload_id(), name, data }
+				}
+			})
+			.collect();
+		self.upload_images_to_scot(sources);
+	}
+
+	/// Show an error from the iOS media picker in the current chat.
+	#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+	pub(crate) fn report_media_pick_error(&self, message: String) {
+		self.push_local("Teas", format!("[color=#d63939]{}[/color]", bbcode::escape(&message)));
 	}
 
 	fn scot_file(&self, path: PathBuf) -> ScotSource {
@@ -530,6 +649,18 @@ impl Ui {
 									scot::upload_file(&server, &token, &path, options)
 										.await
 										.map_err(|e| e.to_string())
+								}
+								ScotSource::TempFile { name, file, .. } => {
+									let data = tokio::fs::read(file.path()).await;
+									drop(file);
+									match data {
+										Ok(bytes) => scot::upload_bytes(
+											&server, &token, &name, bytes, options,
+										)
+										.await
+										.map_err(|e| e.to_string()),
+										Err(e) => Err(format!("could not read the file: {e}")),
+									}
 								}
 								ScotSource::Bytes { name, data, .. } => {
 									scot::upload_bytes(&server, &token, &name, data, options)
@@ -669,4 +800,31 @@ fn encode_png(width: u32, height: u32, rgba: Vec<u8>) -> Result<Vec<u8>, String>
 	rgba.write_to(&mut out, image::ImageFormat::Png)
 		.map_err(|e| format!("Could not encode the image: {e}"))?;
 	Ok(out.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{TempMediaFile, jpg_filename};
+
+	#[test]
+	fn jpg_filename_replaces_or_appends_extension() {
+		assert_eq!(jpg_filename("IMG_1234.HEIC"), "IMG_1234.jpg");
+		assert_eq!(jpg_filename("photo.tar.heif"), "photo.tar.jpg");
+		assert_eq!(jpg_filename("photo"), "photo.jpg");
+		assert_eq!(jpg_filename(".hidden"), ".hidden.jpg");
+		assert_eq!(jpg_filename("   "), "image.jpg");
+	}
+
+	#[test]
+	fn temp_media_file_removes_on_drop() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("clip.mov");
+		std::fs::write(&path, b"test").unwrap();
+		assert!(path.exists());
+		{
+			let _guard = TempMediaFile::new(path.clone());
+			assert!(path.exists());
+		}
+		assert!(!path.exists());
+	}
 }

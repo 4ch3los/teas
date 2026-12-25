@@ -160,6 +160,7 @@ cat >"$APP/Info.plist" <<PLIST
 		<string>INStartAudioCallIntent</string>
 	</array>
 	<key>NSMicrophoneUsageDescription</key><string>Teas uses the microphone for voice chat.</string>
+	<key>NSCameraUsageDescription</key><string>Teas uses the camera to take photos and videos to share in chat.</string>
 	<key>NSLocalNetworkUsageDescription</key><string>Teas connects to TeamSpeak servers on your network.</string>
 </dict>
 </plist>

@@ -1215,10 +1215,12 @@ export component AppWindow inherits Window {
     in property <string> scot-status;
     in property <bool> scot-failed;
     in property <bool> scot-enabled;
+    in property <bool> scot-can-pick;
     in property <string> scot-uploading;
     callback scot-save-token(string);
     callback scot-clear-token();
     callback scot-test(string);
+    callback scot-pick-media();
     // Desktop auto-updater.
     in property <string> app-version;
     in property <UpdateState> update;
@@ -1546,6 +1548,7 @@ export component AppWindow inherits Window {
                     title: root.chat-title;
                     loading-older: root.loading-older;
                     scot-enabled: root.scot-enabled;
+                    can-pick-media: root.scot-can-pick;
                     scot-uploading: root.scot-uploading;
                     file-drag-hover: root.file-drag-hover && root.chat-accepts-file-drop;
                     revision: root.chat-revision;
@@ -1555,6 +1558,7 @@ export component AppWindow inherits Window {
                     load-older => { root.load-older(); }
                     link-clicked(u) => { root.link-clicked(u); }
                     files-dropped(d) => { root.files-dropped(d); }
+                    pick-media => { root.scot-pick-media(); }
                 }
             }
 
@@ -1645,6 +1649,7 @@ export component AppWindow inherits Window {
                     title: root.chat-title;
                     loading-older: root.loading-older;
                     scot-enabled: root.scot-enabled;
+                    can-pick-media: root.scot-can-pick;
                     scot-uploading: root.scot-uploading;
                     file-drag-hover: root.file-drag-hover && root.chat-accepts-file-drop;
                     revision: root.chat-revision;
@@ -1654,6 +1659,7 @@ export component AppWindow inherits Window {
                     load-older => { root.load-older(); }
                     link-clicked(u) => { root.link-clicked(u); }
                     files-dropped(d) => { root.files-dropped(d); }
+                    pick-media => { root.scot-pick-media(); }
                 }
                 if root.page == 2: Details {
                     vertical-stretch: 1;
@@ -1818,6 +1824,7 @@ export component AppWindow inherits Window {
                     title: root.chat-title;
                     loading-older: root.loading-older;
                     scot-enabled: root.scot-enabled;
+                    can-pick-media: root.scot-can-pick;
                     scot-uploading: root.scot-uploading;
                     file-drag-hover: root.file-drag-hover && root.chat-accepts-file-drop;
                     revision: root.chat-revision;
@@ -1827,6 +1834,7 @@ export component AppWindow inherits Window {
                     load-older => { root.load-older(); }
                     link-clicked(u) => { root.link-clicked(u); }
                     files-dropped(d) => { root.files-dropped(d); }
+                    pick-media => { root.scot-pick-media(); }
                 }
                 // Talking needs the button here too while push to talk is on.
                 if root.settings.activation == 1: HorizontalLayout {
@@ -2447,6 +2455,7 @@ export component AppWindow inherits Window {
                 scot-busy: root.scot-busy;
                 scot-status: root.scot-status;
                 scot-failed: root.scot-failed;
+                scot-can-pick: root.scot-can-pick;
                 scot-save-token(t) => { root.scot-save-token(t); }
                 scot-clear-token => { root.scot-clear-token(); }
                 scot-test(t) => { root.scot-test(t); }

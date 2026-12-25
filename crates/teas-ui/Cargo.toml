@@ -84,32 +84,55 @@ objc2-call-kit = { version = "0.3", default-features = false, features = [
 	"dispatch2",
 	"objc2-avf-audio",
 ] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+	"std",
+	"CFCGTypes",
+] }
 objc2-foundation = { version = "0.3", default-features = false, features = [
 	"std",
+	"block2",
 	"NSArray",
 	"NSData",
 	"NSDate",
+	"NSDictionary",
 	"NSError",
+	"NSItemProvider",
 	"NSObject",
+	"NSProgress",
 	"NSSet",
 	"NSString",
+	"NSURL",
 	"NSUUID",
 	"NSUserActivity",
 	"NSValue",
 ] }
+objc2-photos-ui = { version = "0.3", default-features = false, features = [
+	"std",
+	"PHPicker",
+] }
 objc2-ui-kit = { version = "0.3", default-features = false, features = [
+	"block2",
 	"NSLayoutAnchor",
 	"NSLayoutConstraint",
+	"UIAlertController",
 	"UIBarButtonItem",
 	"UIBarItem",
 	"UIColor",
 	"UIControl",
+	"UIDocumentPickerViewController",
 	"UIFont",
 	"UIFontDescriptor",
+	"UIGraphicsImageRenderer",
+	"UIGraphicsRenderer",
+	"UIImage",
+	"UIImagePickerController",
 	"UILabel",
 	"UILayoutGuide",
 	"UINavigationController",
 	"UINavigationItem",
+	"UIPasteboard",
+	"UIPopoverPresentationController",
+	"UIPopoverSupport",
 	"UIPresentationController",
 	"UIResponder",
 	"UIScene",
@@ -124,6 +147,12 @@ objc2-ui-kit = { version = "0.3", default-features = false, features = [
 	"UIWindow",
 	"UIWindowScene",
 	"objc2-core-foundation",
+	"objc2-uniform-type-identifiers",
+] }
+objc2-uniform-type-identifiers = { version = "0.3", default-features = false, features = [
+	"std",
+	"UTCoreTypes",
+	"UTType",
 ] }
 raw-window-handle = "0.6"
 

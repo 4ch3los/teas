@@ -808,6 +808,8 @@ export component ChatView inherits Rectangle {
     in property <bool> touch;
     // scot image sharing is configured; dropped and pasted images upload and share their link.
     in property <bool> scot-enabled;
+    // True on iOS, where a native picker button lets users share photos, videos and files.
+    in property <bool> can-pick-media;
     // Non-empty while images are being uploaded to scot.
     in property <string> scot-uploading;
     // True while files are being dragged over the window from the OS.
@@ -820,6 +822,7 @@ export component ChatView inherits Rectangle {
     callback load-older();
     callback link-clicked(string);
     callback files-dropped(data-transfer);
+    callback pick-media();
 
     property <bool> at-bottom: list.content-y <= list.visible-height - list.content-height + 4px;
     property <bool> follow: true;
@@ -1055,7 +1058,35 @@ export component ChatView inherits Rectangle {
             padding-right: root.touch ? 12px : 16px;
             padding-top: 8px;
             padding-bottom: root.touch ? 8px : 12px;
+            spacing: 8px;
+            if root.scot-enabled && root.can-pick-media: Rectangle {
+                width: root.touch ? Theme.touch : 40px;
+                height: self.width;
+                border-radius: root.touch ? self.height / 2 : 10px;
+                background: attach-ta.pressed
+                    ? Theme.chip
+                    : attach-ta.has-hover ? Theme.hover : Theme.raised;
+                border-width: Theme.native ? 0px : 1px;
+                border-color: Theme.border-strong;
+                accessible-role: button;
+                accessible-label: "Share photo, video or file";
+                accessible-enabled: root.can-send;
+                accessible-action-default => {
+                    if (root.can-send) { root.pick-media(); }
+                }
+                Icon {
+                    source: Icons.plus;
+                    size: root.touch ? 20px : 18px;
+                    colorize: root.can-send ? Theme.accent : Theme.dim-text;
+                }
+                attach-ta := TouchArea {
+                    enabled: root.can-send;
+                    mouse-cursor: pointer;
+                    clicked => { root.pick-media(); }
+                }
+            }
             Rectangle {
+                horizontal-stretch: 1;
                 height: root.touch ? Theme.touch : 40px;
                 border-radius: root.touch ? self.height / 2 : 10px;
                 background: Theme.raised;
