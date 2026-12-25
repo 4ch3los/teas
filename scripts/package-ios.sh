@@ -99,6 +99,7 @@ cat > "$APP/Info.plist" <<PLIST
 	<key>LSRequiresIPhoneOS</key><true/>
 	<key>MinimumOSVersion</key><string>$MIN_IOS</string>
 	<key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
+	<key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
 	<key>UILaunchScreen</key><dict/>
 	<key>UIRequiresFullScreen</key><false/>
 	<key>UISupportedInterfaceOrientations</key>
@@ -159,5 +160,5 @@ codesign --verify --strict --deep "$APP"
 # ---- IPA -----------------------------------------------------------------------------------
 IPA="$DIST/Teas-$LABEL-ios.ipa"
 rm -f "$IPA"
-(cd "$WORK" && zip -qry "$IPA" Payload)
+(cd "$WORK" && ditto -c -k --sequesterRsrc --keepParent Payload "$IPA")
 echo "Built $IPA (version $NUMERIC_VERSION, build $IOS_BUILD)"

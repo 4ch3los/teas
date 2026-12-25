@@ -190,6 +190,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: testflight-ios
+          cache-on-failure: true
 
       - name: Import Apple Distribution certificate
         env:
@@ -269,11 +270,17 @@ jobs:
 
           ipa=$(ls target/dist/*.ipa | head -n 1)
           [ -f "$ipa" ] || { echo "No .ipa found in target/dist" >&2; exit 1; }
+          altool_log="$RUNNER_TEMP/altool.log"
+          set -o pipefail
           API_PRIVATE_KEYS_DIR="$key_dir" xcrun altool --upload-app \
             -f "$ipa" \
             -t ios \
             --apiKey "$ASC_KEY_ID" \
-            --apiIssuer "$ASC_ISSUER_ID"
+            --apiIssuer "$ASC_ISSUER_ID" 2>&1 | tee "$altool_log"
+          if grep -qE 'UPLOAD FAILED|Failed to upload package' "$altool_log"; then
+            echo "::error::altool reported an upload failure (see log above)." >&2
+            exit 1
+          fi
 
       - name: Wait for processing and distribute to TestFlight groups
         env:
