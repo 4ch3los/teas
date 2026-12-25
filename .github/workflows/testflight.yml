@@ -174,10 +174,11 @@ jobs:
   publish:
     needs: [check]
     if: needs.check.outputs.should_build == 'true'
-    runs-on: macos-15
+    # App Store Connect requires the iOS 27 SDK from April 2027 (ITMS-90725). Only this image has
+    # Xcode 27; ci.yml / package.yml don't upload to Apple and stay on Xcode 26.
+    runs-on: xcode-27
     env:
-      # Keep in sync with ci.yml / package.yml so the iOS SDK stays above Apple's minimum.
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
         with:
@@ -185,12 +186,16 @@ jobs:
 
       - name: Install CMake and iOS Rust target
         run: |
-          brew list cmake || brew install cmake
+          # Homebrew's CMake needs a newer macOS than this image has (actions/runner-images#15460).
+          python3 -m venv "$RUNNER_TEMP/cmake-venv"
+          "$RUNNER_TEMP/cmake-venv/bin/pip" install --only-binary :all: cmake==4.1.2
+          "$RUNNER_TEMP/cmake-venv/bin/cmake" --version
+          echo "CMAKE=$RUNNER_TEMP/cmake-venv/bin/cmake" >> "$GITHUB_ENV"
           rustup target add aarch64-apple-ios
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: testflight-ios
+          key: testflight-ios-xcode27
           cache-on-failure: true
 
       - name: Import Apple Distribution certificate
@@ -199,7 +204,9 @@ jobs:
           IOS_DISTRIBUTION_CERT_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERT_PASSWORD }}
         run: |
           keychain="$RUNNER_TEMP/ios-signing.keychain-db"
-          password=$(openssl rand -base64 24)
+          # Empty: this image can't unlock a keychain that has a password
+          # (actions/runner-images#14837). The keychain only lives as long as the job's VM.
+          password=""
           echo "$IOS_DISTRIBUTION_CERT_P12" | base64 --decode > "$RUNNER_TEMP/dist.p12"
           security create-keychain -p "$password" "$keychain"
           security set-keychain-settings -lut 21600 "$keychain"
