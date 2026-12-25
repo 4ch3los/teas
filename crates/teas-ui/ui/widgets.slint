@@ -1,4 +1,612 @@
+import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
+
+export struct SelectionRange {
+    start: int,
+    end: int,
+}
+
+// Connects whichever editable text input currently has focus to the touch edit bar
+// (docked above the virtual keyboard on iOS / compact layouts) and the long-press edit
+// callout, without stealing focus or clearing the selection when actions are tapped.
+export global TextEditBridge {
+    in-out property <int> active-count: 0;
+    in-out property <bool> has-text;
+    in-out property <bool> has-selection;
+    in-out property <bool> all-selected;
+    in-out property <bool> is-password;
+    in-out property <bool> read-only;
+    // Floating edit callout opened on long-press (window coordinates).
+    in-out property <bool> menu-open;
+    in-out property <length> menu-x;
+    in-out property <length> menu-y;
+    // Command channel to the currently focused input.
+    in-out property <int> action-seq: 0;
+    in-out property <string> pending-action;
+
+    pure callback word-bounds(string, int) -> SelectionRange;
+    pure callback expand-left(string, int, int) -> SelectionRange;
+    pure callback expand-right(string, int, int) -> SelectionRange;
+    pure callback is-all-selected(string, int, int) -> bool;
+
+    public function trigger(action: string) {
+        self.menu-open = false;
+        self.pending-action = action;
+        self.action-seq += 1;
+    }
+
+    public function open-menu(x: length, y: length) {
+        if (self.active-count > 0) {
+            self.menu-x = x;
+            self.menu-y = y;
+            self.menu-open = true;
+        }
+    }
+
+    public function close-menu() {
+        self.menu-open = false;
+    }
+
+    public function reset() {
+        self.active-count = 0;
+        self.has-text = false;
+        self.has-selection = false;
+        self.all-selected = false;
+        self.is-password = false;
+        self.read-only = false;
+        self.menu-open = false;
+    }
+}
+
+// A non-focus-stealing action button for the touch edit bar and floating edit callout.
+component EditActionButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> accent;
+    in property <bool> pill: true;
+    callback clicked();
+
+    height: 30px;
+    min-width: 34px;
+    border-radius: pill ? 7px : 6px;
+    background: ta.pressed
+        ? (Theme.dark ? #ffffff24 : #0000001c)
+        : pill ? Theme.raised : transparent;
+    border-width: pill ? 1px : 0px;
+    border-color: Theme.border-strong;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => { clicked(); }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        Text {
+            text: root.text;
+            font-size: 13px;
+            font-weight: root.accent ? 600 : 500;
+            color: root.accent ? Theme.accent : Theme.text;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// Touch accessory bar docked above the on-screen keyboard whenever a text input has focus.
+// Gives one-tap Select, Select All, selection expansion, Cut, Copy, Paste and Done without
+// stealing focus from the text input.
+export component TextEditBar inherits Rectangle {
+    height: 42px;
+    background: Theme.chrome;
+
+    // Swallow taps on empty bar area so they do not blur the focused text input underneath.
+    TouchArea { }
+
+    Rectangle {
+        y: 0px;
+        height: 1px;
+        background: Theme.border;
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+        alignment: start;
+
+        if !TextEditBridge.has-selection && TextEditBridge.has-text && !TextEditBridge.is-password: EditActionButton {
+            y: (parent.height - self.height) / 2;
+            text: "Select";
+            clicked => { TextEditBridge.trigger("select-word"); }
+        }
+        if !TextEditBridge.has-selection && TextEditBridge.has-text: EditActionButton {
+            y: (parent.height - self.height) / 2;
+            text: "Select All";
+            clicked => { TextEditBridge.trigger("select-all"); }
+        }
+        if TextEditBridge.has-selection && !TextEditBridge.is-password: EditActionButton {
+            y: (parent.height - self.height) / 2;
+            text: "◀";
+            accessible-label: "Expand selection left";
+            clicked => { TextEditBridge.trigger("expand-left"); }
+        }
+        if TextEditBridge.has-selection && !TextEditBridge.is-password: EditActionButton {
+            y: (parent.height - self.height) / 2;
+            text: "▶";
+            accessible-label: "Expand selection right";
+            clicked => { TextEditBridge.trigger("expand-right"); }
+        }
+        if TextEditBridge.has-selection && !TextEditBridge.all-selected: EditActionButton {
+            y: (parent.height - self.height) / 2;
+            text: "All";
+            accessible-label: "Select All";
+            clicked => { TextEditBridge.trigger("select-all"); }
+        }
+        if TextEditBridge.has-selection && !TextEditBridge.read-only && !TextEditBridge.is-password: EditActionButton {
+            y: (parent.height - self.height) / 2;
+            text: "Cut";
+            clicked => { TextEditBridge.trigger("cut"); }
+        }
+        if TextEditBridge.has-selection && !TextEditBridge.is-password: EditActionButton {
+            y: (parent.height - self.height) / 2;
+            text: "Copy";
+            clicked => { TextEditBridge.trigger("copy"); }
+        }
+        if !TextEditBridge.read-only: EditActionButton {
+            y: (parent.height - self.height) / 2;
+            text: "Paste";
+            clicked => { TextEditBridge.trigger("paste"); }
+        }
+
+        Rectangle { horizontal-stretch: 1; }
+
+        EditActionButton {
+            y: (parent.height - self.height) / 2;
+            text: "Done";
+            accent: true;
+            pill: false;
+            clicked => { TextEditBridge.trigger("done"); }
+        }
+    }
+}
+
+// Floating iOS-style edit callout shown on long-press over a focused text input.
+export component TextEditCallout inherits Rectangle {
+    in property <length> top-inset;
+    background: transparent;
+
+    // Tap anywhere outside the pill to dismiss without stealing focus.
+    TouchArea {
+        clicked => { TextEditBridge.close-menu(); }
+    }
+
+    pill := Rectangle {
+        x: clamp(TextEditBridge.menu-x - self.width / 2, 12px, max(12px, root.width - self.width - 12px));
+        y: clamp(TextEditBridge.menu-y - self.height - 16px, root.top-inset + 8px, max(root.top-inset + 8px, root.height - self.height - 12px));
+        width: row.preferred-width;
+        height: 40px;
+        border-radius: 10px;
+        background: Theme.pane;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 18px;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-color: #0006;
+
+        TouchArea { }
+
+        row := HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 6px;
+            spacing: 2px;
+
+            if !TextEditBridge.has-selection && TextEditBridge.has-text && !TextEditBridge.is-password: EditActionButton {
+                y: (parent.height - self.height) / 2;
+                pill: false;
+                text: "Select";
+                clicked => { TextEditBridge.trigger("select-word"); }
+            }
+            if TextEditBridge.has-text && !TextEditBridge.all-selected: EditActionButton {
+                y: (parent.height - self.height) / 2;
+                pill: false;
+                text: "Select All";
+                clicked => { TextEditBridge.trigger("select-all"); }
+            }
+            if TextEditBridge.has-selection && !TextEditBridge.read-only && !TextEditBridge.is-password: EditActionButton {
+                y: (parent.height - self.height) / 2;
+                pill: false;
+                text: "Cut";
+                clicked => { TextEditBridge.trigger("cut"); }
+            }
+            if TextEditBridge.has-selection && !TextEditBridge.is-password: EditActionButton {
+                y: (parent.height - self.height) / 2;
+                pill: false;
+                text: "Copy";
+                clicked => { TextEditBridge.trigger("copy"); }
+            }
+            if !TextEditBridge.read-only: EditActionButton {
+                y: (parent.height - self.height) / 2;
+                pill: false;
+                text: "Paste";
+                clicked => { TextEditBridge.trigger("paste"); }
+            }
+        }
+    }
+}
+
+// A single-line `TextInput` with horizontal cursor scrolling, a desktop right-click menu
+// and `TextEditBridge` integration for touch selection and clipboard actions on iOS.
+export component EditableInput inherits Rectangle {
+    in-out property <string> text <=> ti.text;
+    in property <string> placeholder;
+    in property <bool> password;
+    in property <bool> read-only;
+    in property <bool> enabled: true;
+    in property <length> font-size: 13px;
+    in property <brush> text-color: Theme.text;
+    in property <TextHorizontalAlignment> horizontal-alignment: TextHorizontalAlignment.left;
+    in property <string> input-label;
+    in property <string> input-description;
+    // Set to true when the parent supplies its own ContextMenuArea (e.g. the chat composer).
+    in property <bool> has-custom-menu;
+    // Set to true when Paste should delegate to `paste-requested` instead of `ti.paste()`.
+    in property <bool> custom-paste;
+    out property <bool> has-focus: ti.has-focus;
+    out property <bool> has-selection: ti.anchor-position-byte-offset != ti.cursor-position-byte-offset;
+    callback accepted();
+    callback edited();
+    callback paste-requested();
+    callback key-pressed(KeyEvent) -> EventResult;
+    forward-focus: ti;
+
+    public function copy() { ti.copy(); }
+    public function cut() { ti.cut(); }
+    public function paste() { ti.paste(); }
+    public function undo() { ti.undo(); }
+    public function redo() { ti.redo(); }
+    public function select-all() { ti.select-all(); }
+    public function clear-selection() { ti.clear-selection(); }
+
+    property <length> scroll-x: 0px;
+    property <length> max-scroll: max(0px, ti.preferred-width + 4px - self.width);
+    property <bool> focused: ti.has-focus;
+    property <int> sel-anchor: ti.anchor-position-byte-offset;
+    property <int> sel-cursor: ti.cursor-position-byte-offset;
+    property <string> cur-text: ti.text;
+    property <int> bridge-seq: TextEditBridge.action-seq;
+
+    function sync-bridge() {
+        TextEditBridge.has-text = ti.text != "";
+        TextEditBridge.has-selection = ti.anchor-position-byte-offset != ti.cursor-position-byte-offset;
+        TextEditBridge.all-selected = TextEditBridge.is-all-selected(ti.text, ti.anchor-position-byte-offset, ti.cursor-position-byte-offset);
+        TextEditBridge.is-password = root.password;
+        TextEditBridge.read-only = root.read-only;
+    }
+
+    function apply-range(r: SelectionRange) {
+        ti.set-selection-offsets(r.start, r.end);
+        root.sync-bridge();
+    }
+
+    function do-paste() {
+        if (root.custom-paste) {
+            root.paste-requested();
+        } else {
+            ti.paste();
+        }
+    }
+
+    changed focused => {
+        if (root.focused) {
+            TextEditBridge.active-count += 1;
+            root.sync-bridge();
+        } else {
+            TextEditBridge.active-count = max(0, TextEditBridge.active-count - 1);
+            if (TextEditBridge.active-count == 0) {
+                TextEditBridge.menu-open = false;
+            }
+        }
+    }
+
+    changed sel-anchor => { if (ti.has-focus) { root.sync-bridge(); } }
+    changed sel-cursor => { if (ti.has-focus) { root.sync-bridge(); } }
+    changed cur-text => {
+        root.scroll-x = clamp(root.scroll-x, -root.max-scroll, 0px);
+        if (ti.has-focus) { root.sync-bridge(); }
+    }
+    changed width => {
+        root.scroll-x = clamp(root.scroll-x, -root.max-scroll, 0px);
+    }
+
+    changed bridge-seq => {
+        if (ti.has-focus) {
+            if (TextEditBridge.pending-action == "paste" && !root.read-only) {
+                root.do-paste();
+            } else if (TextEditBridge.pending-action == "copy" && !root.password) {
+                ti.copy();
+            } else if (TextEditBridge.pending-action == "cut" && !root.read-only && !root.password) {
+                ti.cut();
+            } else if (TextEditBridge.pending-action == "select-all") {
+                ti.select-all();
+            } else if (TextEditBridge.pending-action == "select-word" && !root.password) {
+                root.apply-range(TextEditBridge.word-bounds(ti.text, ti.cursor-position-byte-offset));
+            } else if (TextEditBridge.pending-action == "expand-left" && !root.password) {
+                root.apply-range(TextEditBridge.expand-left(ti.text, ti.anchor-position-byte-offset, ti.cursor-position-byte-offset));
+            } else if (TextEditBridge.pending-action == "expand-right" && !root.password) {
+                root.apply-range(TextEditBridge.expand-right(ti.text, ti.anchor-position-byte-offset, ti.cursor-position-byte-offset));
+            } else if (TextEditBridge.pending-action == "clear-selection") {
+                ti.clear-selection();
+            } else if (TextEditBridge.pending-action == "done") {
+                ti.clear-focus();
+            }
+            root.sync-bridge();
+        }
+    }
+
+    clip: true;
+
+    if ti.text == "" && root.placeholder != "": Text {
+        x: 0;
+        width: parent.width;
+        height: parent.height;
+        text: root.placeholder;
+        color: Theme.dim-text;
+        font-size: root.font-size;
+        horizontal-alignment: root.horizontal-alignment;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+
+    ContextMenuArea {
+        enabled: root.enabled && !root.has-custom-menu;
+        Menu {
+            MenuItem {
+                title: "Undo";
+                enabled: !root.read-only;
+                activated => { ti.undo(); }
+            }
+            MenuItem {
+                title: "Redo";
+                enabled: !root.read-only;
+                activated => { ti.redo(); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: "Cut";
+                enabled: !root.read-only && !root.password && root.has-selection;
+                activated => { ti.cut(); }
+            }
+            MenuItem {
+                title: "Copy";
+                enabled: !root.password && root.has-selection;
+                activated => { ti.copy(); }
+            }
+            MenuItem {
+                title: "Paste";
+                enabled: !root.read-only;
+                activated => {
+                    ti.focus();
+                    root.do-paste();
+                }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: "Select All";
+                enabled: ti.text != "";
+                activated => {
+                    ti.focus();
+                    ti.select-all();
+                }
+            }
+        }
+        ti := TextInput {
+            x: root.horizontal-alignment == TextHorizontalAlignment.left ? root.scroll-x : 0px;
+            width: root.horizontal-alignment == TextHorizontalAlignment.left
+                ? max(parent.width, self.preferred-width + 4px)
+                : parent.width;
+            height: parent.height;
+            single-line: true;
+            enabled: root.enabled;
+            read-only: root.read-only;
+            horizontal-alignment: root.horizontal-alignment;
+            vertical-alignment: center;
+            color: root.text-color;
+            selection-background-color: Theme.text-selection;
+            selection-foreground-color: Theme.text;
+            font-size: root.font-size;
+            input-type: root.password ? InputType.password : InputType.text;
+            accessible-role: text-input;
+            accessible-label: root.input-label;
+            accessible-description: root.input-description;
+            accepted => { root.accepted(); }
+            edited => { root.edited(); }
+            key-pressed(e) => { return root.key-pressed(e); }
+            cursor-position-changed(p) => {
+                if (root.horizontal-alignment == TextHorizontalAlignment.left) {
+                    if (p.x + root.scroll-x < 0px) {
+                        root.scroll-x = clamp(-p.x, -root.max-scroll, 0px);
+                    } else if (p.x + root.scroll-x > root.width - 4px) {
+                        root.scroll-x = clamp(root.width - 4px - p.x, -root.max-scroll, 0px);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A multi-line editable text box with desktop right-click menu and iOS `TextEditBridge`
+// integration (replaces `std-widgets`'s `TextEdit` so selection and paste work on iOS).
+export component MultiLineField inherits Rectangle {
+    in-out property <string> text <=> ti.text;
+    in property <string> placeholder-text;
+    in property <bool> enabled: true;
+    in property <bool> read-only: false;
+    in property <length> font-size: 13px;
+    in property <string> input-label;
+    out property <bool> has-focus: ti.has-focus;
+    callback edited();
+    forward-focus: ti;
+
+    property <bool> has-selection: ti.anchor-position-byte-offset != ti.cursor-position-byte-offset;
+    property <bool> focused: ti.has-focus;
+    property <int> sel-anchor: ti.anchor-position-byte-offset;
+    property <int> sel-cursor: ti.cursor-position-byte-offset;
+    property <string> cur-text: ti.text;
+    property <int> bridge-seq: TextEditBridge.action-seq;
+
+    function sync-bridge() {
+        TextEditBridge.has-text = ti.text != "";
+        TextEditBridge.has-selection = ti.anchor-position-byte-offset != ti.cursor-position-byte-offset;
+        TextEditBridge.all-selected = TextEditBridge.is-all-selected(ti.text, ti.anchor-position-byte-offset, ti.cursor-position-byte-offset);
+        TextEditBridge.is-password = false;
+        TextEditBridge.read-only = root.read-only;
+    }
+
+    function apply-range(r: SelectionRange) {
+        ti.set-selection-offsets(r.start, r.end);
+        root.sync-bridge();
+    }
+
+    changed focused => {
+        if (root.focused) {
+            TextEditBridge.active-count += 1;
+            root.sync-bridge();
+        } else {
+            TextEditBridge.active-count = max(0, TextEditBridge.active-count - 1);
+            if (TextEditBridge.active-count == 0) {
+                TextEditBridge.menu-open = false;
+            }
+        }
+    }
+
+    changed sel-anchor => { if (ti.has-focus) { root.sync-bridge(); } }
+    changed sel-cursor => { if (ti.has-focus) { root.sync-bridge(); } }
+    changed cur-text => { if (ti.has-focus) { root.sync-bridge(); } }
+
+    changed bridge-seq => {
+        if (ti.has-focus) {
+            if (TextEditBridge.pending-action == "paste" && !root.read-only) {
+                ti.paste();
+            } else if (TextEditBridge.pending-action == "copy") {
+                ti.copy();
+            } else if (TextEditBridge.pending-action == "cut" && !root.read-only) {
+                ti.cut();
+            } else if (TextEditBridge.pending-action == "select-all") {
+                ti.select-all();
+            } else if (TextEditBridge.pending-action == "select-word") {
+                root.apply-range(TextEditBridge.word-bounds(ti.text, ti.cursor-position-byte-offset));
+            } else if (TextEditBridge.pending-action == "expand-left") {
+                root.apply-range(TextEditBridge.expand-left(ti.text, ti.anchor-position-byte-offset, ti.cursor-position-byte-offset));
+            } else if (TextEditBridge.pending-action == "expand-right") {
+                root.apply-range(TextEditBridge.expand-right(ti.text, ti.anchor-position-byte-offset, ti.cursor-position-byte-offset));
+            } else if (TextEditBridge.pending-action == "clear-selection") {
+                ti.clear-selection();
+            } else if (TextEditBridge.pending-action == "done") {
+                ti.clear-focus();
+            }
+            root.sync-bridge();
+        }
+    }
+
+    border-radius: 8px;
+    background: Theme.raised;
+    border-width: ti.has-focus ? 1.5px : 1px;
+    border-color: ti.has-focus ? Theme.accent : Theme.border-strong;
+
+    ContextMenuArea {
+        enabled: root.enabled;
+        Menu {
+            MenuItem {
+                title: "Undo";
+                enabled: !root.read-only;
+                activated => { ti.undo(); }
+            }
+            MenuItem {
+                title: "Redo";
+                enabled: !root.read-only;
+                activated => { ti.redo(); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: "Cut";
+                enabled: !root.read-only && root.has-selection;
+                activated => { ti.cut(); }
+            }
+            MenuItem {
+                title: "Copy";
+                enabled: root.has-selection;
+                activated => { ti.copy(); }
+            }
+            MenuItem {
+                title: "Paste";
+                enabled: !root.read-only;
+                activated => {
+                    ti.focus();
+                    ti.paste();
+                }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: "Select All";
+                enabled: ti.text != "";
+                activated => {
+                    ti.focus();
+                    ti.select-all();
+                }
+            }
+        }
+
+        scroll := ScrollView {
+            x: 10px;
+            y: 8px;
+            width: parent.width - 20px;
+            height: parent.height - 16px;
+            content-width: self.visible-width;
+            content-height: max(self.visible-height, ti.preferred-height + 8px);
+
+            if ti.text == "" && root.placeholder-text != "": Text {
+                x: 0;
+                y: 0;
+                width: scroll.visible-width;
+                text: root.placeholder-text;
+                color: Theme.dim-text;
+                font-size: root.font-size;
+                wrap: word-wrap;
+                accessible-role: none;
+            }
+
+            ti := TextInput {
+                x: 0;
+                y: 0;
+                width: scroll.visible-width;
+                height: max(scroll.visible-height, self.preferred-height + 8px);
+                single-line: false;
+                wrap: word-wrap;
+                enabled: root.enabled;
+                read-only: root.read-only;
+                color: Theme.text;
+                selection-background-color: Theme.text-selection;
+                selection-foreground-color: Theme.text;
+                font-size: root.font-size;
+                page-height: scroll.visible-height;
+                accessible-role: text-input;
+                accessible-label: root.input-label;
+                edited => { root.edited(); }
+                cursor-position-changed(cpos) => {
+                    if (cpos.y + scroll.content-y < 0px) {
+                        scroll.content-y = min(0px, max(scroll.visible-height - scroll.content-height, -cpos.y));
+                    } else if (cpos.y + scroll.content-y > scroll.visible-height - 20px) {
+                        scroll.content-y = min(0px, max(scroll.visible-height - scroll.content-height, scroll.visible-height - cpos.y - 20px));
+                    }
+                }
+            }
+        }
+    }
+}
 
 // A round avatar with the first letter of a name. A green ring shows that the person talks.
 export component Avatar inherits Rectangle {
@@ -175,29 +783,14 @@ export component Field inherits VerticalLayout {
         HorizontalLayout {
             padding-left: 12px;
             padding-right: 12px;
-            Rectangle {
-                if input.text == "": Text {
-                    x: 0;
-                    width: parent.width;
-                    text: root.placeholder;
-                    color: Theme.dim-text;
-                    font-size: root.touch ? 15px : 13px;
-                    vertical-alignment: center;
-                    overflow: elide;
-                    accessible-role: none;
-                }
-                input := TextInput {
-                    single-line: true;
-                    vertical-alignment: center;
-                    color: Theme.text;
-                    font-size: root.touch ? 15px : 13px;
-                    input-type: root.password ? InputType.password : InputType.text;
-                    accessible-role: text-input;
-                    accessible-label: root.label != "" ? root.label : root.placeholder;
-                    accessible-description: root.error;
-                    accepted => { root.accepted(); }
-                    edited => { root.edited(); }
-                }
+            input := EditableInput {
+                placeholder: root.placeholder;
+                password: root.password;
+                font-size: root.touch ? 15px : 13px;
+                input-label: root.label != "" ? root.label : root.placeholder;
+                input-description: root.error;
+                accepted => { root.accepted(); }
+                edited => { root.edited(); }
             }
         }
     }

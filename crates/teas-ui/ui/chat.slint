@@ -1,7 +1,7 @@
 import { ListView } from "std-widgets.slint";
 import { MessageItem, MessageLink, SegmentKind, ChatPerson, ChatTab, ChatTabKind, UserAction } from "types.slint";
 import { Theme, Icons } from "theme.slint";
-import { Avatar, Icon, PushButton, ToolButton } from "widgets.slint";
+import { Avatar, EditableInput, Icon, PushButton, SelectionRange, TextEditBridge, ToolButton } from "widgets.slint";
 import { FinderState } from "finder.slint";
 
 // What the chat asks of Rust. A global, so rows and the composer can call it directly.
@@ -19,12 +19,34 @@ export global ChatActions {
     callback user-action(UserAction, int);
 }
 
-// Something that leads to a link: click to open, right-click for its menu.
+// Something that leads to a link: click to open, right-click or touch long-press for its menu.
 component LinkTouch inherits TouchArea {
+    in property <bool> touch;
     callback menu();
+    out property <bool> long-pressed;
     mouse-cursor: pointer;
+
+    lp := Timer {
+        interval: 450ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.long-pressed = true;
+            root.menu();
+        }
+    }
+
     pointer-event(e) => {
-        if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) { root.menu(); }
+        if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
+            root.menu();
+        } else if (root.touch && e.button == PointerEventButton.left) {
+            if (e.kind == PointerEventKind.down) {
+                root.long-pressed = false;
+                lp.running = true;
+            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                lp.running = false;
+            }
+        }
     }
 }
 
@@ -34,6 +56,7 @@ component LinkArea inherits Rectangle {
     in property <MessageLink> link;
     in property <string> text;
     in property <length> font-size;
+    in property <bool> touch;
     callback clicked();
     callback menu();
 
@@ -74,7 +97,8 @@ component LinkArea inherits Rectangle {
         y: root.from.y;
         width: (root.to.y > root.from.y ? root.width : root.to.x) - root.from.x;
         height: root.line;
-        clicked => { root.clicked(); }
+        touch: root.touch;
+        clicked => { if (!self.long-pressed) { root.clicked(); } }
         menu => { root.menu(); }
     }
     if root.to.y > root.from.y + root.line * 1.5: LinkTouch {
@@ -82,7 +106,8 @@ component LinkArea inherits Rectangle {
         y: root.from.y + root.line;
         width: root.width;
         height: root.to.y - self.y;
-        clicked => { root.clicked(); }
+        touch: root.touch;
+        clicked => { if (!self.long-pressed) { root.clicked(); } }
         menu => { root.menu(); }
     }
     if root.to.y > root.from.y: LinkTouch {
@@ -90,7 +115,8 @@ component LinkArea inherits Rectangle {
         y: root.to.y;
         width: root.to.x;
         height: root.line;
-        clicked => { root.clicked(); }
+        touch: root.touch;
+        clicked => { if (!self.long-pressed) { root.clicked(); } }
         menu => { root.menu(); }
     }
 }
@@ -111,23 +137,90 @@ component SelectableText inherits TouchArea {
     callback copy-text(string);
 
     property <bool> has-selection: input.anchor-position-byte-offset != input.cursor-position-byte-offset;
-    property <bool> show-plain: msg.restyled && root.has-selection;
+    property <bool> show-plain: msg.restyled && (root.has-selection || root.touch-selecting);
+    // On touch, normal scrolling stays on bare StyledText until the user long-presses to select.
+    property <bool> touch-selecting;
     // Where the links are is only known for text in the plain font. Otherwise the formatted
     // text stays on top and handles its links itself.
-    property <bool> links-on-top: touch || (msg.restyled && msg.links.length > 0 && !root.has-selection);
+    property <bool> links-on-top: (touch && !root.touch-selecting) || (msg.restyled && msg.links.length > 0 && !root.has-selection && !root.touch-selecting);
     // Lets the text field take focus from the menu, when the pointer may be elsewhere.
     property <bool> focusing;
     property <[MessageLink]> menu-links;
+    property <length> press-x;
+    property <length> press-y;
+    property <bool> input-focused: input.has-focus;
+    property <int> sel-anchor: input.anchor-position-byte-offset;
+    property <int> sel-cursor: input.cursor-position-byte-offset;
+    property <int> bridge-seq: TextEditBridge.action-seq;
+
+    function sync-bridge() {
+        TextEditBridge.has-text = input.text != "";
+        TextEditBridge.has-selection = input.anchor-position-byte-offset != input.cursor-position-byte-offset;
+        TextEditBridge.all-selected = TextEditBridge.is-all-selected(input.text, input.anchor-position-byte-offset, input.cursor-position-byte-offset);
+        TextEditBridge.is-password = false;
+        TextEditBridge.read-only = true;
+    }
+
+    function apply-range(r: SelectionRange) {
+        input.set-selection-offsets(r.start, r.end);
+        root.sync-bridge();
+    }
+
+    changed input-focused => {
+        if (root.input-focused) {
+            TextEditBridge.active-count += 1;
+            root.sync-bridge();
+        } else {
+            TextEditBridge.active-count = max(0, TextEditBridge.active-count - 1);
+            if (TextEditBridge.active-count == 0) {
+                TextEditBridge.menu-open = false;
+            }
+            root.touch-selecting = false;
+        }
+    }
+
+    changed sel-anchor => { if (input.has-focus) { root.sync-bridge(); } }
+    changed sel-cursor => { if (input.has-focus) { root.sync-bridge(); } }
+
+    changed bridge-seq => {
+        if (input.has-focus) {
+            if (TextEditBridge.pending-action == "copy") {
+                if (root.has-selection) { root.copy(); }
+            } else if (TextEditBridge.pending-action == "select-all") {
+                input.select-all();
+            } else if (TextEditBridge.pending-action == "select-word") {
+                root.apply-range(TextEditBridge.word-bounds(input.text, input.cursor-position-byte-offset));
+            } else if (TextEditBridge.pending-action == "expand-left") {
+                root.apply-range(TextEditBridge.expand-left(input.text, input.anchor-position-byte-offset, input.cursor-position-byte-offset));
+            } else if (TextEditBridge.pending-action == "expand-right") {
+                root.apply-range(TextEditBridge.expand-right(input.text, input.anchor-position-byte-offset, input.cursor-position-byte-offset));
+            } else if (TextEditBridge.pending-action == "clear-selection") {
+                input.clear-selection();
+            } else if (TextEditBridge.pending-action == "done") {
+                input.clear-focus();
+            }
+            root.sync-bridge();
+        }
+    }
 
     function open-menu(links: [MessageLink]) {
         root.menu-links = links;
-        menu.show({ x: root.mouse-x, y: root.mouse-y });
+        menu.show({ x: root.touch ? root.press-x : root.mouse-x, y: root.touch ? root.press-y : root.mouse-y });
     }
     function copy() {
         if (msg.kind == SegmentKind.code) {
             root.copy-text(ChatActions.selected-code(input.text, input.anchor-position-byte-offset, input.cursor-position-byte-offset));
         } else {
             input.copy();
+        }
+    }
+
+    touch-lp := Timer {
+        interval: 450ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.open-menu([]);
         }
     }
 
@@ -145,9 +238,25 @@ component SelectableText inherits TouchArea {
         }
     }
 
+    // Touch long-press to copy or select text in a message (only where StyledText does not
+    // need to handle restyled inline links itself; dragging still scrolls the ListView).
+    if root.touch && !root.touch-selecting && (!msg.restyled || msg.links.length == 0): TouchArea {
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.left) {
+                if (e.kind == PointerEventKind.down) {
+                    root.press-x = self.mouse-x;
+                    root.press-y = self.mouse-y;
+                    touch-lp.running = true;
+                } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                    touch-lp.running = false;
+                }
+            }
+        }
+    }
+
     // Between the two: the text field lets right clicks through, `StyledText` would not.
     TouchArea {
-        enabled: !root.links-on-top;
+        enabled: !root.links-on-top && !root.touch;
         pointer-event(e) => {
             if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) { root.open-menu([]); }
         }
@@ -156,7 +265,7 @@ component SelectableText inherits TouchArea {
     input := TextInput {
         visible: !root.links-on-top;
         // Only under the pointer, so that Tab does not stop at every message.
-        enabled: root.has-hover || self.has-focus || root.focusing;
+        enabled: root.touch-selecting || root.has-hover || self.has-focus || root.focusing;
         read-only: true;
         single-line: false;
         wrap: word-wrap;
@@ -179,13 +288,14 @@ component SelectableText inherits TouchArea {
         }
     }
 
-    if !root.links-on-top: Rectangle {
+    if !root.links-on-top || (root.touch && !root.touch-selecting && !msg.restyled && msg.links.length > 0): Rectangle {
         for link in msg.links: LinkArea {
             width: parent.width;
             height: parent.height;
             link: link;
             text: msg.select-text;
             font-size: root.font-size;
+            touch: root.touch;
             clicked => { root.link-clicked(link.url); }
             menu => { root.open-menu([link]); }
         }
@@ -225,8 +335,9 @@ component SelectableText inherits TouchArea {
             }
             MenuSeparator { }
             MenuItem {
-                title: "Select All";
+                title: root.touch ? "Select Text" : "Select All";
                 activated => {
+                    if (root.touch) { root.touch-selecting = true; }
                     root.focusing = true;
                     input.focus();
                     input.select-all();
@@ -953,16 +1064,6 @@ export component ChatView inherits Rectangle {
                     spacing: 6px;
                     Rectangle {
                         horizontal-stretch: 1;
-                        if input.text == "": Text {
-                            x: 0;
-                            width: parent.width;
-                            text: root.can-send ? "Message " + root.title : root.title + " is offline";
-                            color: Theme.dim-text;
-                            font-size: root.touch ? 15px : 13px;
-                            vertical-alignment: center;
-                            overflow: elide;
-                            accessible-role: none;
-                        }
                         ContextMenuArea {
                             enabled: root.can-send;
                             Menu {
@@ -990,12 +1091,12 @@ export component ChatView inherits Rectangle {
                                 MenuSeparator { }
                                 MenuItem {
                                     title: "Cut";
-                                    enabled: input.anchor-position-byte-offset != input.cursor-position-byte-offset;
+                                    enabled: input.has-selection;
                                     activated => { input.cut(); }
                                 }
                                 MenuItem {
                                     title: "Copy";
-                                    enabled: input.anchor-position-byte-offset != input.cursor-position-byte-offset;
+                                    enabled: input.has-selection;
                                     activated => { input.copy(); }
                                 }
                                 MenuItem {
@@ -1012,15 +1113,15 @@ export component ChatView inherits Rectangle {
                                     }
                                 }
                             }
-                            input := TextInput {
-                                single-line: true;
+                            input := EditableInput {
                                 enabled: root.can-send;
-                                vertical-alignment: center;
-                                color: Theme.text;
+                                has-custom-menu: true;
+                                custom-paste: true;
+                                placeholder: root.can-send ? "Message " + root.title : root.title + " is offline";
                                 font-size: root.touch ? 15px : 13px;
-                                accessible-role: text-input;
-                                accessible-label: "Message text";
+                                input-label: "Message text";
                                 accepted => { root.submit(); }
+                                paste-requested => { root.paste(); }
                                 key-pressed(e) => {
                                     // Slint pastes text; it has no pictures. Cmd is `control` on macOS.
                                     if (e.modifiers.control && !e.modifiers.alt && (e.text == "v" || e.text == "V") && ChatActions.paste-media()) {

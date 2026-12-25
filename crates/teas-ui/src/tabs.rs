@@ -28,6 +28,9 @@ pub struct TabMeta {
 	pub id: ConnectionId,
 	/// Bookmark name or address, until the server tells us its name.
 	pub label: String,
+	/// The server address (`ConnectParams.address`), used as the stable CallKit handle.
+	#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+	pub address: String,
 	/// The identity this connection uses, to save a raised security level.
 	pub identity: Option<IdentityId>,
 }
@@ -36,7 +39,7 @@ pub struct TabMeta {
 pub struct Parked {
 	pub(crate) state: Arc<ServerState>,
 	pub(crate) view: TreeViewState,
-	status: StatusInfo,
+	pub(crate) status: StatusInfo,
 	history: HistoryView,
 	chats: ChatList,
 	last_failure: Option<String>,
@@ -195,7 +198,12 @@ impl Ui {
 			// key may wait on the keychain. Without one the client creates an identity and
 			// `Notification::IdentityCreated` saves it.
 			let id = client.connect(params.clone());
-			self.tabs.borrow_mut().push(TabMeta { id, label: label.clone(), identity });
+			self.tabs.borrow_mut().push(TabMeta {
+				id,
+				label: label.clone(),
+				address: params.address.clone(),
+				identity,
+			});
 			id
 		};
 		self.set_active_tab(Some(id));

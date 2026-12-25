@@ -14,12 +14,24 @@ pub(crate) struct AccountView {
 	/// The last sync's result this session, or why signing in or syncing failed.
 	pub message: Option<String>,
 	pub failed: bool,
+	/// Last e-mail tried in the native iOS sign-in sheet, so a failed attempt stays filled in.
+	pub last_email: String,
 }
 
 impl Ui {
 	pub(crate) fn connect_account_callbacks(&self, w: &AppWindow) {
+		w.set_native_account_sign_in(cfg!(target_os = "ios"));
 		w.on_account_sign_in(|email, password| {
 			crate::with_ui(|ui| ui.account_sign_in(email.trim().to_string(), password.to_string()));
+		});
+		w.on_account_sign_in_native(|| {
+			#[cfg(target_os = "ios")]
+			crate::with_ui(|ui| {
+				if let Some(w) = ui.window() {
+					let email = ui.account_view.borrow().last_email.clone();
+					crate::ios::present_myteamspeak_sign_in(&w, email);
+				}
+			});
 		});
 		w.on_account_sync(|| crate::with_ui(|ui| ui.account_sync()));
 		w.on_account_sign_out(|| crate::with_ui(|ui| ui.account_sign_out()));
@@ -70,7 +82,7 @@ impl Ui {
 		self.refresh_account();
 	}
 
-	fn account_sign_in(&self, email: String, password: String) {
+	pub(crate) fn account_sign_in(&self, email: String, password: String) {
 		if self.account_view.borrow().busy || email.is_empty() || password.is_empty() {
 			return;
 		}
@@ -78,6 +90,7 @@ impl Ui {
 			v.busy = true;
 			v.message = Some("Signing in…".into());
 			v.failed = false;
+			v.last_email = email.clone();
 		});
 		let mail = email.clone();
 		self.store_in_background(

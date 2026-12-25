@@ -1,7 +1,7 @@
 // The channel editor: create a channel or change one.
-import { CheckBox, ComboBox, Slider, TextEdit } from "std-widgets.slint";
+import { CheckBox, ComboBox, Slider } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Field, PushButton } from "widgets.slint";
+import { Field, MultiLineField, PushButton } from "widgets.slint";
 
 export component ChannelEditor inherits VerticalLayout {
     in property <bool> is-new;
@@ -69,13 +69,13 @@ export component ChannelEditor inherits VerticalLayout {
     VerticalLayout {
         spacing: 6px;
         Text { text: "Description"; font-weight: 600; }
-        TextEdit {
-            height: root.touch ? 84px : 96px;
+        MultiLineField {
+            height: root.touch ? 96px : 96px;
             text <=> root.description;
+            font-size: root.touch ? 15px : 13px;
             placeholder-text: root.description-loading ? "Loading…" : "Shown in the details panel. BBCode works, like [b]bold[/b] and [url]links[/url].";
             enabled: !root.description-loading;
-            wrap: word-wrap;
-            accessible-label: "Description";
+            input-label: "Description";
         }
     }
     HorizontalLayout {

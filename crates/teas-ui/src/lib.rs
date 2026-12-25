@@ -12,6 +12,8 @@ mod actions;
 mod audio;
 mod bans_ui;
 pub mod bbcode;
+#[cfg(target_os = "ios")]
+mod callkit;
 mod channel_ui;
 pub mod chat_model;
 mod chat_ui;
@@ -28,6 +30,8 @@ mod groups_ui;
 pub mod highlight;
 mod icons;
 mod identities_ui;
+#[cfg(target_os = "ios")]
+mod ios;
 mod move_ui;
 mod palette;
 mod prefs;
@@ -38,6 +42,7 @@ mod sound_packs;
 mod sounds_ui;
 mod start;
 mod tabs;
+mod text_edit;
 #[cfg(all(
 	feature = "desktop",
 	any(target_os = "macos", target_os = "windows", target_os = "linux")
@@ -225,6 +230,14 @@ struct Ui {
 		any(target_os = "macos", target_os = "windows", target_os = "linux")
 	))]
 	tray: RefCell<Option<tray::Tray>>,
+	#[cfg(target_os = "ios")]
+	callkit: RefCell<Option<callkit::CallKit>>,
+	/// Client IDs currently speaking on the active CallKit voice connection, newest first.
+	#[cfg(target_os = "ios")]
+	callkit_talkers: RefCell<Vec<u16>>,
+	/// Delays reverting the CarPlay call title after the last talker goes quiet.
+	#[cfg(target_os = "ios")]
+	callkit_revert_timer: RefCell<Timer>,
 }
 
 thread_local! {
@@ -291,6 +304,8 @@ fn install_winit_event_handler(window: &AppWindow) {
 
 /// Start the UI and run the event loop until the window closes.
 pub fn run(opts: RunOptions) -> anyhow::Result<()> {
+	#[cfg(target_os = "ios")]
+	callkit::register_scene_delegate();
 	let window = AppWindow::new()?;
 	window.set_force_compact(opts.compact);
 	window.set_app_version(VERSION.into());
@@ -403,6 +418,12 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 			any(target_os = "macos", target_os = "windows", target_os = "linux")
 		))]
 		tray: RefCell::new(None),
+		#[cfg(target_os = "ios")]
+		callkit: RefCell::new(if opts.demo { None } else { callkit::CallKit::new() }),
+		#[cfg(target_os = "ios")]
+		callkit_talkers: RefCell::new(Vec::new()),
+		#[cfg(target_os = "ios")]
+		callkit_revert_timer: RefCell::new(Timer::default()),
 	});
 	UI.with(|u| *u.borrow_mut() = Some(ui.clone()));
 
@@ -414,11 +435,14 @@ pub fn run(opts: RunOptions) -> anyhow::Result<()> {
 	ui.connect_files_callbacks(&window);
 	ui.connect_finder_callbacks(&window);
 	ui.connect_chat_callbacks(&window);
+	ui.connect_text_edit_callbacks(&window);
 	#[cfg(all(
 		feature = "desktop",
 		any(target_os = "macos", target_os = "windows", target_os = "linux")
 	))]
 	install_winit_event_handler(&window);
+	#[cfg(target_os = "ios")]
+	ios::install_ios_event_handler(&window);
 	ui.chat.set_preview_requester(Box::new(|url| {
 		// Rows render while the model is borrowed: ask from the event loop.
 		let url = url.to_string();
@@ -1460,6 +1484,18 @@ impl Ui {
 		if let Notification::State { connection, state } = &n {
 			self.screen_share_state(*connection, state);
 			self.restore_user_audio(*connection, state);
+			#[cfg(target_os = "ios")]
+			self.callkit_on_state(*connection, state);
+		}
+		#[cfg(target_os = "ios")]
+		if let Notification::Talking { connection, client, talking } = &n {
+			self.callkit_on_talking(*connection, *client, *talking);
+		}
+		#[cfg(target_os = "ios")]
+		if let Notification::Status { connection, status } = &n
+			&& let Some(ck) = self.callkit.borrow().as_ref()
+		{
+			ck.on_status(*connection, status);
 		}
 		// A new session forgets everyone's volume in the mixer; apply the saved ones again.
 		if let Notification::Status {
@@ -1565,8 +1601,32 @@ impl Ui {
 				);
 			}
 			Notification::Voice(v) => {
+				#[cfg(target_os = "ios")]
+				let prev_conn = self.voice_connection.get();
 				self.voice_connection.set(v.connection);
 				self.show_muted(v.input_muted, v.output_muted);
+				#[cfg(target_os = "ios")]
+				{
+					if v.connection != prev_conn || v.phase == teas_client::VoicePhase::Idle {
+						self.callkit_talkers.borrow_mut().clear();
+						self.callkit_revert_timer.borrow().stop();
+					}
+					if let Some(ck) = self.callkit.borrow().as_ref() {
+						let (handle, label, server_name, connected) = v
+							.connection
+							.map(|c| {
+								let (label, server) = self.callkit_display(c);
+								(self.callkit_handle(c), label, server, self.callkit_connected(c))
+							})
+							.unwrap_or_default();
+						ck.sync_voice(&v, handle, label, server_name, connected);
+					}
+					if (v.connection.is_none() || v.phase == teas_client::VoicePhase::Idle)
+						&& let Some(audio) = self.audio.borrow().as_ref()
+					{
+						audio.stop();
+					}
+				}
 			}
 			Notification::Image { url, data } => self.on_image(url, data),
 			Notification::LinkPreview { url, preview } => {
@@ -1596,6 +1656,261 @@ impl Ui {
 			| Notification::Sound(_) => {}
 		}
 	}
+
+	#[cfg(target_os = "ios")]
+	fn callkit_handle(&self, conn: ConnectionId) -> String {
+		self.tabs
+			.borrow()
+			.iter()
+			.find(|t| t.id == conn)
+			.map(|t| if t.address.is_empty() { t.label.clone() } else { t.address.clone() })
+			.unwrap_or_default()
+	}
+
+	#[cfg(target_os = "ios")]
+	fn callkit_display(&self, conn: ConnectionId) -> (String, String) {
+		let talkers = self.callkit_talkers.borrow();
+		let state_result = if self.active_tab() == Some(conn) {
+			Some(format_callkit_label(&self.state.borrow(), &talkers))
+		} else {
+			self.parked.borrow().get(&conn).map(|p| format_callkit_label(&p.state, &talkers))
+		};
+		if let Some((label, server)) = state_result
+			&& !label.is_empty()
+		{
+			return (label, server);
+		}
+		let tab_label = self
+			.tabs
+			.borrow()
+			.iter()
+			.find(|t| t.id == conn)
+			.map(|t| t.label.clone())
+			.unwrap_or_default();
+		(tab_label.clone(), tab_label)
+	}
+
+	#[cfg(target_os = "ios")]
+	fn callkit_on_state(&self, connection: ConnectionId, state: &ServerState) {
+		if self.voice_connection.get() == Some(connection) {
+			// Drop talkers that left our channel (or after we switched channels).
+			let own = state.own_channel();
+			self.callkit_talkers.borrow_mut().retain(|id| {
+				state.clients.get(id).is_some_and(|c| own.is_some_and(|ch| c.channel == ch))
+			});
+		}
+		if let Some(ck) = self.callkit.borrow().as_ref() {
+			let talkers = if self.voice_connection.get() == Some(connection) {
+				self.callkit_talkers.borrow().clone()
+			} else {
+				Vec::new()
+			};
+			let (label, server) = format_callkit_label(state, &talkers);
+			ck.on_metadata(connection, label, (!server.is_empty()).then_some(server));
+		}
+	}
+
+	#[cfg(target_os = "ios")]
+	fn callkit_on_talking(&self, connection: ConnectionId, client: u16, talking: bool) {
+		if self.voice_connection.get() != Some(connection) {
+			return;
+		}
+		let changed = {
+			let mut talkers = self.callkit_talkers.borrow_mut();
+			if talking {
+				let had = talkers.first() == Some(&client);
+				talkers.retain(|&id| id != client);
+				talkers.insert(0, client);
+				!had
+			} else {
+				let before = talkers.len();
+				talkers.retain(|&id| id != client);
+				talkers.len() != before
+			}
+		};
+		if !changed {
+			return;
+		}
+		if !self.callkit_talkers.borrow().is_empty() {
+			self.callkit_revert_timer.borrow().stop();
+			self.refresh_callkit_label(connection);
+		} else {
+			// Hold the last speaker briefly so natural pauses don't flicker the CarPlay title.
+			self.callkit_revert_timer.borrow().start(
+				TimerMode::SingleShot,
+				Duration::from_millis(1200),
+				move || {
+					with_ui(|ui| {
+						if ui.voice_connection.get() == Some(connection) {
+							ui.refresh_callkit_label(connection);
+						}
+					});
+				},
+			);
+		}
+	}
+
+	#[cfg(target_os = "ios")]
+	fn refresh_callkit_label(&self, conn: ConnectionId) {
+		if let Some(ck) = self.callkit.borrow().as_ref() {
+			let (label, server) = self.callkit_display(conn);
+			ck.on_metadata(conn, label, (!server.is_empty()).then_some(server));
+		}
+	}
+
+	#[cfg(target_os = "ios")]
+	fn callkit_connected(&self, conn: ConnectionId) -> bool {
+		if self.active_tab() == Some(conn) {
+			self.window().is_some_and(|w| w.get_status().link == LinkState::Connected)
+		} else {
+			self.parked.borrow().get(&conn).is_some_and(|p| p.status.link == LinkState::Connected)
+		}
+	}
+
+	#[cfg(target_os = "ios")]
+	pub(crate) fn callkit_set_muted(&self, muted: bool) {
+		let status = self.window().map(|w| w.get_status()).unwrap_or_default();
+		if !muted && status.output_muted {
+			self.dispatch(Action::SetOutputMuted(false));
+		}
+		self.show_muted(muted, if !muted { false } else { status.output_muted });
+		self.dispatch(Action::SetInputMuted(muted));
+		self.local_sound(if muted { "SOUND_CAPTURE_MUTED" } else { "SOUND_CAPTURE_UNMUTED" });
+	}
+
+	#[cfg(target_os = "ios")]
+	pub(crate) fn callkit_set_held(&self, held: bool) {
+		self.dispatch(if held { Action::HoldVoice } else { Action::ResumeVoice });
+	}
+
+	#[cfg(target_os = "ios")]
+	pub(crate) fn callkit_end_call(&self, conn: ConnectionId) {
+		self.close_tab(conn, true);
+	}
+
+	#[cfg(target_os = "ios")]
+	pub(crate) fn callkit_audio_activated(&self) {
+		let running = self.audio.borrow().as_ref().is_some_and(|a| a.is_running());
+		if running {
+			if let Some(audio) = self.audio.borrow().as_ref() {
+				audio.reopen();
+			}
+		} else {
+			self.start_audio();
+		}
+	}
+
+	#[cfg(target_os = "ios")]
+	pub(crate) fn callkit_audio_deactivated(&self) {
+		if let Some(audio) = self.audio.borrow().as_ref() {
+			audio.stop();
+		}
+	}
+
+	#[cfg(target_os = "ios")]
+	pub(crate) fn callkit_start_failed(&self) {
+		// Fall back to direct audio if CallKit is unavailable (e.g. simulator or region block).
+		if self.voice_connection.get().is_some()
+			&& !self.audio.borrow().as_ref().is_some_and(|a| a.is_running())
+		{
+			self.start_audio();
+		}
+	}
+
+	#[cfg(target_os = "ios")]
+	pub(crate) fn callkit_push_mute(&self, muted: bool) {
+		if let Some(ck) = self.callkit.borrow().as_ref() {
+			ck.push_mute(muted);
+		}
+	}
+
+	#[cfg(target_os = "ios")]
+	pub(crate) fn callkit_end_fallback(&self, uuid_str: &str) {
+		if let Some(ck) = self.callkit.borrow().as_ref() {
+			ck.report_ended_fallback(uuid_str);
+		}
+	}
+
+	#[cfg(target_os = "ios")]
+	pub(crate) fn callkit_reset(&self) {
+		self.dispatch(Action::HoldVoice);
+		if let Some(audio) = self.audio.borrow().as_ref() {
+			audio.stop();
+		}
+	}
+
+	/// Reconnect to a server launched from iOS / CarPlay Phone Recents (`INStartCallIntent`).
+	#[cfg(target_os = "ios")]
+	pub(crate) fn connect_from_callkit(&self, address: String) {
+		let wanted = address.trim();
+		if wanted.is_empty() {
+			return;
+		}
+		if let Some(existing) = self
+			.tabs
+			.borrow()
+			.iter()
+			.find(|t| t.address.trim().eq_ignore_ascii_case(wanted))
+			.map(|t| t.id)
+		{
+			self.activate(existing);
+			if self.voice_connection.get() != Some(existing) {
+				self.dispatch(Action::StartVoice { connection: existing });
+			}
+			return;
+		}
+		let addr = wanted.to_string();
+		self.start_connecting(move |s| s.params_for_address(&addr));
+	}
+}
+
+#[cfg(any(target_os = "ios", test))]
+fn clean_channel_name(name: &str) -> &str {
+	match teas_client::parse_spacer(name) {
+		ChannelKind::Spacer { .. } => {
+			// Extract the visible portion after the `[...spacer...]` tag.
+			name.split_once(']').map_or(name.trim(), |(_, rest)| rest.trim())
+		}
+		ChannelKind::Normal => name.trim(),
+	}
+}
+
+#[cfg(any(target_os = "ios", test))]
+fn format_callkit_label(state: &ServerState, talkers: &[u16]) -> (String, String) {
+	let channel = state
+		.own_channel()
+		.and_then(|id| state.channels.get(&id))
+		.map(|c| clean_channel_name(&c.name))
+		.filter(|s| !s.is_empty());
+	let server = state.name.trim();
+	let names: Vec<&str> = talkers
+		.iter()
+		.filter_map(|id| state.clients.get(id))
+		.map(|c| c.name.trim())
+		.filter(|s| !s.is_empty())
+		.collect();
+
+	let display = if !names.is_empty() {
+		let speakers = match names.as_slice() {
+			[a] => (*a).to_string(),
+			[a, b] => format!("{a}, {b}"),
+			[a, b, rest @ ..] => format!("{a}, {b} +{}", rest.len()),
+			[] => unreachable!(),
+		};
+		let place = channel.or((!server.is_empty()).then_some(server));
+		match place {
+			Some(p) => format!("{speakers} · {p}"),
+			None => speakers,
+		}
+	} else {
+		match (channel, server.is_empty()) {
+			(Some(ch), false) => format!("{ch} — {server}"),
+			(Some(ch), true) => ch.to_string(),
+			(None, false) => server.to_string(),
+			(None, true) => String::new(),
+		}
+	};
+	(display, server.to_string())
 }
 
 /// The status bar's state and text for a connection status.
@@ -1748,5 +2063,54 @@ mod tests {
 		assert_eq!(history_page(&db, "other", &one, None, None), (Vec::new(), true));
 		assert_eq!(history_page(&db, "srv", &ChatKey::Channel(9), None, None), (Vec::new(), true));
 		assert_eq!(history_page(&db, "srv", &ChatKey::Server, None, None), (Vec::new(), true));
+	}
+
+	#[test]
+	fn callkit_label_strips_spacer_and_formats_talkers() {
+		assert_eq!(
+			clean_channel_name("[cspacer10]Willkommenshalle & Regeln"),
+			"Willkommenshalle & Regeln"
+		);
+		assert_eq!(clean_channel_name("[*spacer0]-"), "-");
+		assert_eq!(clean_channel_name("Lobby"), "Lobby");
+
+		let mut state =
+			ServerState { name: "My Server".into(), own_client: 1, ..ServerState::default() };
+		state.channels.insert(
+			1,
+			teas_client::ChannelInfo {
+				id: 1,
+				name: "[cspacer10]Lobby".into(),
+				..teas_client::ChannelInfo::default()
+			},
+		);
+		for (id, name) in [(1, "Me"), (2, "Alice"), (3, "Bob"), (4, "Carol")] {
+			state.clients.insert(
+				id,
+				teas_client::ClientInfo {
+					id,
+					channel: 1,
+					name: name.into(),
+					..teas_client::ClientInfo::default()
+				},
+			);
+		}
+
+		assert_eq!(
+			format_callkit_label(&state, &[]),
+			("Lobby — My Server".into(), "My Server".into())
+		);
+		assert_eq!(
+			format_callkit_label(&state, &[2]),
+			("Alice · Lobby".into(), "My Server".into())
+		);
+		assert_eq!(
+			format_callkit_label(&state, &[2, 3]),
+			("Alice, Bob · Lobby".into(), "My Server".into())
+		);
+		assert_eq!(
+			format_callkit_label(&state, &[2, 3, 4]),
+			("Alice, Bob +1 · Lobby".into(), "My Server".into())
+		);
 	}
 }

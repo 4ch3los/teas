@@ -3,7 +3,7 @@
 import { ListView, Switch, CheckBox, ScrollView } from "std-widgets.slint";
 import { GroupChoice, GroupListItem, MemberItem, PermissionItem } from "types.slint";
 import { Theme, Icons } from "theme.slint";
-import { Icon, ToolButton, Field, PushButton } from "widgets.slint";
+import { EditableInput, Icon, ToolButton, Field, PushButton } from "widgets.slint";
 
 component SheetHeader inherits HorizontalLayout {
     in property <string> title;
@@ -450,23 +450,15 @@ component NumberField inherits Rectangle {
     // Rows are reused while scrolling: show the new row's value.
     changed value => { input.text = root.value; }
     init => { input.text = root.value; }
-    if input.text == "": Text {
-        text: root.placeholder;
-        color: Theme.dim-text;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        font-size: 12px;
-    }
-    input := TextInput {
+    input := EditableInput {
         x: 6px;
         width: parent.width - 12px;
-        single-line: true;
+        height: parent.height;
+        placeholder: root.placeholder;
         horizontal-alignment: center;
-        vertical-alignment: center;
         font-size: root.touch ? 14px : 12px;
-        color: root.dim ? Theme.dim-text : Theme.text;
-        accessible-role: text-input;
-        accessible-label: root.label;
+        text-color: root.dim ? Theme.dim-text : Theme.text;
+        input-label: root.label;
         accepted => { root.apply(self.text); }
         changed has-focus => {
             if (!self.has-focus && self.text != root.value) {

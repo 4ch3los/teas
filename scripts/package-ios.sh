@@ -116,20 +116,25 @@ cat > "$APP/Info.plist" <<PLIST
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<!-- Keeps the app, and with it the server connection, running in the background while the
-	     voice-chat audio session is active; without it iOS suspends the app within seconds. -->
-	<key>UIBackgroundModes</key><array><string>audio</string></array>
-	<!-- iOS 27 stops apps without the scene lifecycle; Slint brings the scene delegate. -->
+	     voice-chat audio session is active, and lets CallKit register active calls. -->
+	<key>UIBackgroundModes</key><array><string>audio</string><string>voip</string></array>
+	<!-- iOS 27 stops apps without the scene lifecycle; TeasWindowSceneDelegate adopts it
+	     and forwards CarPlay/Phone Recents INStartCallIntent launches to Teas. -->
 	<key>UIApplicationSceneManifest</key><dict>
 		<key>UIApplicationSupportsMultipleScenes</key><false/>
 		<key>UISceneConfigurations</key><dict>
 			<key>UIWindowSceneSessionRoleApplication</key><array>
 				<dict>
 					<key>UISceneConfigurationName</key><string>Default</string>
-					<key>UISceneDelegateClassName</key><string>SlintWindowSceneDelegate</string>
+					<key>UISceneDelegateClassName</key><string>TeasWindowSceneDelegate</string>
 				</dict>
 			</array>
 		</dict>
 	</dict>
+	<key>NSUserActivityTypes</key><array>
+		<string>INStartCallIntent</string>
+		<string>INStartAudioCallIntent</string>
+	</array>
 	<key>NSMicrophoneUsageDescription</key><string>Teas uses the microphone for voice chat.</string>
 	<key>NSLocalNetworkUsageDescription</key><string>Teas connects to TeamSpeak servers on your network.</string>
 </dict>

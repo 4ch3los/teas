@@ -18,7 +18,9 @@ impl Ui {
 		)));
 		self.refresh_devices();
 		if with_audio {
-			// Opens on its own thread, so the window shows and stays responsive.
+			// On iOS, CallKit activates the audio session when a voice connection starts;
+			// opening the microphone on launch would pause CarPlay music while idle.
+			#[cfg(not(target_os = "ios"))]
 			self.start_audio();
 		} else {
 			w.set_audio_error("Voice is off (started with --no-audio).".into());
@@ -43,7 +45,7 @@ impl Ui {
 	}
 
 	/// Open (or reopen) the devices from the settings; failures show in the views.
-	fn start_audio(&self) {
+	pub(crate) fn start_audio(&self) {
 		let settings = self.settings.borrow().audio.clone();
 		let audio = self.audio.borrow();
 		let Some(audio) = audio.as_ref() else { return };
@@ -106,10 +108,16 @@ impl Ui {
 		if after.audio != before.audio {
 			let devices_changed = after.audio.input_device != before.audio.input_device
 				|| after.audio.output_device != before.audio.output_device;
-			if devices_changed || !self.audio.borrow().as_ref().is_some_and(|a| a.is_running()) {
-				self.start_audio();
-			} else if let Some(a) = self.audio.borrow().as_ref() {
-				a.apply(&after.audio);
+			if let Some(a) = self.audio.borrow().as_ref() {
+				if a.is_running() {
+					if devices_changed {
+						self.start_audio();
+					} else {
+						a.apply(&after.audio);
+					}
+				} else if cfg!(not(target_os = "ios")) {
+					self.start_audio();
+				}
 			}
 			// A failed device leaves the error up until a start succeeds.
 		}

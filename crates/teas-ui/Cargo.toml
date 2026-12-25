@@ -54,6 +54,79 @@ notify-rust = { version = "4", optional = true }
 # Native open and save dialogs (identity import and export).
 rfd = { version = "0.15", optional = true, default-features = false, features = ["xdg-portal", "tokio"] }
 
+[target.'cfg(target_os = "ios")'.dependencies]
+# Native myTeamSpeak sign-in sheet (real UITextFields for 1Password / iOS AutoFill),
+# touch long-press observer on the winit window, and CallKit for lock-screen / CarPlay calls.
+slint = { workspace = true, features = ["unstable-winit-030"] }
+block2 = "0.6"
+objc2 = "0.6"
+objc2-avf-audio = { version = "0.3", default-features = false, features = [
+	"std",
+	"AVAudioSession",
+	"AVAudioSessionRoute",
+	"AVAudioSessionTypes",
+] }
+objc2-call-kit = { version = "0.3", default-features = false, features = [
+	"std",
+	"CXAction",
+	"CXCallAction",
+	"CXCallController",
+	"CXCallUpdate",
+	"CXEndCallAction",
+	"CXHandle",
+	"CXProvider",
+	"CXProviderConfiguration",
+	"CXSetHeldCallAction",
+	"CXSetMutedCallAction",
+	"CXStartCallAction",
+	"CXTransaction",
+	"block2",
+	"dispatch2",
+	"objc2-avf-audio",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+	"std",
+	"NSArray",
+	"NSData",
+	"NSDate",
+	"NSError",
+	"NSObject",
+	"NSSet",
+	"NSString",
+	"NSUUID",
+	"NSUserActivity",
+	"NSValue",
+] }
+objc2-ui-kit = { version = "0.3", default-features = false, features = [
+	"NSLayoutAnchor",
+	"NSLayoutConstraint",
+	"UIBarButtonItem",
+	"UIBarItem",
+	"UIColor",
+	"UIControl",
+	"UIFont",
+	"UIFontDescriptor",
+	"UILabel",
+	"UILayoutGuide",
+	"UINavigationController",
+	"UINavigationItem",
+	"UIPresentationController",
+	"UIResponder",
+	"UIScene",
+	"UISceneOptions",
+	"UISceneSession",
+	"UISheetPresentationController",
+	"UIStackView",
+	"UITextField",
+	"UITextInputTraits",
+	"UIView",
+	"UIViewController",
+	"UIWindow",
+	"UIWindowScene",
+	"objc2-core-foundation",
+] }
+raw-window-handle = "0.6"
+
 [dev-dependencies]
 hound = "3"
 tempfile.workspace = true

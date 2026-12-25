@@ -55,6 +55,12 @@ sed -e 's/viewBox="0 0 1024 1024"/viewBox="100 100 824 824"/' \
 swift "$TMP/render.swift" "$TMP/ios/icon.svg" "$TMP/ios" opaque 1024
 cp "$TMP/ios/teas-1024.png" "$OUT/teas-ios-1024.png"
 
+# iOS CallKit monochrome template icon (40x40 pt @3x = 120x120 px, white glyph on alpha).
+sed -e 's/viewBox="0 0 1024 1024"/viewBox="192 176 640 640"/' \
+	-e '/fill="url(#bg)"/d' "$SVG" >"$TMP/ios/callkit.svg"
+swift "$TMP/render.swift" "$TMP/ios/callkit.svg" "$TMP/ios" alpha 120
+cp "$TMP/ios/teas-120.png" "$ROOT/packaging/ios/callkit-icon.png"
+
 # macOS: an iconset with the 1x and 2x names iconutil expects.
 SET="$TMP/teas.iconset"
 mkdir -p "$SET"

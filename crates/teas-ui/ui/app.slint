@@ -1,7 +1,7 @@
 import { Button, AboutSlint, Slider, Palette, ComboBox, ScrollView } from "std-widgets.slint";
 import { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, DetailFact, DetailTag, DetailTagRow, DetailMember, ServerHeader, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UpdateState, UserAction, PromptInfo, IdentityItem, ImportItem, BookmarkSection, AccountState, ChannelDraft, FileItem, TransferItem, PaletteItem, SoundEventItem, GroupChoice, GroupListItem, MemberItem, PermissionItem, ScreenStream, ShareSource, BanItem } from "types.slint";
 import { Theme, Icons } from "theme.slint";
-import { Avatar, Icon, ToolButton, Field, PushButton, Sheet } from "widgets.slint";
+import { Avatar, Icon, ToolButton, Field, PushButton, Sheet, TextEditBar, TextEditBridge, TextEditCallout } from "widgets.slint";
 import { StartScreen, BookmarkEditor } from "start.slint";
 import { ChannelEditor } from "channel.slint";
 import { FilesView } from "files.slint";
@@ -18,6 +18,7 @@ import { ScreenView, ScreenChooser } from "screen.slint";
 
 export { FinderState, FinderItem } from "finder.slint";
 export { ChatActions } from "chat.slint";
+export { SelectionRange, TextEditBridge } from "widgets.slint";
 export { TreeItem, MessageItem, SegmentKind, StatusInfo, RowKind, LinkState, SpacerAlign, DetailsInfo, DetailsKind, DetailFact, DetailTag, DetailTagRow, DetailMember, ServerHeader, Screen, BookmarkItem, BookmarkDraft, ServerTab, ChatTab, ChatTabKind, SettingsData, UpdateState, UserAction, PromptInfo, BookmarkSection, AccountState, ChannelDraft, FileItem, TransferItem, PaletteItem, GroupChoice, GroupListItem, MemberItem, PermissionItem }
 
 // Small caps heading over a section of the details panel.
@@ -1012,7 +1013,9 @@ export component AppWindow inherits Window {
     in property <int> bookmark-count;
     // The myTeamSpeak account (settings and the start screen).
     in property <AccountState> account;
+    in property <bool> native-account-sign-in;
     callback account-sign-in(string, string);
+    callback account-sign-in-native();
     callback account-sync();
     callback account-sign-out();
     callback account-sync-on-start(bool);
@@ -1277,6 +1280,19 @@ export component AppWindow inherits Window {
     property <int> prompt-choice;
 
     // Keyboard shortcuts
+    // Reset bridge state if the focused TextInput was destroyed (e.g. a sheet closed).
+    property <bool> any-text-input-focused: TextInputInterface.text-input-focused;
+    changed any-text-input-focused => {
+        if (!root.any-text-input-focused) {
+            TextEditBridge.reset();
+        }
+    }
+    property <bool> show-text-edit-bar: root.compact && TextInputInterface.text-input-focused && TextEditBridge.active-count > 0;
+    property <length> keyboard-bottom: TextInputInterface.text-input-focused
+        ? max(root.safe-area-insets.bottom, root.virtual-keyboard-size.height)
+        : root.safe-area-insets.bottom;
+    property <length> bottom-inset: root.keyboard-bottom + (root.show-text-edit-bar ? 42px : 0px);
+
     FocusScope {
         key-pressed(e) => {
             if (e.modifiers.control || e.modifiers.meta) && e.modifiers.shift {
@@ -1296,16 +1312,15 @@ export component AppWindow inherits Window {
 
         VerticalLayout {
             // Keep clear of the notch, status bar and home indicator on phones, and of the
-            // on-screen keyboard while it is shown. All zero on desktop. The keyboard size only
-            // counts while a text field has focus: on iOS Slint follows the keyboard's animation
-            // frame by frame, and a hide it doesn't see (such as in the background) leaves the
-            // old height behind, which kept an empty band at the bottom of the screen.
+            // on-screen keyboard + touch edit bar while a text field has focus. All zero on
+            // desktop. The keyboard size only counts while a text field has focus: on iOS
+            // Slint follows the keyboard's animation frame by frame, and a hide it doesn't
+            // see (such as in the background) leaves the old height behind, which kept an
+            // empty band at the bottom of the screen.
             padding-top: root.safe-area-insets.top;
             padding-left: root.safe-area-insets.left;
             padding-right: root.safe-area-insets.right;
-            padding-bottom: TextInputInterface.text-input-focused
-                ? max(root.safe-area-insets.bottom, root.virtual-keyboard-size.height)
-                : root.safe-area-insets.bottom;
+            padding-bottom: root.bottom-inset;
 
             if root.server-tabs.length > 0: ServerTabStrip {
                 tabs: root.server-tabs;
@@ -2149,7 +2164,7 @@ export component AppWindow inherits Window {
             drop-shadow-color: #0008;
             SettingsView {
                 y: root.compact ? root.safe-area-insets.top : 0px;
-                height: parent.height - self.y;
+                height: parent.height - self.y - (root.compact ? root.bottom-inset : 0px);
                 data <=> root.settings;
                 input-devices: root.input-devices;
                 output-devices: root.output-devices;
@@ -2166,7 +2181,9 @@ export component AppWindow inherits Window {
                 identities: root.identities;
                 identity-busy: root.identity-busy;
                 account: root.account;
+                native-account-sign-in: root.native-account-sign-in;
                 account-sign-in(e, p) => { root.account-sign-in(e, p); }
+                account-sign-in-native => { root.account-sign-in-native(); }
                 account-sync => { root.account-sync(); }
                 account-sign-out => { root.account-sign-out(); }
                 account-sync-on-start(on) => { root.account-sync-on-start(on); }
@@ -2294,7 +2311,7 @@ export component AppWindow inherits Window {
             border-color: Theme.border;
             FirstRun {
                 y: root.compact ? root.safe-area-insets.top : 0px;
-                height: parent.height - self.y;
+                height: parent.height - self.y - (root.compact ? root.bottom-inset : 0px);
                 data <=> root.settings;
                 input-devices: root.input-devices;
                 level-db: root.input-level;
@@ -2338,5 +2355,19 @@ export component AppWindow inherits Window {
                 Button { text: "Close"; clicked => { root.show-about = false; } }
             }
         }
+    }
+
+    // Floating long-press edit callout for focused text inputs on iOS / touch.
+    if root.show-text-edit-bar && TextEditBridge.menu-open: TextEditCallout {
+        width: root.width;
+        height: root.height;
+        top-inset: root.safe-area-insets.top;
+    }
+
+    // Touch text-editing bar docked directly above the virtual keyboard.
+    if root.show-text-edit-bar: TextEditBar {
+        x: 0px;
+        y: root.height - root.keyboard-bottom - self.height;
+        width: root.width;
     }
 }

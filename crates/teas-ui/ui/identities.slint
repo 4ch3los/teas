@@ -1,7 +1,7 @@
-import { CheckBox, ScrollView, SpinBox, TextEdit } from "std-widgets.slint";
+import { CheckBox, ScrollView, SpinBox } from "std-widgets.slint";
 import { IdentityItem, ImportItem } from "types.slint";
 import { Theme, Icons } from "theme.slint";
-import { Avatar, Field, PushButton, Tag, Icon } from "widgets.slint";
+import { Avatar, Field, MultiLineField, PushButton, Tag, Icon } from "widgets.slint";
 
 // A read-only block of text that can be selected and copied.
 component CopyText inherits Rectangle {
@@ -363,12 +363,11 @@ export component ImportIdentities inherits VerticalLayout {
     }
     VerticalLayout {
         spacing: 6px;
-        paste := TextEdit {
-            height: 64px;
-            wrap: word-wrap;
-            font-size: 12px;
+        paste := MultiLineField {
+            height: root.touch ? 84px : 64px;
+            font-size: root.touch ? 14px : 12px;
             placeholder-text: "[Identity] … or 123V…";
-            accessible-label: "Identity to import";
+            input-label: "Identity to import";
         }
         HorizontalLayout {
             alignment: end;

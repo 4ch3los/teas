@@ -104,9 +104,14 @@ impl AudioSession for IosSession {
 	}
 
 	fn deactivate(&mut self) {
-		// SAFETY: as above.
+		use objc2_avf_audio::{AVAudioSession, AVAudioSessionSetActiveOptions};
+		// SAFETY: as above. NotifyOthersOnDeactivation lets iOS / CarPlay resume music or
+		// podcasts automatically once voice chat ends.
 		unsafe {
-			let _ = objc2_avf_audio::AVAudioSession::sharedInstance().setActive_error(false);
+			let _ = AVAudioSession::sharedInstance().setActive_withOptions_error(
+				false,
+				AVAudioSessionSetActiveOptions::NotifyOthersOnDeactivation,
+			);
 		}
 	}
 

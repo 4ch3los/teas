@@ -253,6 +253,26 @@ impl Store {
 		Ok((params, identity, display_name(&b)))
 	}
 
+	/// Connect to `address`, reusing a matching bookmark's password, identity and channel
+	/// when one exists (used when redialing from iOS / CarPlay Recents).
+	#[cfg(target_os = "ios")]
+	pub fn params_for_address(
+		&self,
+		address: &str,
+	) -> anyhow::Result<(ConnectParams, IdentityId, String)> {
+		let wanted = address.trim();
+		if let Ok(list) = self.bookmarks.list()
+			&& let Some(id) = list
+				.into_iter()
+				.find(|b| b.address.trim().eq_ignore_ascii_case(wanted))
+				.and_then(|b| b.id)
+		{
+			return self.bookmark_params(id.0);
+		}
+		let (params, identity) = self.quick_params(wanted, "", "")?;
+		Ok((params, identity, wanted.to_string()))
+	}
+
 	/// Quick connect with the default identity; remembers the nickname for next time.
 	pub fn quick_params(
 		&self,

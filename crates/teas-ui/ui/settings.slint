@@ -250,7 +250,9 @@ export component SettingsView inherits Rectangle {
     callback identity-export(int);
     callback identity-delete(int, string);
     in property <AccountState> account;
+    in property <bool> native-account-sign-in;
     callback account-sign-in(string, string);
+    callback account-sign-in-native();
     callback account-sync();
     callback account-sign-out();
     callback account-sync-on-start(bool);
@@ -828,7 +830,9 @@ export component SettingsView inherits Rectangle {
                     if root.page == 5: AccountPage {
                         account: root.account;
                         touch: root.touch;
+                        native-sign-in: root.native-account-sign-in;
                         sign-in(e, p) => { root.account-sign-in(e, p); }
+                        sign-in-native => { root.account-sign-in-native(); }
                         sync => { root.account-sync(); }
                         sign-out => { root.account-sign-out(); }
                         sync-on-start(on) => { root.account-sync-on-start(on); }

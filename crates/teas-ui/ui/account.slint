@@ -19,7 +19,11 @@ component Card inherits Rectangle {
 export component AccountPage inherits VerticalLayout {
     in property <AccountState> account;
     in property <bool> touch;
+    // On iOS, sign-in opens a native UIKit sheet with real UITextFields so AutoFill
+    // (1Password, iCloud Keychain) works for both e-mail and password.
+    in property <bool> native-sign-in;
     callback sign-in(string, string);
+    callback sign-in-native();
     callback sync();
     callback sign-out();
     callback sync-on-start(bool);
@@ -63,7 +67,7 @@ export component AccountPage inherits VerticalLayout {
                 }
             }
         }
-        Field {
+        if !root.native-sign-in: Field {
             label: "E-mail";
             placeholder: "you@example.org";
             touch: root.touch;
@@ -72,6 +76,8 @@ export component AccountPage inherits VerticalLayout {
             accepted => { password.focus(); }
         }
         password := Field {
+            visible: !root.native-sign-in;
+            height: !root.native-sign-in ? self.preferred-height : 0px;
             label: "Password";
             password: true;
             touch: root.touch;
@@ -99,7 +105,13 @@ export component AccountPage inherits VerticalLayout {
                 primary: true;
                 touch: root.touch;
                 enabled: !root.account.busy;
-                clicked => { root.submit(); }
+                clicked => {
+                    if (root.native-sign-in) {
+                        root.sign-in-native();
+                    } else {
+                        root.submit();
+                    }
+                }
             }
         }
     }

@@ -126,7 +126,9 @@ impl CaptureProcessor {
 
 	/// Feed captured samples. `emit` is called for every packet that should be sent.
 	pub fn push(&mut self, samples: &[f32], mut emit: impl FnMut(OutPacket)) {
-		self.pending.extend_from_slice(samples);
+		// A single NaN from a driver would stay in the noise suppression's state and keep the
+		// voice activation shut for good.
+		self.pending.extend(samples.iter().map(|s| if s.is_finite() { *s } else { 0.0 }));
 		while self.pending.len() >= FRAME_SAMPLES {
 			self.frame.copy_from_slice(&self.pending[..FRAME_SAMPLES]);
 			self.pending.drain(..FRAME_SAMPLES);
@@ -302,6 +304,16 @@ mod tests {
 		// Skip the codec's start-up delay, then compare loudness.
 		let tail = &decoded[FRAME_SAMPLES * 5..];
 		assert!((rms_db(tail) - rms_db(&input)).abs() < 1.5);
+	}
+
+	#[test]
+	fn broken_samples_do_not_stick() {
+		let mut p = CaptureProcessor::new().unwrap();
+		p.set_noise_suppression(true);
+		run(&mut p, &[f32::NAN; FRAME_SAMPLES]);
+		run(&mut p, &[f32::INFINITY; FRAME_SAMPLES]);
+		run(&mut p, &sine(0.5, FRAME_SAMPLES * 10));
+		assert!(p.level().db > -100.0, "{:?}", p.level());
 	}
 
 	#[test]

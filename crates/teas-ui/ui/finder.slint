@@ -3,7 +3,7 @@
 // show the message in its chat), Escape to close.
 import { ListView } from "std-widgets.slint";
 import { Theme, Icons } from "theme.slint";
-import { Icon, ToolButton } from "widgets.slint";
+import { EditableInput, Icon, ToolButton } from "widgets.slint";
 
 // One link or message found.
 export struct FinderItem {
@@ -217,30 +217,16 @@ export component HistoryFinder inherits Rectangle {
                         width: 17px;
                         Icon { source: Icons.search; size: 17px; colorize: Theme.muted-text; }
                     }
-                    Rectangle {
-                        if input.text == "": Text {
-                            x: 0;
-                            width: parent.width;
-                            text: root.links ? "Filter by address, sender or text" : "Search all messages of this server";
-                            color: Theme.dim-text;
-                            font-size: root.touch ? 16px : 15px;
-                            vertical-alignment: center;
-                            overflow: elide;
-                            accessible-role: none;
-                        }
-                        input := TextInput {
-                            text <=> FinderState.query;
-                            single-line: true;
-                            vertical-alignment: center;
-                            color: Theme.text;
-                            font-size: root.touch ? 16px : 15px;
-                            accessible-role: text-input;
-                            accessible-label: root.links ? "Filter links" : "Search messages";
-                            init => { self.focus(); }
-                            edited => {
-                                FinderState.filter(self.text);
-                                list.content-y = 0;
-                            }
+                    input := EditableInput {
+                        horizontal-stretch: 1;
+                        text <=> FinderState.query;
+                        placeholder: root.links ? "Filter by address, sender or text" : "Search all messages of this server";
+                        font-size: root.touch ? 16px : 15px;
+                        input-label: root.links ? "Filter links" : "Search messages";
+                        init => { self.focus(); }
+                        edited => {
+                            FinderState.filter(self.text);
+                            list.content-y = 0;
                         }
                     }
                 }

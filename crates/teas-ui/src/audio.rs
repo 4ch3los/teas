@@ -205,6 +205,24 @@ impl Audio {
 			engine.play_cue(cue, volume);
 		}
 	}
+
+	/// Reopen audio streams on the current route (used on iOS when CallKit activates the
+	/// audio session).
+	#[cfg(target_os = "ios")]
+	pub fn reopen(&self) {
+		if let Some(engine) = self.switch.engine() {
+			engine.reopen();
+		}
+	}
+
+	/// Close audio streams and deactivate the platform audio session (used on iOS when a
+	/// CallKit call is held or ended so the mic is released and car audio can resume).
+	#[cfg(target_os = "ios")]
+	pub fn stop(&self) {
+		self.generation.fetch_add(1, Ordering::SeqCst);
+		*self.opened.lock().unwrap() = None;
+		*self.switch.engine.lock().unwrap() = None;
+	}
 }
 
 /// Mute, volumes and whisper from before a device change.

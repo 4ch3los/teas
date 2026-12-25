@@ -21,6 +21,7 @@ mod mixer;
 mod resample;
 mod session;
 mod speech;
+mod watch;
 
 pub use capture::{CaptureProcessor, Level, TransmitMode, WhisperTarget};
 pub use cue::{Cue, CueError, Tone, decode as decode_cue};

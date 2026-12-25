@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
-use std::sync::mpsc as std_mpsc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self as std_mpsc, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -11,6 +12,7 @@ use tsproto_packets::packets::{InAudioBuf, OutPacket};
 
 use crate::devices::{find_input, find_output};
 use crate::resample::{Resampler, stereo_to};
+use crate::watch::InputWatch;
 use crate::{AudioSession, CaptureProcessor, Error, Mixer, Result, SAMPLE_RATE, TalkerId};
 
 /// Which devices to open.
@@ -33,6 +35,29 @@ enum Control {
 const SETTLE: Duration = Duration::from_millis(400);
 /// Tries to open again after a change, a second apart.
 const REOPEN_TRIES: u32 = 5;
+/// Look after the open streams between control messages. On macOS an input stream can stop
+/// or go silent without any error (after sleep, for example), and it stays on its device
+/// when the system default changes or the chosen device comes back. Not on iOS, where the
+/// audio session and CallKit decide when streams run.
+const WATCH: bool = cfg!(target_os = "macos");
+/// How often to look.
+const WATCH_INTERVAL: Duration = Duration::from_secs(2);
+
+/// An open stream and the device it runs on.
+struct Opened {
+	/// Held to keep the stream running.
+	_stream: cpal::Stream,
+	device: Option<cpal::DeviceId>,
+}
+
+/// What the capture callback has seen, for [`InputWatch`].
+#[derive(Default)]
+struct InputActivity {
+	/// Callbacks so far.
+	blocks: AtomicU64,
+	/// Callbacks with anything but digital silence.
+	sounding: AtomicU64,
+}
 
 /// Runs the device streams.
 ///
@@ -68,28 +93,29 @@ impl AudioEngine {
 				.name("teas-audio".into())
 				.spawn(move || {
 					let reopen = control_tx.clone();
+					let activity = Arc::new(InputActivity::default());
+					let open_mic = || {
+						open_input(
+							&config,
+							capture.clone(),
+							packets.clone(),
+							activity.clone(),
+							reopen.clone(),
+						)
+					};
 					let open = |microphone: bool| {
 						let output = open_output(&config, mixer.clone(), reopen.clone())?;
-						let input = if microphone {
-							Some(open_input(
-								&config,
-								capture.clone(),
-								packets.clone(),
-								reopen.clone(),
-							)?)
-						} else {
-							None
-						};
+						let input = if microphone { Some(open_mic()?) } else { None };
 						Ok::<_, Error>((output, input))
 					};
 					let first = session.activate().and_then(|()| {
 						let microphone = config.capture && session.request_microphone();
 						open(microphone)
 					});
-					let mut streams = match first {
-						Ok(s) => {
-							let _ = ready_tx.send(Ok(s.1.is_some()));
-							Some(s)
+					let (mut output, mut input) = match first {
+						Ok((output, input)) => {
+							let _ = ready_tx.send(Ok(input.is_some()));
+							(Some(output), input)
 						}
 						Err(e) => {
 							let _ = ready_tx.send(Err(e));
@@ -97,27 +123,76 @@ impl AudioEngine {
 							return;
 						}
 					};
-					let microphone = streams.as_ref().is_some_and(|s| s.1.is_some());
+					let microphone = input.is_some();
+					let mut watch = InputWatch::default();
 					// Park until told to stop (or the engine is dropped); the streams run on
 					// their own callbacks meanwhile. A device that changes its rate (a
 					// Bluetooth headset leaving headset mode) or goes away ends its stream;
 					// then the streams are opened again at the new format.
-					while let Ok(Control::Reopen) = control_rx.recv() {
+					loop {
+						let message = if WATCH {
+							control_rx.recv_timeout(WATCH_INTERVAL)
+						} else {
+							control_rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
+						};
+						match message {
+							Ok(Control::Reopen) => {}
+							Err(RecvTimeoutError::Timeout) => {
+								let trouble = if microphone {
+									watch.tick(
+										activity.blocks.load(Ordering::Relaxed),
+										activity.sounding.load(Ordering::Relaxed),
+									)
+								} else {
+									None
+								};
+								let output_moved = config.output_device.is_some()
+									&& output.as_ref().is_some_and(|o| {
+										moved(o, find_output(config.output_device.as_deref()))
+									});
+								let input_moved = input.as_ref().is_some_and(|i| {
+									moved(i, find_input(config.input_device.as_deref()))
+								});
+								if output_moved || (output.is_none() && trouble.is_some()) {
+									// Everything again, below.
+									tracing::info!(output_moved, "opening the audio devices again");
+								} else if input_moved || trouble.is_some() {
+									tracing::info!(
+										input_moved,
+										?trouble,
+										"opening the microphone again"
+									);
+									// Close first: some devices cannot be opened twice.
+									drop(input.take());
+									match open_mic() {
+										Ok(i) => input = Some(i),
+										// The watch sees no callbacks and asks again.
+										Err(error) => {
+											tracing::warn!(%error, "cannot open the microphone again");
+										}
+									}
+									continue;
+								} else {
+									continue;
+								}
+							}
+							Ok(Control::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
+						}
 						std::thread::sleep(SETTLE);
 						// One reopen for a burst of changes; a shutdown still wins.
 						let mut shutdown = false;
 						while let Ok(c) = control_rx.try_recv() {
 							shutdown |= matches!(c, Control::Shutdown);
 						}
-						drop(streams.take());
+						drop((output.take(), input.take()));
 						if shutdown {
 							break;
 						}
 						for attempt in 1..=REOPEN_TRIES {
 							match open(microphone) {
-								Ok(s) => {
+								Ok((o, i)) => {
 									tracing::info!(attempt, "audio devices opened again");
-									streams = Some(s);
+									(output, input) = (Some(o), i);
 									break;
 								}
 								Err(error) => {
@@ -127,7 +202,7 @@ impl AudioEngine {
 							}
 						}
 					}
-					drop(streams);
+					drop((output, input));
 					session.deactivate();
 				})
 				.map_err(|e| Error::Device(e.to_string()))?
@@ -159,6 +234,12 @@ impl AudioEngine {
 	pub fn capture(&self) -> MutexGuard<'_, CaptureProcessor> {
 		self.capture.lock().unwrap()
 	}
+
+	/// Close and reopen the audio streams (for example, after iOS CallKit activates the
+	/// audio session or switches the route to CarPlay).
+	pub fn reopen(&self) {
+		let _ = self.control.send(Control::Reopen);
+	}
 }
 
 impl Drop for AudioEngine {
@@ -172,6 +253,13 @@ impl Drop for AudioEngine {
 
 fn device_err(e: impl std::fmt::Display) -> Error {
 	Error::Device(e.to_string())
+}
+
+/// Whether the settings now lead to another device than the one `opened` runs on. A device
+/// that cannot be found or identified is no reason to leave the current one.
+fn moved(opened: &Opened, wanted: Result<cpal::Device>) -> bool {
+	let wanted = wanted.ok().and_then(|d| d.id().ok());
+	wanted.is_some() && opened.device.is_some() && wanted != opened.device
 }
 
 /// The rate and channels a device runs at now. Opening it at another rate would make the
@@ -206,7 +294,7 @@ fn open_output(
 	config: &EngineConfig,
 	mixer: Arc<Mutex<Mixer>>,
 	reopen: std_mpsc::Sender<Control>,
-) -> Result<cpal::Stream> {
+) -> Result<Opened> {
 	let device = find_output(config.output_device.as_deref())?;
 	let (rate, channels) = current_format(device.default_output_config(), 2);
 	tracing::info!(device = ?crate::devices::device_name(&device), rate, channels, "opening output");
@@ -247,15 +335,16 @@ fn open_output(
 		)
 		.map_err(device_err)?;
 	stream.play().map_err(device_err)?;
-	Ok(stream)
+	Ok(Opened { _stream: stream, device: device.id().ok() })
 }
 
 fn open_input(
 	config: &EngineConfig,
 	capture: Arc<Mutex<CaptureProcessor>>,
 	packets: mpsc::Sender<OutPacket>,
+	activity: Arc<InputActivity>,
 	reopen: std_mpsc::Sender<Control>,
-) -> Result<cpal::Stream> {
+) -> Result<Opened> {
 	let device = find_input(config.input_device.as_deref())?;
 	// The device's own rate and channels; mixed down to mono and converted to 48 kHz here.
 	let (rate, channels) = current_format(device.default_input_config(), 1);
@@ -269,6 +358,10 @@ fn open_input(
 		.build_input_stream(
 			stream_config,
 			move |buf: &[f32], _| {
+				activity.blocks.fetch_add(1, Ordering::Relaxed);
+				if buf.iter().any(|s| *s != 0.0) {
+					activity.sounding.fetch_add(1, Ordering::Relaxed);
+				}
 				let samples: &[f32] = if channels == 1 {
 					buf
 				} else {
@@ -296,5 +389,5 @@ fn open_input(
 		)
 		.map_err(device_err)?;
 	stream.play().map_err(device_err)?;
-	Ok(stream)
+	Ok(Opened { _stream: stream, device: device.id().ok() })
 }
