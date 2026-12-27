@@ -13,9 +13,9 @@
 #   TEAS_SIGN_KEYCHAIN      optional keychain path holding TEAS_SIGN_IDENTITY
 #   TEAS_SIGN_DEVELOPER_ID  set to 1 for Developer ID (auto-detected if identity starts with
 #                           "Developer ID Application:")
-#   TEAS_NOTARY_APPLE_ID    Apple ID, team id and an app-specific password
-#   TEAS_NOTARY_TEAM_ID     (appleid.apple.com → Sign-In and Security → App-Specific
-#   TEAS_NOTARY_PASSWORD     Passwords); notarisation runs for Developer ID when all three are set
+#   TEAS_NOTARY_KEY         path to an App Store Connect API key (AuthKey_<id>.p8), its key id
+#   TEAS_NOTARY_KEY_ID      and issuer id; notarisation runs for Developer ID when all three
+#   TEAS_NOTARY_ISSUER_ID   are set
 #   TEAS_ARCHS              default "aarch64 x86_64"; one arch gives a thin app
 #
 # The x86_64 build is a cross build, so pkg-config ignores Homebrew's arm64 Opus and Opus is
@@ -118,11 +118,11 @@ if [ "$IS_DEVELOPER_ID" = "1" ]; then
 fi
 
 # ---- Notarise ------------------------------------------------------------------------------
-if [ "$IS_DEVELOPER_ID" = "1" ] && [ -n "${TEAS_NOTARY_APPLE_ID:-}" ] &&
-	[ -n "${TEAS_NOTARY_TEAM_ID:-}" ] && [ -n "${TEAS_NOTARY_PASSWORD:-}" ]; then
+if [ "$IS_DEVELOPER_ID" = "1" ] && [ -n "${TEAS_NOTARY_KEY:-}" ] &&
+	[ -n "${TEAS_NOTARY_KEY_ID:-}" ] && [ -n "${TEAS_NOTARY_ISSUER_ID:-}" ]; then
 	xcrun notarytool submit "$DMG" --wait \
-		--apple-id "$TEAS_NOTARY_APPLE_ID" --team-id "$TEAS_NOTARY_TEAM_ID" \
-		--password "$TEAS_NOTARY_PASSWORD"
+		--key "$TEAS_NOTARY_KEY" --key-id "$TEAS_NOTARY_KEY_ID" \
+		--issuer "$TEAS_NOTARY_ISSUER_ID"
 	xcrun stapler staple "$DMG"
 	echo "Notarised"
 elif [ "$IDENTITY" = "-" ]; then

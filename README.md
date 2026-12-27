@@ -11,6 +11,34 @@ affiliated with TeamSpeak Systems GmbH.
 works and what the prototypes showed, and [native-ui-plan.md](native-ui-plan.md) for the full
 plan.
 
+## Install
+
+There is no stable release yet. These links always give the newest build of `main`:
+
+| System | Download |
+|---|---|
+| macOS 12.3 or newer (Apple silicon and Intel) | [Teas-macos.dmg](https://github.com/4ch3los/teas/releases/download/preview/Teas-macos.dmg) |
+| Windows (x64) | [Installer (.msi)](https://github.com/4ch3los/teas/releases/download/preview/Teas-windows.msi) or [portable .zip](https://github.com/4ch3los/teas/releases/download/preview/Teas-windows.zip) |
+| Linux (x86_64) | [AppImage](https://github.com/4ch3los/teas/releases/download/preview/Teas-linux.AppImage) or [.tar.gz](https://github.com/4ch3los/teas/releases/download/preview/Teas-linux.tar.gz) |
+
+Checksums are in [SHA256SUMS](https://github.com/4ch3los/teas/releases/download/preview/SHA256SUMS).
+
+On macOS you can also use Homebrew:
+
+```bash
+brew tap 4ch3los/teas https://github.com/4ch3los/teas
+```
+
+```bash
+brew install --cask 4ch3los/teas/teas@preview
+```
+
+Teas updates itself. To update it with Homebrew instead, run
+`brew upgrade --cask --greedy teas@preview`.
+
+The builds are not notarised or code-signed for Windows, so the system warns on the first
+start; see [Packages](#packages) for how to open them.
+
 ## Layout
 
 | Crate | What it does |
@@ -71,7 +99,9 @@ scripts/e2e-audio.sh
 The `Package` workflow builds a macOS `.dmg` (universal), a Windows `.msi` and `.zip` and a
 Linux AppImage and `.tar.gz` on every push. Every run keeps them as artifacts for 14 days.
 Pushes to `main` also replace the `preview` pre-release, and a `vX.Y.Z` tag that matches the
-version in `Cargo.toml` makes a draft release. Builds from commits without that tag are
+version in `Cargo.toml` makes a draft release. Both also carry every package under a fixed
+name without the version (`Teas-macos.dmg`), which the links above and the Homebrew cask
+(`Casks/teas@preview.rb`) use. Builds from commits without that tag are
 labelled previews, for example `0.1.0-preview.412-1a2b3c4d` (`teas --version` shows it).
 
 To make a release: set `version` in `Cargo.toml`, commit, then tag and push.
@@ -85,9 +115,9 @@ Mac), `scripts/package-windows.sh` (Git Bash, needs WiX 5) and `scripts/package-
 Each script's header lists what it needs. Previews are not code-signed:
 
 - **macOS:** open the app once, then System Settings → Privacy & Security → Open Anyway. The
-  workflow signs and notarises once the `MACOS_CERTIFICATE`, `MACOS_CERTIFICATE_PASSWORD`,
-  `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_PASSWORD` secrets are set (a paid Apple
-  Developer account).
+  workflow signs and notarises once `MACOS_CERTIFICATE` and `MACOS_CERTIFICATE_PASSWORD` hold
+  a Developer ID Application certificate (the iOS distribution certificate does not work
+  outside the App Store). Notarisation uses the same `ASC_*` API key secrets as TestFlight.
 - **Windows:** SmartScreen warns; "More info" → "Run anyway".
 - **Linux:** the packages use the system's ALSA, fontconfig, xkbcommon, GTK 3, libxdo and
   libayatana-appindicator3.

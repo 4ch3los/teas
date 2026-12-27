@@ -4,6 +4,8 @@
 #   the commit, e.g. Teas-0.1.0-preview.412-1a2b3c4d-macos-universal.dmg.
 # Push to main: the same packages also replace the "preview" pre-release, a fixed place to
 #   download the newest build from.
+# Releases and the preview also carry each package under a name without the version
+#   (Teas-macos.dmg, ...), so download links and the Homebrew cask never change.
 # Tag vX.Y.Z (must match the version in Cargo.toml): a draft release with the packages, to
 #   check and publish by hand.
 #
@@ -13,7 +15,8 @@
 # and notarisation:
 #   MACOS_CERTIFICATE           base64 of a code signing certificate (.p12)
 #   MACOS_CERTIFICATE_PASSWORD  its export password
-#   APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD   notarisation (Developer ID only)
+#   ASC_KEY_ID, ASC_ISSUER_ID, ASC_PRIVATE_KEY   notarisation (Developer ID only); the same
+#                               App Store Connect API key as testflight.yml
 name: Package
 
 on:
@@ -82,10 +85,17 @@ jobs:
           echo "TEAS_SIGN_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
       - name: Package
         env:
-          TEAS_NOTARY_APPLE_ID: ${{ secrets.APPLE_ID }}
-          TEAS_NOTARY_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          TEAS_NOTARY_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-        run: scripts/package-macos.sh
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          TEAS_NOTARY_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          TEAS_NOTARY_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          if [ "${TEAS_SIGN_DEVELOPER_ID:-0}" = "1" ] && [ -n "$ASC_PRIVATE_KEY" ]; then
+            export TEAS_NOTARY_KEY="$RUNNER_TEMP/notary.p8"
+            trap 'rm -f "$TEAS_NOTARY_KEY"' EXIT
+            (umask 077 && printf '%s\n' "$ASC_PRIVATE_KEY" > "$TEAS_NOTARY_KEY")
+          fi
+          unset ASC_PRIVATE_KEY # not for the build
+          scripts/package-macos.sh
       - uses: actions/upload-artifact@v4
         with:
           name: teas-macos
@@ -157,6 +167,16 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      # Not "-macos-universal.dmg" and so on: the in-app updater picks its package by that
+      # ending (teas-client/src/update.rs) and must keep finding the versioned one.
+      - name: Fixed download names
+        run: |
+          cd dist
+          cp Teas-*-macos-universal.dmg Teas-macos.dmg
+          cp Teas-*-windows-x64.msi Teas-windows.msi
+          cp Teas-*-windows-x64.zip Teas-windows.zip
+          cp Teas-*-linux-x86_64.AppImage Teas-linux.AppImage
+          cp Teas-*-linux-x86_64.tar.gz Teas-linux.tar.gz
       - name: Checksums
         run: (cd dist && sha256sum * > SHA256SUMS)
       - name: Draft release
