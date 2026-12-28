@@ -54,7 +54,7 @@ arboard = { workspace = true, optional = true }
 global-hotkey = { version = "0.10", optional = true }
 notify-rust = { version = "4", optional = true }
 # Native open and save dialogs (identity import and export).
-rfd = { version = "0.15", optional = true, default-features = false, features = ["xdg-portal", "tokio"] }
+rfd = { version = "0.16", optional = true, default-features = false, features = ["xdg-portal", "tokio"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 # Native myTeamSpeak sign-in sheet (real UITextFields for 1Password / iOS AutoFill),
