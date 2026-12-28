@@ -1972,13 +1972,16 @@ fn now_ms() -> i64 {
 fn open_url(url: &str) {
 	let web = url.starts_with("https://") || url.starts_with("http://");
 	#[cfg(target_os = "macos")]
-	let program = "open";
+	let command = ["open"];
+	// Not `explorer`: it opens a folder instead of the browser for many links with a query.
 	#[cfg(target_os = "windows")]
-	let program = "explorer";
+	let command = ["rundll32.exe", "url.dll,FileProtocolHandler"];
 	#[cfg(target_os = "linux")]
-	let program = "xdg-open";
+	let command = ["xdg-open"];
 	#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-	if web && let Err(e) = std::process::Command::new(program).arg(url).spawn() {
+	if web
+		&& let Err(e) = std::process::Command::new(command[0]).args(&command[1..]).arg(url).spawn()
+	{
 		tracing::warn!(%e, "could not open link");
 	}
 	#[cfg(target_os = "ios")]
