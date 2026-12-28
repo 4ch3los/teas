@@ -46,7 +46,7 @@ jobs:
       MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
       MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # the build number is the commit count
       - name: Install CMake, pkg-config and Opus
@@ -96,7 +96,7 @@ jobs:
           fi
           unset ASC_PRIVATE_KEY # not for the build
           scripts/package-macos.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: teas-macos
           path: target/dist/*
@@ -109,7 +109,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - uses: Swatinem/rust-cache@v2
@@ -121,7 +121,7 @@ jobs:
           echo "$USERPROFILE/.dotnet/tools" >> "$GITHUB_PATH"
       - name: Package
         run: scripts/package-windows.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: teas-windows
           path: target/dist/*
@@ -132,7 +132,7 @@ jobs:
     # The oldest supported runner, so the binary's glibc requirement stays low.
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: System libraries
@@ -145,7 +145,7 @@ jobs:
           key: package
       - name: Package
         run: scripts/package-linux.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: teas-linux
           path: target/dist/*
@@ -162,8 +162,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true

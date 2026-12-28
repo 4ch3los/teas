@@ -98,7 +98,7 @@ jobs:
             echo "configured=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: steps.secrets.outputs.configured == 'true'
         with:
           fetch-depth: 0 # commit count is the minimum CFBundleVersion
@@ -180,7 +180,7 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -255,7 +255,7 @@ jobs:
           TEAS_IOS_BUILD_NUMBER: ${{ needs.check.outputs.build_number }}
         run: scripts/package-ios.sh
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: teas-ios
           path: target/dist/*.ipa
