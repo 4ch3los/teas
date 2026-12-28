@@ -8119,7 +8119,7 @@ dependencies = [
 name = "teas-client"
 version = "0.0.1-SNAPSHOT"
 dependencies = [
- "aes 0.8.4",
+ "aes 0.9.4",
  "aes-gcm",
  "base64 0.22.1",
  "ctr 0.9.2",
