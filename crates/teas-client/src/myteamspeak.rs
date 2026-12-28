@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use aes_gcm::aead::{AeadInPlace, KeyInit};
+use aes_gcm::aead::{AeadInOut, KeyInit};
 use base64::Engine as _;
 use ctr::cipher::{KeyIvInit, StreamCipher};
 use prost::Message;
@@ -166,7 +166,12 @@ fn unwrap_item_key(encryption_key: &[u8; 32], wrapped: &[u8]) -> Result<[u8; 32]
 	let mut key = [0u8; 32];
 	key.copy_from_slice(ciphertext);
 	aes_gcm::Aes256Gcm::new(encryption_key.into())
-		.decrypt_in_place_detached(iv.into(), b"", &mut key, tag.into())
+		.decrypt_inout_detached(
+			iv.try_into().map_err(|_| MyTsError::Decrypt)?,
+			b"",
+			key.as_mut_slice().into(),
+			tag.try_into().map_err(|_| MyTsError::Decrypt)?,
+		)
 		.map_err(|_| MyTsError::Decrypt)?;
 	Ok(key)
 }
@@ -176,7 +181,9 @@ fn decrypt_item(item_key: &[u8; 32], blob: &[u8]) -> Result<Vec<u8>> {
 	if blob.len() < 16 + 64 {
 		return Err(MyTsError::Decrypt);
 	}
-	let (iv, rest) = blob.split_at(16);
+	let Some((iv, rest)) = blob.split_first_chunk::<16>() else {
+		return Err(MyTsError::Decrypt);
+	};
 	let (ciphertext, hash) = rest.split_at(rest.len() - 64);
 	let mut plain = ciphertext.to_vec();
 	ctr::Ctr128LE::<aes::Aes256>::new(item_key.into(), iv.into()).apply_keystream(&mut plain);
@@ -200,7 +207,7 @@ pub(crate) fn wrap_item_key(encryption_key: &[u8; 32], item_key: &[u8; 32]) -> V
 	let iv = [7u8; 12];
 	let mut ct = *item_key;
 	let tag = aes_gcm::Aes256Gcm::new(encryption_key.into())
-		.encrypt_in_place_detached(&iv.into(), b"", &mut ct)
+		.encrypt_inout_detached(&iv.into(), b"", ct.as_mut_slice().into())
 		.unwrap();
 	[&[2u8][..], tag.as_slice(), &iv, &ct].concat()
 }
@@ -858,7 +865,7 @@ pub(crate) mod tests {
 	/// block's keystream is AES(IV + 1) with the carry going to byte 1.
 	#[test]
 	fn counter_is_little_endian() {
-		use aes::cipher::{BlockEncrypt, KeyInit};
+		use aes::cipher::{BlockCipherEncrypt, KeyInit};
 		let key = [5u8; 32];
 		let mut iv = [0u8; 16];
 		iv[0] = 0xff;

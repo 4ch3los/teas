@@ -12,8 +12,8 @@ use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
 
-use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
-use aes_gcm::{Aes256Gcm, Key, Nonce};
+use aes_gcm::Aes256Gcm;
+use aes_gcm::aead::{Aead, Generate, KeyInit, Payload};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use reqwest::Url;
@@ -214,10 +214,8 @@ pub fn chat_message(url: &str) -> String {
 /// Encrypt `plain` in scot's E2EE v1 format under a fresh random 256-bit key and 96-bit
 /// nonce. Returns `(ciphertext_blob, base64url_key)`.
 pub fn encrypt(plain: &[u8]) -> Result<(Vec<u8>, String), ScotError> {
-	let key = Aes256Gcm::generate_key(&mut OsRng);
-	let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
-	let key_bytes: [u8; E2EE_KEY_LEN] = key.into();
-	let nonce_bytes: [u8; E2EE_NONCE_LEN] = nonce.into();
+	let key_bytes = <[u8; E2EE_KEY_LEN]>::generate();
+	let nonce_bytes = <[u8; E2EE_NONCE_LEN]>::generate();
 	let blob = seal(plain, &key_bytes, &nonce_bytes)?;
 	Ok((blob, URL_SAFE_NO_PAD.encode(key_bytes)))
 }
@@ -227,9 +225,9 @@ fn seal(
 	key: &[u8; E2EE_KEY_LEN],
 	nonce: &[u8; E2EE_NONCE_LEN],
 ) -> Result<Vec<u8>, ScotError> {
-	let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key));
+	let cipher = Aes256Gcm::new(key.into());
 	let ciphertext = cipher
-		.encrypt(Nonce::from_slice(nonce), Payload { msg: plain, aad: E2EE_HEADER })
+		.encrypt(nonce.into(), Payload { msg: plain, aad: E2EE_HEADER })
 		.map_err(|_| ScotError::Encryption("AES-256-GCM encryption failed".into()))?;
 	let mut blob = Vec::with_capacity(E2EE_HEADER.len() + E2EE_NONCE_LEN + ciphertext.len());
 	blob.extend_from_slice(E2EE_HEADER);
@@ -247,15 +245,17 @@ pub fn decrypt(blob: &[u8], key_fragment: &str) -> Result<Vec<u8>, ScotError> {
 		return Err(ScotError::Encryption("unsupported encryption format version".into()));
 	}
 	let trimmed = key_fragment.trim().trim_start_matches('#').trim_end_matches('=');
-	let key = URL_SAFE_NO_PAD
+	let key: [u8; E2EE_KEY_LEN] = URL_SAFE_NO_PAD
 		.decode(trimmed)
 		.ok()
-		.filter(|k| k.len() == E2EE_KEY_LEN)
+		.and_then(|k| k.try_into().ok())
 		.ok_or_else(|| ScotError::Encryption("invalid key".into()))?;
-	let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key));
-	let nonce = Nonce::from_slice(&blob[4..4 + E2EE_NONCE_LEN]);
+	let cipher = Aes256Gcm::new(&key.into());
+	let (nonce, sealed) = blob[4..]
+		.split_first_chunk::<E2EE_NONCE_LEN>()
+		.ok_or_else(|| ScotError::Encryption("not an encrypted scot file".into()))?;
 	cipher
-		.decrypt(nonce, Payload { msg: &blob[4 + E2EE_NONCE_LEN..], aad: &blob[..4] })
+		.decrypt(nonce.into(), Payload { msg: sealed, aad: &blob[..4] })
 		.map_err(|_| ScotError::Encryption("wrong key or damaged file".into()))
 }
 
@@ -268,12 +268,7 @@ fn sanitize_file_name(name: &str) -> String {
 }
 
 fn random_boundary() -> String {
-	let bytes: [u8; 16] = Aes256Gcm::generate_nonce(&mut OsRng)
-		.into_iter()
-		.chain(Aes256Gcm::generate_nonce(&mut OsRng).into_iter().take(4))
-		.collect::<Vec<_>>()
-		.try_into()
-		.expect("16 bytes");
+	let bytes = <[u8; 16]>::generate();
 	let mut hex = String::with_capacity("teas-scot-".len() + 32);
 	hex.push_str("teas-scot-");
 	for b in bytes {

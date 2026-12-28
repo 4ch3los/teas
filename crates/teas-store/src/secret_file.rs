@@ -17,8 +17,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use chacha20poly1305::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
-use chacha20poly1305::{XChaCha20Poly1305, XNonce};
+use chacha20poly1305::XChaCha20Poly1305;
+use chacha20poly1305::aead::{Aead, Generate, KeyInit, Payload};
 
 use crate::secrets::{SecretKey, SecretStore};
 use crate::{Error, Result};
@@ -58,10 +58,10 @@ impl EncryptedFileSecrets {
 	fn save(&self, secrets: &HashMap<String, String>) -> Result<()> {
 		let plain = toml::to_string(secrets)
 			.map_err(|e| Error::Secret(format!("could not write the secrets file: {e}")))?;
-		let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
+		let nonce = <[u8; NONCE_LEN]>::generate();
 		let sealed = self
 			.cipher
-			.encrypt(&nonce, Payload { msg: plain.as_bytes(), aad: MAGIC })
+			.encrypt(&nonce.into(), Payload { msg: plain.as_bytes(), aad: MAGIC })
 			.map_err(|_| Error::Secret("could not encrypt the secrets file".into()))?;
 		let mut data = Vec::with_capacity(MAGIC.len() + NONCE_LEN + sealed.len());
 		data.extend_from_slice(MAGIC);
@@ -106,10 +106,10 @@ fn decrypt(cipher: &XChaCha20Poly1305, data: &[u8]) -> Result<HashMap<String, St
 	if data.len() < MAGIC.len() + NONCE_LEN || &data[..MAGIC.len()] != MAGIC {
 		return Err(Error::Secret("not a Teas secrets file".into()));
 	}
-	let (nonce, sealed) = data[MAGIC.len()..].split_at(NONCE_LEN);
-	let plain = cipher
-		.decrypt(XNonce::from_slice(nonce), Payload { msg: sealed, aad: MAGIC })
-		.map_err(|_| invalid())?;
+	let (nonce, sealed) =
+		data[MAGIC.len()..].split_first_chunk::<NONCE_LEN>().ok_or_else(invalid)?;
+	let plain =
+		cipher.decrypt(nonce.into(), Payload { msg: sealed, aad: MAGIC }).map_err(|_| invalid())?;
 	let text = String::from_utf8(plain).map_err(|_| invalid())?;
 	toml::from_str(&text).map_err(|e| Error::Secret(format!("damaged secrets file: {e}")))
 }
@@ -125,7 +125,7 @@ fn machine_key(path: &Path) -> Result<[u8; 32]> {
 	}
 	match options.open(path) {
 		Ok(mut file) => {
-			let key: [u8; 32] = XChaCha20Poly1305::generate_key(&mut OsRng).into();
+			let key = <[u8; 32]>::generate();
 			file.write_all(&key)?;
 			file.sync_all()?;
 			Ok(key)
@@ -230,6 +230,21 @@ mod tests {
 		// A damaged key file is an error, not a silent new key.
 		fs::write(dir.path().join(KEY_FILE), b"short").unwrap();
 		assert!(matches!(EncryptedFileSecrets::open_in(dir.path()), Err(Error::Secret(_))));
+	}
+
+	/// A file written by Teas with chacha20poly1305 0.10 must stay readable.
+	#[test]
+	fn reads_files_from_older_versions() {
+		const OLD_FILE: &str = "544541535345433157c3a2552e113d5ae3c341cb9b9a967b32c1bfa1817ceddd775702aca14a50d7787a19f26c6dc1505dca1d7c83f814242f369e992a045c4ff84c8fd9ac52aec20c56d8453e8c69e05a";
+		let data: Vec<u8> = (0..OLD_FILE.len())
+			.step_by(2)
+			.map(|i| u8::from_str_radix(&OLD_FILE[i..i + 2], 16).unwrap())
+			.collect();
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("secrets.bin");
+		fs::write(&path, data).unwrap();
+		let s = EncryptedFileSecrets::open(&path, &KEY).unwrap();
+		assert_eq!(s.get(&identity(1)).unwrap().as_deref(), Some("written by 0.10"));
 	}
 
 	#[test]
