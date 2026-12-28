@@ -52,7 +52,7 @@ clap = { version = "4", features = ["derive"] }
 cpal = "0.18"
 directories = "6"
 futures = "0.3"
-rusqlite = { version = "0.42", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 slint = "1.18"
