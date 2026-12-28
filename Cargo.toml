@@ -34,7 +34,7 @@ tsproto-packets = { git = "https://github.com/4ch3los/tsclientlib", rev = "cd44d
 # tsclientlib's `unstable` feature, which gives access to the protocol connection.
 tsproto = { git = "https://github.com/4ch3los/tsclientlib", rev = "cd44dda6a662161b173385474433524e015258cc" }
 
-aes = "0.8"
+aes = "0.9"
 aes-gcm = "0.10"
 anyhow = "1"
 base64 = "0.22"
