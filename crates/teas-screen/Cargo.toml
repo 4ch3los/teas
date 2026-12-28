@@ -36,7 +36,7 @@ rtc = { version = "0.21", default-features = false }
 [target.'cfg(target_os = "macos")'.dependencies]
 # macos_14_0: thumbnails for the chooser (SCScreenshotManager). The bridge checks the
 # version at run time, so macOS 12.3 and 13 still work, without thumbnails.
-screencapturekit = { version = "11", features = ["macos_14_0"] }
+screencapturekit = { version = "12", features = ["macos_14_0"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 xcap = "0.9"
